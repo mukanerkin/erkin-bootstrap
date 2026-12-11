@@ -8,6 +8,12 @@
 - Yeni: `crates/uncle/tests/m3.rs`, `tests/m3/` altında test projeleri
 - `docs/spec.md`, `docs/superpowers/plans/m3/00-ortak.md` (durum sütunu)
 
+**Dalga 2'den notlar (PM):**
+- Yükleyici: `SearchPaths::from_env(project_src, exe_dir)` ortamı okur ve saf `SearchPaths::from_values(..)`'a verir; testler `from_values` ya da alt süreç ortamı (`Command::env`) kullanır.
+- `HostFactory` için `Expander::new(deps, false)` döndüren bir fabrika yazılır (adı `ExpanderFactory`, `erkin_meta::expand` içinde). `uses` bununla çalışır.
+- Tutamaçlar `(1 << 62) | indeks` biçiminde etiketli. Ad ve etiket argümanları hem tutamaç hem dize sabiti olabilir (`meta.let("i", ...)` geçerli).
+- **Düzeltilecek (bu görevde):** `foo.erkin` içinde `contract bar` yazılırsa yükleyici bugün sessizce `bar` adını kullanıyor. Bir ad başvurusuyla bulunan dosyada bildirilen ad, aranan adla aynı olmalı. Değilse yeni teşhis **E0051** `contract_name_mismatch(file, expected, found, span)` verilir. Önce başarısız görülen bir testle (`kontrat_adi_dosya_adiyla_ayni`) eklenir. Yol başvurusunda (`"vendor/x.erkin"`) bu kural uygulanmaz.
+
 **Kurallar:**
 - **Ön yüz:** `compile`, `run`, `check` ve `test`'in ortak ön yüzü şu sırayı izler:
   1. config okunur
