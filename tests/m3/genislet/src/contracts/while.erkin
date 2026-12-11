@@ -1,0 +1,16 @@
+@metal
+
+contract while extends while {
+    // Gövdenin başına `sayac = sayac + 1` ekler, sonra alttakine bırakır.
+    lower(form) {
+        let cond = meta.list_get(form, 0)
+        let body = meta.list_get(form, 1)
+        let nb = meta.block()
+        meta.block_push(nb, meta.assign("sayac", meta.binary("+", meta.name("sayac"), meta.int(1))))
+        meta.block_push(nb, body)
+        let f = meta.list()
+        meta.list_push(f, cond)
+        meta.list_push(f, nb)
+        return base.lower(f)
+    }
+}

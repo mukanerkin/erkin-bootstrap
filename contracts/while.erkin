@@ -1,0 +1,21 @@
+@metal
+
+// `while <koşul> { <gövde> }` — varsayılan biçim (parse yazılmaz): form = [koşul, gövde].
+contract while {
+    keywords [while]
+
+    // top: koşulu değerlendir; sıfırsa bitişe atla; gövde; başa dön.
+    lower(form) {
+        let cond = meta.list_get(form, 0)
+        let body = meta.list_get(form, 1)
+        let top = meta.new_label()
+        let end = meta.new_label()
+        let b = meta.block()
+        meta.block_push(b, meta.label(top))
+        meta.block_push(b, meta.if_not_goto(cond, end))
+        meta.block_push(b, body)
+        meta.block_push(b, meta.goto(top))
+        meta.block_push(b, meta.label(end))
+        return b
+    }
+}

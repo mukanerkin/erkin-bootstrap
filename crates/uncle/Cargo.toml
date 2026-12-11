@@ -9,3 +9,4 @@ repository.workspace = true
 erkin_syntax = { path = "../erkin_syntax" }
 erkin_core = { path = "../erkin_core" }
 erkin_x86_64 = { path = "../erkin_x86_64" }
+erkin_meta = { path = "../erkin_meta" }

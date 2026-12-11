@@ -76,6 +76,30 @@ impl FormHost for Expander<'_> {
     }
 }
 
+/// `uses` için: o ana kadar yüklenmiş bağımlılıklardan, kapalı kontratlar dahil
+/// (`only_exposed = false`) bir `Expander` üretir.
+#[derive(Default)]
+pub struct ExpanderFactory {
+    /// Üretilen host'un ödünç aldığı bağımlılık kopyası.
+    deps: ContractSet,
+    /// Bağımlılık kontratı yüklenemediyse (ör. E0041) ilk hata. Host o durumda
+    /// kelime tanımaz; hata ana yüklemede aynı kontrat için yeniden doğar.
+    pub failed: Option<Diagnostic>,
+}
+
+impl crate::load::HostFactory for ExpanderFactory {
+    fn host_for(&mut self, deps: &ContractSet) -> Box<dyn FormHost + '_> {
+        self.deps = deps.clone();
+        match Expander::new(&self.deps, false) {
+            Ok(e) => Box::new(e),
+            Err(d) => {
+                self.failed.get_or_insert(d);
+                Box::new(erkin_syntax::parser::NoForms)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +321,14 @@ mod tests {
         let e = parse_main(&set, "fn main() {\n for i of 0..3 { }\n}").unwrap_err();
         assert_eq!(e.code, "E0005", "`in` yerine `of` → E0005 kullanıcı kaynağında: {}", e.message);
         assert_eq!(e.span.map(|s| s.line), Some(2), "hata kullanıcının 2. satırında olmalı");
+    }
+
+    #[test]
+    fn fabrika_kapali_kontratlari_da_tanir() {
+        use crate::load::HostFactory;
+        let set = set_of(vec![while_contract()], vec![false]);
+        let mut f = ExpanderFactory::default();
+        let host = f.host_for(&set);
+        assert_eq!(host.owns("while"), Some("while".to_string()), "uses ile gelen kapalı kontrat da sahiplenmeli");
     }
 }

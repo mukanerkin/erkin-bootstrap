@@ -156,9 +156,9 @@ impl Loader<'_> {
     }
 
     fn load_ref(&mut self, r: &ContractRef) -> Result<(), Err> {
-        let (path, level) = match r {
+        let (path, level, expected) = match r {
             ContractRef::Name(n, span) => match self.find(n, 0, None) {
-                Ok((lvl, p)) => (p, Some(lvl)),
+                Ok((lvl, p)) => (p, Some(lvl), Some(n.as_str())),
                 Err(searched) => return Err((self.config_path(), diag::contract_not_found(n, &searched, *span))),
             },
             ContractRef::Path(p, span) => {
@@ -167,19 +167,19 @@ impl Loader<'_> {
                     let searched = [full.display().to_string()];
                     return Err((self.config_path(), diag::contract_not_found(p, &searched, *span)));
                 }
-                (full, None)
+                (full, None, None)
             }
         };
-        self.load_entry(path, level, true).map(|_| ())
+        self.load_entry(path, level, true, expected).map(|_| ())
     }
 
     /// Dosyayı yükler ve kümeye ekler; zaten yüklüyse indeksini döndürür.
-    fn load_entry(&mut self, path: PathBuf, level: Option<usize>, exposed: bool) -> Result<usize, Err> {
+    fn load_entry(&mut self, path: PathBuf, level: Option<usize>, exposed: bool, expected: Option<&str>) -> Result<usize, Err> {
         if let Some(i) = self.set.contracts.iter().position(|c| c.chain[0] == path) {
             self.set.exposed[i] |= exposed;
             return Ok(i);
         }
-        let c = self.load_chain(&path, level)?;
+        let c = self.load_chain(&path, level, expected)?;
         let chain0 = c.chain[0].clone();
         for (kw, span) in &c.keywords {
             if let Some(&j) = self.set.keywords.get(kw) {
@@ -211,7 +211,7 @@ impl Loader<'_> {
         names
     }
 
-    fn load_chain(&mut self, path: &Path, level: Option<usize>) -> Result<Chained, Err> {
+    fn load_chain(&mut self, path: &Path, level: Option<usize>, expected: Option<&str>) -> Result<Chained, Err> {
         let fail = |e: Diagnostic| (path.to_path_buf(), e);
         let src = fs::read_to_string(path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
@@ -227,13 +227,18 @@ impl Loader<'_> {
             if self.stack.iter().any(|(_, p)| *p == up) {
                 return Err(fail(diag::uses_cycle(&self.cycle(&up, u), *span)));
             }
-            self.load_entry(up, Some(lvl), false)?;
+            self.load_entry(up, Some(lvl), false, Some(u))?;
         }
 
         let host = self.f.host_for(&self.set);
         let file = parse_contract(&src, &*host).map_err(fail)?;
         drop(host);
         let def = &file.contract;
+        if let Some(want) = expected {
+            if def.name != want {
+                return Err(fail(diag::contract_name_mismatch(&format!("{stem}.erkin"), want, &def.name, def.span)));
+            }
+        }
         for (kw, span) in &def.keywords {
             if is_core_word(kw) {
                 return Err(fail(diag::core_word_owned(kw, *span)));
@@ -243,14 +248,14 @@ impl Loader<'_> {
         let base = match &def.extends {
             None => None,
             Some((target, span)) => {
-                let (bpath, blevel) = match target {
+                let (bpath, blevel, bexpected) = match target {
                     ExtendsTarget::Path(p) => {
                         let full = self.root.join(p);
                         if !full.is_file() {
                             let searched = [full.display().to_string()];
                             return Err(fail(diag::extends_not_found(&def.name, p, &searched, *span)));
                         }
-                        (full, None)
+                        (full, None, None)
                     }
                     ExtendsTarget::Name(n) => {
                         // Kendi adı: bir alt kademeden başla (yolla yüklenmişse kademe bilinmez; kendisi atlanır).
@@ -260,14 +265,14 @@ impl Loader<'_> {
                         let (lvl, p) = self
                             .find(n, from, skip)
                             .map_err(|s| fail(diag::extends_not_found(&def.name, n, &s, *span)))?;
-                        (p, Some(lvl))
+                        (p, Some(lvl), Some(n.as_str()))
                     }
                 };
                 if self.stack.iter().any(|(_, p)| *p == bpath) {
                     let shown = bpath.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
                     return Err(fail(diag::uses_cycle(&self.cycle(&bpath, &shown), *span)));
                 }
-                Some(self.load_chain(&bpath, blevel)?)
+                Some(self.load_chain(&bpath, blevel, bexpected)?)
             }
         };
 
@@ -548,6 +553,25 @@ mod tests {
         assert_eq!(s.contracts[0].chain, vec![p]);
         let yok = ContractRef::Path("vendor/yok.erkin".into(), Span { line: 1, col: 1 });
         assert_eq!(hata(d.yukle(&[yok])).1.code, "E0046");
+    }
+
+    #[test]
+    fn kontrat_adi_dosya_adiyla_ayni() {
+        let d = duzen();
+        // `foo.erkin` içinde `contract bar`: ad başvurusunda E0051.
+        let p = d.yaz("proje", "foo", &duz("bar", "bar"));
+        let (yol, e) = hata(d.yukle(&[ad("foo")]));
+        assert_eq!(e.code, "E0051", "{}", e.message);
+        assert_eq!(yol, p, "hata kontrat dosyasının yoluyla gelmeli");
+        assert!(e.message.contains("`foo`") && e.message.contains("`bar`"), "{}", e.message);
+        // `uses` ile ad başvurusu da aynı kurala tabidir.
+        d.yaz("proje", "a", "contract a { uses [foo] keywords [a] lower(f) { return f } }");
+        assert_eq!(hata(d.yukle(&[ad("a")])).1.code, "E0051");
+        // Yol başvurusunda kural uygulanmaz.
+        fs::create_dir_all(d.kok.join("vendor")).unwrap();
+        fs::write(d.kok.join("vendor/foo.erkin"), duz("bar", "bar")).unwrap();
+        let r = ContractRef::Path("vendor/foo.erkin".into(), Span { line: 1, col: 1 });
+        assert_eq!(d.yukle(&[r]).unwrap().contracts[0].name, "bar");
     }
 
     #[test]

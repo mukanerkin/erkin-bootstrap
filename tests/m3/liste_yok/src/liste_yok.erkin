@@ -1,0 +1,9 @@
+@metal
+
+fn main() {
+    let n = 3
+    while n != 0 {
+        n = n - 1
+    }
+    return n
+}

@@ -1,0 +1,10 @@
+@metal
+
+contract kotu_sonsuz {
+    keywords [sonsuz]
+    lower(form) {
+        label top
+        goto top
+        return meta.block()
+    }
+}

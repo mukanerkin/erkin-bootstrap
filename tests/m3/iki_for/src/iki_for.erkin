@@ -1,0 +1,13 @@
+@metal
+
+// Aynı fonksiyonda iki ayrı `for i`: ikincisi let yerine atama üretmeli.
+fn main() {
+    let toplam = 0
+    for i in 0..10 {
+        toplam = toplam + i
+    }
+    for i in 0..10 {
+        toplam = toplam + i
+    }
+    return toplam
+}

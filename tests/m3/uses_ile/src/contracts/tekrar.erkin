@@ -1,0 +1,18 @@
+@metal
+
+contract tekrar {
+    keywords [repeat]
+    uses [while]
+
+    // Gövdeyi üç kez arka arkaya yazar; sayım derleme anında bir while ile yapılır.
+    lower(form) {
+        let body = meta.list_get(form, 1)
+        let b = meta.block()
+        let k = 0
+        while k < 3 {
+            meta.block_push(b, body)
+            k = k + 1
+        }
+        return b
+    }
+}

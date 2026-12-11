@@ -1,0 +1,47 @@
+@metal
+
+// `for i in a..b { <gövde> }` — a dahil, b hariç. `b` döngü başında bir kez
+// değerlendirilir ve üretilmiş bir değişkende tutulur.
+contract for {
+    keywords [for]
+
+    parse(cur) {
+        let i = meta.parse_ident(cur)
+        meta.expect_word(cur, "in")
+        let from = meta.parse_expr(cur)
+        meta.expect_symbol(cur, "..")
+        let to = meta.parse_expr(cur)
+        let body = meta.parse_block(cur)
+        let f = meta.list()
+        meta.list_push(f, i)
+        meta.list_push(f, from)
+        meta.list_push(f, to)
+        meta.list_push(f, body)
+        return f
+    }
+
+    lower(form) {
+        let i = meta.list_get(form, 0)
+        let from = meta.list_get(form, 1)
+        let to = meta.list_get(form, 2)
+        let body = meta.list_get(form, 3)
+        let end = meta.new_name()
+        let top = meta.new_label()
+        let done = meta.new_label()
+        let b = meta.block()
+        // Aynı fonksiyonda ikinci `for i`: ad zaten bildirilmiş, atama üret.
+        if meta.declared(i) {
+            meta.block_push(b, meta.assign(i, from))
+        } else {
+            meta.block_push(b, meta.let(i, from))
+        }
+        meta.block_push(b, meta.let(end, to))
+        meta.block_push(b, meta.label(top))
+        meta.block_push(b, meta.if_not_goto(meta.binary("<", meta.name(i), meta.name(end)), done))
+        meta.block_push(b, body)
+        meta.block_push(b, meta.assign(i, meta.binary("+", meta.name(i), meta.int(1))))
+        meta.block_push(b, meta.goto(top))
+        meta.block_push(b, meta.label(done))
+        return b
+    }
+}
