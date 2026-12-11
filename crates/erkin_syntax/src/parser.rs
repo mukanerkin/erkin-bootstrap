@@ -28,7 +28,12 @@ pub trait FormHost {
     /// Kelimeyi sahiplenen kontratın adı.
     fn owns(&self, word: &str) -> Option<String>;
     /// Kelime tüketildikten sonra çağrılır; kalan ayrıştırmayı `cur` ile yürütür.
-    fn expand(&mut self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic>;
+    ///
+    /// `&self` alır: iç içe biçimlerde `cur.parse_block()` aynı host'un `expand`'ine
+    /// **bu çağrı sürerken** yeniden girer. Host değişen durumunu `Cell`/`RefCell` ile
+    /// tutar ve `cur`'u çağırırken hiçbir `RefCell` ödüncünü açık bırakmaz; bırakırsa
+    /// sonuç tanımsız davranış değil, adıyla bir paniktir.
+    fn expand(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic>;
 }
 
 /// Hiçbir kelimeyi sahiplenmeyen host (yalnız çekirdek).
@@ -39,17 +44,17 @@ impl FormHost for NoForms {
         None
     }
 
-    fn expand(&mut self, word: &str, at: Span, _cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+    fn expand(&self, word: &str, at: Span, _cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
         Err(diag::no_contract_for(word, at))
     }
 }
 
 /// Ayrıştırıcının `FormHost::expand`'a açtığı imleç: kelimeden sonrasını okur.
-pub struct Cursor<'a> {
-    p: &'a mut Parser,
+pub struct Cursor<'a, 'h> {
+    p: &'a mut Parser<'h>,
 }
 
-impl Cursor<'_> {
+impl Cursor<'_, '_> {
     pub fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
         self.p.expr()
     }
@@ -107,40 +112,35 @@ enum Mode {
     Contract,
 }
 
-struct Parser {
+struct Parser<'h> {
     toks: Vec<Token>,
     pos: usize,
     mode: Mode,
-    /// Bu ayrıştırma boyunca yaşayan host. `Cursor::parse_block` ile iç içe genişletme,
-    /// host'un kendi `expand` çağrısı sürerken yeniden `owns`/`expand` çağrılmasını
-    /// gerektirir; güvenli bir ödünçle ifade edilemediği için ham gösterici tutulur.
-    host: *mut dyn FormHost,
+    /// Bu ayrıştırma boyunca yaşayan host. Paylaşılan ödünçtür: iç içe genişletmede
+    /// `expand` sürerken aynı host'a yeniden girilir (bkz. `FormHost::expand`).
+    host: &'h dyn FormHost,
     expansions: Vec<(Span, String)>,
     /// Açılmakta olan fonksiyonda şimdiye kadar bildirilen adlar.
     declared: Vec<String>,
 }
 
 pub fn parse(src: &str) -> Result<Program, Diagnostic> {
-    parse_with(src, &mut NoForms)
+    parse_with(src, &NoForms)
 }
 
-pub fn parse_with(src: &str, host: &mut dyn FormHost) -> Result<Program, Diagnostic> {
+pub fn parse_with(src: &str, host: &dyn FormHost) -> Result<Program, Diagnostic> {
     let mut p = Parser::new(src, host, Mode::App)?;
     p.program()
 }
 
 /// Kontrat dosyasını ayrıştırır: `@katman` satırları ve tam bir `contract` bildirimi.
-pub fn parse_contract(src: &str, host: &mut dyn FormHost) -> Result<ContractFile, Diagnostic> {
+pub fn parse_contract(src: &str, host: &dyn FormHost) -> Result<ContractFile, Diagnostic> {
     let mut p = Parser::new(src, host, Mode::Contract)?;
     p.contract_file()
 }
 
-impl Parser {
-    fn new(src: &str, host: &mut dyn FormHost, mode: Mode) -> Result<Parser, Diagnostic> {
-        // SAFETY: gösterici yalnız bu `Parser` yaşarken kullanılır; `Parser` çağıranın
-        // `host` ödüncünden uzun yaşamaz (`parse_*` işlevlerinin içinde doğar ve ölür).
-        let host: *mut dyn FormHost =
-            unsafe { std::mem::transmute::<*mut (dyn FormHost + '_), *mut (dyn FormHost + 'static)>(host) };
+impl<'h> Parser<'h> {
+    fn new(src: &str, host: &'h dyn FormHost, mode: Mode) -> Result<Parser<'h>, Diagnostic> {
         Ok(Parser { toks: lex(src)?, pos: 0, mode, host, expansions: Vec::new(), declared: Vec::new() })
     }
 
@@ -200,8 +200,7 @@ impl Parser {
 
     /// Kelime tablosundaki kelimeyi sahiplenen kontratın adı.
     fn owner(&self, word: &str) -> Option<String> {
-        // SAFETY: `host` ayrıştırma boyunca geçerlidir; `owns` yalnız okur.
-        unsafe { (*self.host).owns(word) }
+        self.host.owns(word)
     }
 
     /// Kelime tablosundaki ad `let`/`fn`/`static` adı olamaz.
@@ -447,10 +446,9 @@ impl Parser {
                 if let Some(owner) = self.owner(&w) {
                     let at = self.bump().span;
                     self.expansions.push((at, owner));
-                    // SAFETY: bkz. `Parser::host`. `expand` sürerken `Cursor` aracılığıyla
-                    // aynı host'a yeniden girilebilir (iç içe biçimler); host bunu
-                    // karşılamak zorundadır.
-                    let host = unsafe { &mut *self.host };
+                    // `host` paylaşılan ödünçtür; `expand` sürerken `Cursor` aracılığıyla
+                    // aynı host'a yeniden girilebilir (iç içe biçimler).
+                    let host = self.host;
                     let stmts = host.expand(&w, at, &mut Cursor { p: self })?;
                     self.declare_all(&stmts);
                     out.extend(stmts);
@@ -993,7 +991,7 @@ mod tests {
     const FOR_KONTRATI: &str = "@metal\n\ncontract for {\n    keywords [for]\n    uses [while]\n\n    parse(cur) {\n        let i = meta.parse_ident(cur)\n        meta.expect_word(cur, \"in\")\n        return i\n    }\n\n    lower(form) {\n        return form\n    }\n    fn yardimci(x) { return x }\n}\n";
 
     fn kontrat(src: &str) -> Result<ContractFile, Diagnostic> {
-        parse_contract(src, &mut NoForms)
+        parse_contract(src, &NoForms)
     }
 
     #[test]
@@ -1102,7 +1100,7 @@ mod tests {
     /// `rng` → `a..b` aralığını okur.
     #[derive(Default)]
     struct SahteHost {
-        probe: Vec<bool>,
+        probe: std::cell::RefCell<Vec<bool>>,
     }
 
     impl FormHost for SahteHost {
@@ -1110,7 +1108,7 @@ mod tests {
             ["while", "probe", "mk", "mkif", "rng"].contains(&word).then(|| word.to_string())
         }
 
-        fn expand(&mut self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+        fn expand(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
             let z = Expr::Int(0, at);
             match word {
                 "while" => {
@@ -1120,7 +1118,8 @@ mod tests {
                 }
                 "probe" => {
                     let (n, _) = cur.parse_ident()?;
-                    self.probe.push(cur.declared(&n));
+                    let d = cur.declared(&n);
+                    self.probe.borrow_mut().push(d);
                     Ok(vec![])
                 }
                 "mk" => Ok(vec![Stmt::Let { name: "i".into(), value: z, span: at }]),
@@ -1181,21 +1180,21 @@ mod tests {
     fn declared_parametre_ve_let() {
         let mut h = SahteHost::default();
         parse_with("fn f(x) {\n probe x\n probe y\n let y = 1\n probe y\n}", &mut h).unwrap();
-        assert_eq!(h.probe, vec![true, false, true], "x parametre, y `let`ten sonra bildirilmiş olmalı");
+        assert_eq!(*h.probe.borrow(), vec![true, false, true], "x parametre, y `let`ten sonra bildirilmiş olmalı");
     }
 
     #[test]
     fn declared_baska_fonksiyonda_sifirlanir() {
         let mut h = SahteHost::default();
         parse_with("fn f() {\n let y = 1\n}\nfn g() {\n probe y\n}", &mut h).unwrap();
-        assert_eq!(h.probe, vec![false], "bildirimler fonksiyona özeldir");
+        assert_eq!(*h.probe.borrow(), vec![false], "bildirimler fonksiyona özeldir");
     }
 
     #[test]
     fn declared_genisletmeden_donen_let() {
         let mut h = SahteHost::default();
         parse_with("fn main() {\n probe i\n mk\n probe i\n probe k\n mkif\n probe k\n}", &mut h).unwrap();
-        assert_eq!(h.probe, vec![false, true, false, true], "genişletmeden dönen let (if gövdesindekiler dahil) görünmeli");
+        assert_eq!(*h.probe.borrow(), vec![false, true, false, true], "genişletmeden dönen let (if gövdesindekiler dahil) görünmeli");
     }
 
     #[test]
@@ -1224,7 +1223,7 @@ mod tests {
             (w == "for").then(|| "for".to_string())
         }
 
-        fn expand(&mut self, _w: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+        fn expand(&self, _w: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
             cur.parse_ident()?;
             assert_eq!(cur.span(), Span { line: 2, col: 8 }, "span sıradaki belirteci göstermeli");
             assert!(!cur.peek_word("zzz"), "peek_word tüketmemeli ve yanlış kelimede false vermeli");

@@ -17,6 +17,8 @@ impl<'c> Expander<'c> { pub fn new(set: &'c ContractSet, only_exposed: bool) -> 
 impl FormHost for Expander<'_> { .. }   // owns: set.keywords (only_exposed ise yalnız exposed[i] olanlar); expand: aşağıda
 ```
 
+**Dalga 1'den not (PM):** `FormHost::expand` `&self` alır, çünkü iç içe biçimlerde `cur.parse_block()` aynı `Expander`'ın `expand`'ine **bu çağrı sürerken** yeniden girer. `Expander`'ın değişen durumu `RefCell`/`Cell` içinde tutulur: VM'ler, arena, `new_name` sayacı. **`cur`'u ya da `vm.call`'ı çağırırken hiçbir `RefCell` ödüncü açık kalmamalı.** Örneğin VM'i çağırmadan önce `RefCell`'den çıkar (`take`), işi bitince geri koy. Kurala uyulmazsa sonuç `BorrowMutError` paniği olur. `ic_ice_genisletme` testi bunu yakalar. `unsafe` yasak.
+
 **Kurallar — genişletme (`expand(word, at, cur)`):**
 1. Kelimeyi sahiplenen kontrat bulunur, o kontrat için **yeni bir arena** açılır, `cur` arenaya bağlanır.
 2. **Okuma:**

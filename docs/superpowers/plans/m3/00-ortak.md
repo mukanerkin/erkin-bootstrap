@@ -54,16 +54,18 @@ pub enum ExtendsTarget { Name(String), Path(String) }
 pub expansions: Vec<(Span, String)>      // (kelimenin kaynak konumu, kontrat adı) — Görev 2 doldurur
 
 // erkin_syntax::parser  (Görev 1–2)
-pub fn parse_contract(src: &str, host: &mut dyn FormHost) -> Result<ContractFile, Diagnostic>
-pub fn parse_with(src: &str, host: &mut dyn FormHost) -> Result<Program, Diagnostic>
+pub fn parse_contract(src: &str, host: &dyn FormHost) -> Result<ContractFile, Diagnostic>
+pub fn parse_with(src: &str, host: &dyn FormHost) -> Result<Program, Diagnostic>
 pub fn parse(src: &str) -> Result<Program, Diagnostic>          // = parse_with(src, &mut NoForms)
 pub struct NoForms;                                              // impl FormHost: owns → false
 pub trait FormHost {
     fn owns(&self, word: &str) -> Option<String>;               // sahiplenen kontratın adı
-    fn expand(&mut self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic>;
+    // &self: iç içe genişletmede aynı host'a expand sürerken yeniden girilir.
+    // Değişen durum Cell/RefCell'de tutulur; cur çağrılırken hiçbir RefCell ödüncü açık kalmaz.
+    fn expand(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic>;
 }
-pub struct Cursor<'a> { /* parser'a &mut */ }
-impl Cursor<'_> {
+pub struct Cursor<'a, 'h> { /* parser'a &mut */ }
+impl Cursor<'_, '_> {
     pub fn parse_expr(&mut self) -> Result<Expr, Diagnostic>;
     pub fn parse_block(&mut self) -> Result<Vec<Stmt>, Diagnostic>;     // iç biçimleri de açar
     pub fn parse_ident(&mut self) -> Result<(String, Span), Diagnostic>;

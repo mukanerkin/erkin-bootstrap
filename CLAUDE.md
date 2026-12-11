@@ -16,6 +16,7 @@ Bootstrap dili Rust.
 - **Dil:** tanımlayıcılar, dosya ve crate adları İngilizce. Yorumlar, `///`/`//!`
   belge yorumları, teşhis metinleri ve commit mesajları Türkçe. Test fonksiyonu
   adları ASCII Türkçe (`bos_main_sifir_ile_cikar`), assert mesajları tam Türkçe.
+- **`unsafe` yok.** Gerekli görünürse dur ve ana oturuma sor; önce güvenli bir imza aranır.
 - **Sıfır dış crate.** Yalnız `std` ve workspace içi yollar. LLVM, assembler,
   linker, libc yok.
 - **Sessizlik yasağı:** tanınmayan her şey adıyla teşhis edilir, çıkış kodu 2,
