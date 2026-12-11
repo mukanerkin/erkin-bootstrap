@@ -76,7 +76,7 @@ impl HostFactory for NoFormsFactory {
 type Err = (PathBuf, Diagnostic);
 
 /// Çekirdek kelimeleri; bir kontrat bunları sahiplenemez (yerleşik adlar da dahil).
-const CORE_WORDS: [&str; 10] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers"];
+const CORE_WORDS: [&str; 11] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as"];
 
 fn is_core_word(w: &str) -> bool {
     CORE_WORDS.contains(&w) || BUILTINS.contains(&w)
@@ -197,10 +197,9 @@ impl Loader<'_> {
             chain: c.chain,
             module: c.ir.module,
             parse_hook: c.ir.parse_hook,
-            // `lower_contract` bugün `lower` yoksa E0045 verir; Görev 3 bu kuralı gevşetene dek hep `Some`.
-            lower_hook: Some(c.ir.lower_hook.expect("lower_contract başarıda lower kancasını garanti eder")),
-            // Görev 3 `program` kancasını yükleyene dek boş.
-            program_hook: None,
+            // `lower_contract` ikisinin birden eksikliğini E0045 ile reddeder; biri `None` olabilir.
+            lower_hook: c.ir.lower_hook,
+            program_hook: c.ir.program_hook,
             keywords: c.keywords.into_iter().map(|(k, _)| k).collect(),
             layers: c.layers,
         });
@@ -468,6 +467,56 @@ mod tests {
         let (yol, e) = hata(d.yukle(&[ad("a")]));
         assert_eq!(e.code, "E0045");
         assert_eq!(yol, p);
+    }
+
+    #[test]
+    fn yuklenen_program_kancasi() {
+        let d = duzen();
+        d.yaz("proje", "types", "contract types { program(p) { return 0 } }");
+        let s = d.yukle(&[ad("types")]).unwrap();
+        let c = &s.contracts[0];
+        let id = c.program_hook.expect("program kancası yüklenmeli");
+        assert_eq!(c.module.functions[id].name, "program");
+        assert!(c.lower_hook.is_none(), "lower yazılmadı; yükleyici hata vermemeli");
+    }
+
+    #[test]
+    fn as_cekirdek_kelimesi() {
+        let d = duzen();
+        let p = d.yaz("proje", "a", &duz("a", "as"));
+        let (yol, e) = hata(d.yukle(&[ad("a")]));
+        assert_eq!((e.code, yol), ("E0043", p));
+        assert!(is_core_word("as"));
+    }
+
+    #[test]
+    fn kontratta_tampon() {
+        use crate::vm::{MetaHost, Memory, Vm};
+        use erkin_core::ir::MetaFn;
+        struct Bos;
+        impl MetaHost for Bos {
+            fn call(&mut self, _: MetaFn, _: &[u64], _: &Memory) -> Result<u64, Diagnostic> {
+                panic!("meta çağrısı beklenmiyordu")
+            }
+        }
+        let d = duzen();
+        d.yaz(
+            "proje",
+            "t",
+            "contract t {
+    program(p) { return tampon(p) }
+    fn tampon(x) {
+        let t[16]
+        store8(t, x)
+        store8(t + 15, 7)
+        return load8(t) + load8(t + 15)
+    }
+}",
+        );
+        let c = d.yukle(&[ad("t")]).unwrap().contracts.remove(0);
+        let mut vm = Vm::load(c.module, "t").unwrap();
+        let r = vm.call(c.program_hook.unwrap(), &[5], &mut Bos).unwrap();
+        assert_eq!(r, 12, "tampona yazılan baytlar geri okunmalı");
     }
 
     #[test]

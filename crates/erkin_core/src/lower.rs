@@ -81,6 +81,8 @@ pub struct ContractIr {
     pub module: Module,
     pub parse_hook: Option<FuncId>,
     pub lower_hook: Option<FuncId>,
+    /// `program(p)` kancası; yazılmamışsa alttakinden kalıtılır.
+    pub program_hook: Option<FuncId>,
 }
 
 /// Kontrat dosyasını IR'a indirir. `base`: `extends` ile alttaki kontratın IR'ı.
@@ -104,7 +106,13 @@ pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<
     };
     let offset = functions.len();
 
-    let own: Vec<&FnDef> = c.parse_hook.iter().chain(c.lower_hook.iter()).chain(c.helpers.iter()).collect();
+    let own: Vec<&FnDef> = c
+        .parse_hook
+        .iter()
+        .chain(c.lower_hook.iter())
+        .chain(c.program_hook.iter())
+        .chain(c.helpers.iter())
+        .collect();
     let mut g = Globals { funcs: HashMap::new(), statics: HashMap::new() };
     for (i, f) in own.iter().enumerate() {
         if g.defined(&f.name) {
@@ -116,6 +124,7 @@ pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<
         name: &c.name,
         base_parse: base.and_then(|b| b.parse_hook),
         base_lower: base.and_then(|b| b.lower_hook),
+        base_program: base.and_then(|b| b.program_hook),
         has_base: base.is_some(),
     };
     let mut uses_args = base.map_or(false, |b| b.module.uses_args);
@@ -126,13 +135,16 @@ pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<
     let id_of = |name: &str| g.funcs.get(name).map(|&(id, _)| id);
     let parse_hook = id_of("parse").filter(|_| c.parse_hook.is_some()).or(cc.base_parse);
     let lower_hook = id_of("lower").filter(|_| c.lower_hook.is_some()).or(cc.base_lower);
-    if lower_hook.is_none() {
-        return Err(diag::contract_error(&c.name, "kontratın `lower` kancası yok", Some(c.span)));
+    let program_hook = id_of("program").filter(|_| c.program_hook.is_some()).or(cc.base_program);
+    // Zincirde ikisinden biri yeterli: `program` kancası kelimesiz bir kontratı da taşıyabilir.
+    if lower_hook.is_none() && program_hook.is_none() {
+        return Err(diag::contract_error(&c.name, "kontratın `lower` ya da `program` kancası yok", Some(c.span)));
     }
     Ok(ContractIr {
         module: Module { functions, strings, statics: Vec::new(), main: 0, uses_args },
         parse_hook,
         lower_hook,
+        program_hook,
     })
 }
 
@@ -142,6 +154,7 @@ struct ContractCx<'a> {
     has_base: bool,
     base_parse: Option<FuncId>,
     base_lower: Option<FuncId>,
+    base_program: Option<FuncId>,
 }
 
 /// Tür işaretini anlamlandıran kontrat yoksa (işaret kaldıysa) E0052.
@@ -521,6 +534,7 @@ impl FnCx<'_> {
         let hook = match name {
             "parse" => cc.base_parse,
             "lower" => cc.base_lower,
+            "program" => cc.base_program,
             _ => return Err(diag::unknown_name(&full, span)),
         };
         let func = match hook {
@@ -1114,6 +1128,54 @@ fn main() { }"), "E0008");
     fn lower_hic_yok_e0045() {
         let e = contract_ir("contract w { keywords [w] }", None).unwrap_err();
         assert_eq!(e.code, "E0045");
+    }
+
+    // ---- M4 Görev 3: program kancası ----
+
+    #[test]
+    fn program_kancasi_ir() {
+        let c = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
+        let id = c.program_hook.expect("program kancası IR'da olmalı");
+        assert!(c.lower_hook.is_none(), "lower yazılmadı");
+        assert_eq!(c.module.functions[id].name, "program");
+        assert_eq!(c.module.functions[id].params, 1);
+    }
+
+    #[test]
+    fn program_kancasi_kalitimi() {
+        let base = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
+        let c = contract_ir("contract t extends t { lower(f) { return f } }", Some(&base)).unwrap();
+        let id = c.program_hook.expect("program alttakinden gelmeli");
+        assert_eq!(c.module.functions[id].name, "base$program");
+        assert!(c.lower_hook.is_some());
+    }
+
+    #[test]
+    fn base_program_cagrisi() {
+        let base = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
+        let c = contract_ir("contract t extends t { program(p) { return base.program(p) } }", Some(&base)).unwrap();
+        let bid = c.module.functions.iter().position(|f| f.name == "base$program").expect("base$program modülde olmalı");
+        let own = &c.module.functions[c.program_hook.unwrap()];
+        assert_eq!(own.name, "program", "kendi program kancası alttakini gölgelemeli");
+        assert!(own.body.contains(&Inst::Call { func: bid, args: 1 }), "base.program çağrısı base$program'a gitmeli");
+    }
+
+    #[test]
+    fn base_program_yok_e0047() {
+        let e = contract_ir("contract t { program(p) { return base.program(p) } }", None).unwrap_err();
+        assert_eq!(e.code, "E0047", "alttaki kontrat yok");
+        let base = contract_ir("contract t { lower(f) { return f } }", None).unwrap();
+        let e = contract_ir("contract t extends t { program(p) { return base.program(p) } }", Some(&base)).unwrap_err();
+        assert_eq!(e.code, "E0047", "alttaki program yazmamış");
+    }
+
+    #[test]
+    fn ne_lower_ne_program_e0045() {
+        let e = contract_ir("contract t { keywords [t] parse(c) { return c } }", None).unwrap_err();
+        assert_eq!(e.code, "E0045");
+        assert!(e.message.contains("lower") && e.message.contains("program"), "mesaj iki kancayı da anmalı: {}", e.message);
+        let base = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
+        assert!(contract_ir("contract t extends t { }", Some(&base)).is_ok(), "kalıtılan program yeterli");
     }
 
     #[test]
