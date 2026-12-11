@@ -14,3 +14,12 @@ cargo build --release
 ```
 
 Tasarım: [docs/superpowers/specs/uncle-design/](docs/superpowers/specs/uncle-design/README.md)
+
+## Lisans
+
+Erkin ve uncle, [Apache License 2.0](LICENSE) ile lisanslanmıştır. Dağıtımlarda
+[NOTICE](NOTICE) dosyası korunmalıdır. uncle ile derlediğiniz programlar sizindir;
+bu lisansa tabi değildir (ayrıntı NOTICE'ta).
+
+Erkin, Mukan Erkin Törük'ün vizyonu ve girişimiyle başlatılmıştır. Katkı için:
+[CONTRIBUTING.md](CONTRIBUTING.md).

@@ -2,6 +2,8 @@
 name = "uncle"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 erkin_syntax = { path = "../erkin_syntax" }

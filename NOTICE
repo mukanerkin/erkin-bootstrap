@@ -1,0 +1,24 @@
+Erkin programlama dili ve uncle araç zinciri
+(uncle: UNiversal Computer Language Erkin)
+
+Erkin, Mukan Erkin Törük'ün vizyonu ve girişimiyle tasarlanıp
+başlatılmıştır (2026).
+
+Copyright 2026 Mukan Erkin Törük ve Erkin katkıcıları
+
+Bu ürün Apache License, Version 2.0 ile lisanslanmıştır (LICENSE).
+Bu NOTICE dosyası, Apache License §4(d) gereği, bu yazılımın ya da ondan
+türetilen işlerin her dağıtımında korunmalıdır.
+
+-----------------------------------------------------------------------
+Derleme çıktısı istisnası (telif sahibinin ek izni)
+
+uncle ile derlenen programlar, onları yazan ve derleyen kişiye aittir.
+uncle'ın derleme sırasında programa eklediği kod parçaları (örneğin
+`_start` başlangıç taslağı) ve projeye dahil edilen, bu depoyla gelen
+kontratların açtığı kod, ortaya çıkan programı bu lisansa tabi kılmaz;
+derlenmiş program dilediğiniz koşullarla dağıtılabilir.
+-----------------------------------------------------------------------
+
+"Erkin" ve "uncle" adları ve işaretleri üzerinde bu lisans hiçbir hak
+vermez (Apache License §6).

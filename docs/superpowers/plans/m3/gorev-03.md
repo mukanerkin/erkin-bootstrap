@@ -59,6 +59,6 @@ ELF için (`elf.rs`):
 ```
 
 - [ ] **Adım 2:** Testleri çalıştır, başarısız olduklarını gör.
-- [ ] **Adım 3:** Uygula. `Cargo.toml`'da `erkin_meta` yalnız `erkin_core` ve `erkin_syntax`'a bağlı olsun.
+- [ ] **Adım 3:** Uygula. `Cargo.toml`'da `erkin_meta` yalnız `erkin_core` ve `erkin_syntax`'a bağlı olsun; diğer crate'ler gibi `license.workspace = true` ve `repository.workspace = true` taşısın.
 - [ ] **Adım 4:** `cargo test` (workspace) → PASS, sıfır uyarı. M2'nin e2e testleri geçmeye devam etmeli.
 - [ ] **Adım 5: Commit** ("M3 Görev 3: meta-VM ve Meta komutu").
