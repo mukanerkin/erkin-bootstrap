@@ -1,41 +1,71 @@
-//! AST'den çekirdek IR'a indirme: ad çözümleme ve katman denetimi.
+//! AST'den çekirdek IR'a indirme: ad çözümleme, etiketler ve katman denetimi.
 
 use crate::config::{Config, Layer};
 use crate::ir::*;
-use erkin_syntax::ast::*;
+use erkin_syntax::ast::{self, Expr, FnDef, Program, Stmt, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::span::Span;
 use std::collections::HashMap;
 
-/// Kullanıcı fonksiyonu olarak tanımlanamayan yerleşikler.
-const BUILTINS: [&str; 2] = ["syscall", "len"];
+/// Kullanıcı tarafından hiçbir biçimde (fonksiyon, static, değişken) tanımlanamayan yerleşikler.
+const BUILTINS: [&str; 19] = [
+    "syscall", "len", "load8", "load16", "load32", "load64", "store8", "store16", "store32", "store64",
+    "udiv", "urem", "sdiv", "srem", "sar", "slt", "sle", "argc", "argv",
+];
+
+/// `raw ... clobbers [..]` içinde izin verilen yazmaçlar (`rsp`/`rbp` çerçeve için dışarıda).
+const CLOBBERABLE: [&str; 14] = [
+    "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+];
+
+/// Modül düzeyinde bilinen adlar: fonksiyonlar ve static'ler.
+struct Globals<'a> {
+    funcs: HashMap<&'a str, (FuncId, usize)>,
+    statics: HashMap<&'a str, StaticId>,
+}
+
+impl Globals<'_> {
+    fn defined(&self, name: &str) -> bool {
+        BUILTINS.contains(&name) || self.funcs.contains_key(name) || self.statics.contains_key(name)
+    }
+}
 
 pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     check_layers(prog, cfg)?;
-    // Geçici (Görev 4'e kadar): `static` henüz indirilmez; sessizce yok sayılmaz.
-    if let Some(s) = prog.statics.first() {
-        return Err(diag::not_in_core_yet("static", s.span));
-    }
 
-    // Önce bütün fonksiyon adlarını topla: çağrılar ileriye de bakabilir.
-    let mut funcs: HashMap<&str, (FuncId, usize)> = HashMap::new();
+    // Tek ad alanı: yerleşikler, static'ler ve fonksiyonlar. Önce hepsini topla;
+    // çağrılar ve static okumaları ileriye de bakabilir.
+    let mut g = Globals { funcs: HashMap::new(), statics: HashMap::new() };
+    let mut statics = Vec::new();
+    for s in &prog.statics {
+        if s.size == 0 {
+            return Err(diag::static_size_zero(&s.name, s.span));
+        }
+        if g.defined(&s.name) {
+            return Err(diag::duplicate_name(&s.name, s.span));
+        }
+        g.statics.insert(&s.name, statics.len());
+        statics.push(Static { name: s.name.clone(), size: s.size });
+    }
     for (id, f) in prog.functions.iter().enumerate() {
-        if BUILTINS.contains(&f.name.as_str()) || funcs.insert(&f.name, (id, f.params.len())).is_some() {
+        if g.defined(&f.name) {
             return Err(diag::duplicate_name(&f.name, f.span));
         }
+        g.funcs.insert(&f.name, (id, f.params.len()));
     }
-    let main = match funcs.get("main") {
+    let main = match g.funcs.get("main") {
         Some(&(id, 0)) => id,
         Some(&(id, n)) => return Err(diag::arity("main", 0, n, prog.functions[id].span)),
         None => return Err(diag::missing_main()),
     };
 
     let mut strings: Vec<Vec<u8>> = Vec::new();
+    let mut uses_args = false;
     let mut functions = Vec::new();
     for f in &prog.functions {
-        functions.push(lower_fn(f, &funcs, &mut strings)?);
+        functions.push(lower_fn(f, &g, &mut strings, &mut uses_args)?);
     }
-    Ok(Module { functions, strings, statics: vec![], main, uses_args: false })
+    Ok(Module { functions, strings, statics, main, uses_args })
 }
 
 /// `cfg.layer ≥ kaynaktaki en yüksek @katman` kuralı.
@@ -54,25 +84,41 @@ fn check_layers(prog: &Program, cfg: &Config) -> Result<(), Diagnostic> {
 }
 
 struct FnCx<'a> {
-    funcs: &'a HashMap<&'a str, (FuncId, usize)>,
+    g: &'a Globals<'a>,
     strings: &'a mut Vec<Vec<u8>>,
+    uses_args: &'a mut bool,
     params: HashMap<String, u32>,
     locals: HashMap<String, u32>,
+    /// Kullanıcı etiketleri (ayrı ad alanı, fonksiyon kapsamlı).
+    labels: HashMap<String, LabelId>,
+    next_label: LabelId,
     body: Vec<Inst>,
 }
 
 fn lower_fn(
     f: &FnDef,
-    funcs: &HashMap<&str, (FuncId, usize)>,
+    g: &Globals,
     strings: &mut Vec<Vec<u8>>,
+    uses_args: &mut bool,
 ) -> Result<Function, Diagnostic> {
     let mut params = HashMap::new();
     for (i, p) in f.params.iter().enumerate() {
-        if params.insert(p.clone(), i as u32).is_some() {
+        if g.defined(p) || params.insert(p.clone(), i as u32).is_some() {
             return Err(diag::duplicate_name(p, f.span));
         }
     }
-    let mut cx = FnCx { funcs, strings, params, locals: HashMap::new(), body: Vec::new() };
+    let mut cx = FnCx {
+        g,
+        strings,
+        uses_args,
+        params,
+        locals: HashMap::new(),
+        labels: HashMap::new(),
+        next_label: 0,
+        body: Vec::new(),
+    };
+    // İleri `goto` için önce gövdedeki bütün etiketler toplanır.
+    cx.collect_labels(&f.body)?;
     for stmt in &f.body {
         cx.stmt(stmt)?;
     }
@@ -84,16 +130,89 @@ fn lower_fn(
         name: f.name.clone(),
         params: f.params.len() as u32,
         locals: cx.locals.len() as u32,
-        labels: 0,
+        labels: cx.next_label,
         body: cx.body,
     })
 }
 
+fn binop(op: ast::BinOp) -> BinOp {
+    use ast::BinOp as A;
+    match op {
+        A::Add => BinOp::Add,
+        A::Sub => BinOp::Sub,
+        A::Mul => BinOp::Mul,
+        A::And => BinOp::And,
+        A::Or => BinOp::Or,
+        A::Xor => BinOp::Xor,
+        A::Shl => BinOp::Shl,
+        A::Shr => BinOp::Shr,
+        A::Eq => BinOp::Eq,
+        A::Ne => BinOp::Ne,
+        A::Lt => BinOp::Ult,
+        A::Le => BinOp::Ule,
+        A::Gt => BinOp::Ugt,
+        A::Ge => BinOp::Uge,
+    }
+}
+
+fn width_of(name: &str) -> Option<Width> {
+    match name {
+        "load8" | "store8" => Some(Width::W8),
+        "load16" | "store16" => Some(Width::W16),
+        "load32" | "store32" => Some(Width::W32),
+        "load64" | "store64" => Some(Width::W64),
+        _ => None,
+    }
+}
+
+fn named_binop(name: &str) -> Option<BinOp> {
+    match name {
+        "udiv" => Some(BinOp::Udiv),
+        "urem" => Some(BinOp::Urem),
+        "sdiv" => Some(BinOp::Sdiv),
+        "srem" => Some(BinOp::Srem),
+        "sar" => Some(BinOp::Sar),
+        "slt" => Some(BinOp::Slt),
+        "sle" => Some(BinOp::Sle),
+        _ => None,
+    }
+}
+
 impl FnCx<'_> {
+    fn new_label(&mut self) -> LabelId {
+        self.next_label += 1;
+        self.next_label - 1
+    }
+
+    fn collect_labels(&mut self, stmts: &[Stmt]) -> Result<(), Diagnostic> {
+        for s in stmts {
+            match s {
+                Stmt::Label { name, span } => {
+                    let id = self.new_label();
+                    if self.labels.insert(name.clone(), id).is_some() {
+                        return Err(diag::duplicate_name(name, *span));
+                    }
+                }
+                Stmt::If { then, els, .. } => {
+                    self.collect_labels(then)?;
+                    if let Some(e) = els {
+                        self.collect_labels(e)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) -> Result<(), Diagnostic> {
+        stmts.iter().try_for_each(|s| self.stmt(s))
+    }
+
     fn stmt(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
         match s {
             Stmt::Let { name, value, span } => {
-                if self.params.contains_key(name) || self.locals.contains_key(name) {
+                if self.g.defined(name) || self.params.contains_key(name) || self.locals.contains_key(name) {
                     return Err(diag::duplicate_name(name, *span));
                 }
                 // Değer önce indirilir: `let x = x` yeni `x`'i görmemeli.
@@ -103,6 +222,9 @@ impl FnCx<'_> {
                 self.body.push(Inst::StoreLocal(slot));
             }
             Stmt::Assign { name, value, span } => {
+                if self.g.statics.contains_key(name.as_str()) {
+                    return Err(diag::static_is_address(name, *span));
+                }
                 self.expr(value)?;
                 if let Some(&i) = self.params.get(name) {
                     self.body.push(Inst::StoreParam(i));
@@ -117,15 +239,69 @@ impl FnCx<'_> {
                 self.body.push(Inst::Return);
             }
             Stmt::Expr(e) => {
+                // `store*` değer üretmez: ifade deyimi olarak serbest, `Drop` almaz.
+                if let Expr::Call { name, args, span } = e {
+                    if let Some(w) = width_of(name).filter(|_| name.starts_with("store")) {
+                        return self.store(w, args, *span);
+                    }
+                }
                 self.expr(e)?;
                 self.body.push(Inst::Drop);
             }
-            // Geçici kollar (Görev 4'e kadar): sessizce yok sayılmaz.
-            Stmt::If { span, .. } => return Err(diag::not_in_core_yet("if", *span)),
-            Stmt::Label { span, .. } => return Err(diag::not_in_core_yet("label", *span)),
-            Stmt::Goto { span, .. } => return Err(diag::not_in_core_yet("goto", *span)),
-            Stmt::Raw { span, .. } => return Err(diag::not_in_core_yet("raw", *span)),
+            Stmt::If { cond, then, els, .. } => {
+                self.expr(cond)?;
+                match els {
+                    Some(els) => {
+                        let (le, lend) = (self.new_label(), self.new_label());
+                        self.body.push(Inst::JumpIfZero(le));
+                        self.block(then)?;
+                        self.body.push(Inst::Jump(lend));
+                        self.body.push(Inst::Label(le));
+                        self.block(els)?;
+                        self.body.push(Inst::Label(lend));
+                    }
+                    None => {
+                        let lend = self.new_label();
+                        self.body.push(Inst::JumpIfZero(lend));
+                        self.block(then)?;
+                        self.body.push(Inst::Label(lend));
+                    }
+                }
+            }
+            Stmt::Label { name, .. } => {
+                let id = self.labels[name];
+                self.body.push(Inst::Label(id));
+            }
+            Stmt::Goto { name, span } => {
+                let id = *self.labels.get(name).ok_or_else(|| diag::unknown_label(name, *span))?;
+                self.body.push(Inst::Jump(id));
+            }
+            Stmt::Raw { bytes, clobbers, .. } => {
+                let mut out = Vec::with_capacity(bytes.len());
+                for &(b, span) in bytes {
+                    if b > 255 {
+                        return Err(diag::raw_byte_range(b, span));
+                    }
+                    out.push(b as u8);
+                }
+                for (name, span) in clobbers {
+                    if !CLOBBERABLE.contains(&name.as_str()) {
+                        return Err(diag::bad_clobber(name, *span));
+                    }
+                }
+                self.body.push(Inst::Raw(out));
+            }
         }
+        Ok(())
+    }
+
+    fn store(&mut self, w: Width, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
+        if args.len() != 2 {
+            return Err(diag::arity("store", 2, args.len(), span));
+        }
+        self.expr(&args[0])?;
+        self.expr(&args[1])?;
+        self.body.push(Inst::Store(w));
         Ok(())
     }
 
@@ -141,17 +317,46 @@ impl FnCx<'_> {
                     self.body.push(Inst::LoadParam(i));
                 } else if let Some(&i) = self.locals.get(name) {
                     self.body.push(Inst::LoadLocal(i));
+                } else if let Some(&i) = self.g.statics.get(name.as_str()) {
+                    self.body.push(Inst::AddrStatic(i));
                 } else {
                     return Err(diag::unknown_name(name, *span));
                 }
             }
             Expr::Call { name, args, span } => self.call(name, args, *span)?,
-            // Geçici kollar (Görev 4'e kadar).
-            Expr::Unary { span, .. } => return Err(diag::not_in_core_yet("tekli işleç", *span)),
-            Expr::Binary { span, .. } => return Err(diag::not_in_core_yet("ikili işleç", *span)),
-            Expr::AddrOf(_, span) => return Err(diag::not_in_core_yet("&", *span)),
+            Expr::Unary { op, expr, .. } => {
+                self.expr(expr)?;
+                self.body.push(match op {
+                    UnOp::Neg => Inst::Neg,
+                    UnOp::Not => Inst::Not,
+                });
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                self.expr(lhs)?;
+                self.expr(rhs)?;
+                self.body.push(Inst::Bin(binop(*op)));
+            }
+            Expr::AddrOf(name, span) => {
+                if self.g.statics.contains_key(name.as_str()) {
+                    return Err(diag::static_is_address(name, *span));
+                }
+                if let Some(&i) = self.params.get(name) {
+                    self.body.push(Inst::AddrParam(i));
+                } else if let Some(&i) = self.locals.get(name) {
+                    self.body.push(Inst::AddrLocal(i));
+                } else {
+                    return Err(diag::unknown_name(name, *span));
+                }
+            }
         }
         Ok(())
+    }
+
+    fn args(&mut self, name: &str, want: usize, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
+        if args.len() != want {
+            return Err(diag::arity(name, want, args.len(), span));
+        }
+        args.iter().try_for_each(|a| self.expr(a))
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
@@ -175,14 +380,31 @@ impl FnCx<'_> {
                 }
                 self.body.push(Inst::Syscall { args: k as u8 });
             }
+            "argc" => {
+                self.args(name, 0, args, span)?;
+                *self.uses_args = true;
+                self.body.push(Inst::Argc);
+            }
+            "argv" => {
+                self.args(name, 1, args, span)?;
+                *self.uses_args = true;
+                self.body.push(Inst::Argv);
+            }
+            _ if name.starts_with("load") && width_of(name).is_some() => {
+                self.args(name, 1, args, span)?;
+                self.body.push(Inst::Load(width_of(name).unwrap()));
+            }
+            // Ifade konumunda `store*`: değer üretmez.
+            _ if name.starts_with("store") && width_of(name).is_some() => {
+                return Err(diag::no_value(name, span));
+            }
+            _ if named_binop(name).is_some() => {
+                self.args(name, 2, args, span)?;
+                self.body.push(Inst::Bin(named_binop(name).unwrap()));
+            }
             _ => {
-                let &(func, arity) = self.funcs.get(name).ok_or_else(|| diag::unknown_name(name, span))?;
-                if args.len() != arity {
-                    return Err(diag::arity(name, arity, args.len(), span));
-                }
-                for a in args {
-                    self.expr(a)?;
-                }
+                let &(func, arity) = self.g.funcs.get(name).ok_or_else(|| diag::unknown_name(name, span))?;
+                self.args(name, arity, args, span)?;
                 self.body.push(Inst::Call { func, args: arity as u32 });
             }
         }
@@ -237,26 +459,280 @@ mod tests {
         );
     }
 
-    #[test]
-    fn if_henuz_indirilmez() {
-        let e = lower_src("fn main() { if 1 { } }").unwrap_err();
-        assert_eq!(e.code, "E0006");
-        assert!(e.message.contains("if"), "mesaj `if` içermeli: {}", e.message);
+    fn body_of(src: &str) -> Vec<Inst> {
+        lower_src(src).unwrap().functions.into_iter().last().unwrap().body
     }
 
     #[test]
-    fn yeni_yapilar_henuz_indirilmez() {
-        for src in [
-            "fn main() { return 1 + 2 }",
-            "fn main() { return -1 }",
-            "fn main() { let x = 1\n return &x }",
-            "fn main() {\nlabel a\n}",
-            "fn main() {\ngoto a\n}",
-            "fn main() { raw [0x90] clobbers [] }",
-            "static b[4]\nfn main() { }",
-        ] {
-            assert_eq!(code_of(src), "E0006", "{src}");
+    fn toplama_ir() {
+        assert_eq!(
+            body_of("fn main() { return 1 + 2 }"),
+            vec![Inst::PushInt(1), Inst::PushInt(2), Inst::Bin(BinOp::Add), Inst::Return]
+        );
+    }
+
+    #[test]
+    fn tekli_islecler() {
+        assert_eq!(body_of("fn main() { return -1 }"), vec![Inst::PushInt(1), Inst::Neg, Inst::Return]);
+        assert_eq!(body_of("fn main() { return ~1 }"), vec![Inst::PushInt(1), Inst::Not, Inst::Return]);
+    }
+
+    #[test]
+    fn kucuktur_isaretsiz() {
+        let b = body_of("fn main() { let a = 1
+ let b = 2
+ return a < b }");
+        assert_eq!(&b[4..], &[Inst::LoadLocal(0), Inst::LoadLocal(1), Inst::Bin(BinOp::Ult), Inst::Return]);
+        for (op, ir) in [("<=", BinOp::Ule), (">", BinOp::Ugt), (">=", BinOp::Uge), ("==", BinOp::Eq), ("!=", BinOp::Ne)] {
+            let b = body_of(&format!("fn main() {{ return 1 {op} 2 }}"));
+            assert_eq!(b[2], Inst::Bin(ir), "{op}");
         }
+    }
+
+    #[test]
+    fn slt_yerlesik() {
+        let b = body_of("fn main() { return slt(1, 2) }");
+        assert_eq!(b, vec![Inst::PushInt(1), Inst::PushInt(2), Inst::Bin(BinOp::Slt), Inst::Return]);
+        for (name, ir) in [
+            ("udiv", BinOp::Udiv), ("urem", BinOp::Urem), ("sdiv", BinOp::Sdiv),
+            ("srem", BinOp::Srem), ("sle", BinOp::Sle), ("sar", BinOp::Sar),
+        ] {
+            let b = body_of(&format!("fn main() {{ return {name}(1, 2) }}"));
+            assert_eq!(b[2], Inst::Bin(ir), "{name}");
+        }
+    }
+
+    #[test]
+    fn islem_sirasi_soldan_saga() {
+        let b = body_of("fn main() { return 1 - 2 - 3 }");
+        assert_eq!(
+            b,
+            vec![
+                Inst::PushInt(1), Inst::PushInt(2), Inst::Bin(BinOp::Sub),
+                Inst::PushInt(3), Inst::Bin(BinOp::Sub), Inst::Return,
+            ]
+        );
+    }
+
+    #[test]
+    fn yerlesik_arguman_sayisi() {
+        for src in [
+            "fn main() { load8() }", "fn main() { load8(1, 2) }", "fn main() { store8(1) }",
+            "fn main() { udiv(1) }", "fn main() { argc(1) }", "fn main() { argv() }",
+        ] {
+            assert_eq!(code_of(src), "E0009", "{src}");
+        }
+    }
+
+    #[test]
+    fn yuk_ve_depo() {
+        assert_eq!(
+            body_of("fn main() { return load16(8) }"),
+            vec![Inst::PushInt(8), Inst::Load(Width::W16), Inst::Return]
+        );
+    }
+
+    #[test]
+    fn if_else_ir() {
+        let b = body_of("fn main() { if 1 { return 2 } else { return 3 } }");
+        assert_eq!(
+            b,
+            vec![
+                Inst::PushInt(1), Inst::JumpIfZero(0),
+                Inst::PushInt(2), Inst::Return,
+                Inst::Jump(1), Inst::Label(0),
+                Inst::PushInt(3), Inst::Return,
+                Inst::Label(1),
+                Inst::PushInt(0), Inst::Return,
+            ]
+        );
+        assert_eq!(lower_src("fn main() { if 1 { } else { } }").unwrap().functions[0].labels, 2);
+    }
+
+    #[test]
+    fn if_else_yok_ir() {
+        let b = body_of("fn main() { if 1 { return 2 } }");
+        assert_eq!(
+            b,
+            vec![
+                Inst::PushInt(1), Inst::JumpIfZero(0),
+                Inst::PushInt(2), Inst::Return,
+                Inst::Label(0),
+                Inst::PushInt(0), Inst::Return,
+            ]
+        );
+    }
+
+    #[test]
+    fn else_if_zinciri() {
+        let m = lower_src("fn main() { if 0 { } else if 1 { } else { } }").unwrap();
+        assert_eq!(m.functions[0].labels, 4);
+    }
+
+    #[test]
+    fn ileri_goto() {
+        let b = body_of("fn main() {
+ goto son
+ label son
+}");
+        assert_eq!(&b[..2], &[Inst::Jump(0), Inst::Label(0)]);
+        assert_eq!(&b[2..], &[Inst::PushInt(0), Inst::Return]);
+    }
+
+    #[test]
+    fn geri_goto_ve_if_icinden_atlama() {
+        let m = lower_src("fn main() {
+ label a
+ if 1 { goto a }
+}").unwrap();
+        assert_eq!(m.functions[0].labels, 2);
+        assert_eq!(m.functions[0].body[0], Inst::Label(0));
+        assert!(m.functions[0].body.contains(&Inst::Jump(0)));
+    }
+
+    #[test]
+    fn tanimsiz_etiket() {
+        assert_eq!(code_of("fn main() {
+ goto yok
+}"), "E0035");
+    }
+
+    #[test]
+    fn etiket_fonksiyon_kapsamli() {
+        assert_eq!(code_of("fn f() {
+ label a
+}
+fn main() {
+ goto a
+}"), "E0035");
+        assert!(lower_src("fn f() {
+ label a
+}
+fn main() {
+ label a
+}").is_ok());
+    }
+
+    #[test]
+    fn yinelenen_etiket() {
+        assert_eq!(code_of("fn main() {
+ label a
+ label a
+}"), "E0008");
+    }
+
+    #[test]
+    fn etiket_ad_alani_ayri() {
+        assert!(lower_src("fn main() {
+ let a = 1
+ label a
+ goto a
+}").is_ok());
+    }
+
+    #[test]
+    fn static_okuma_adres() {
+        let m = lower_src("static b[8]
+fn main() { return b }").unwrap();
+        assert_eq!(m.statics, vec![Static { name: "b".into(), size: 8 }]);
+        assert_eq!(m.functions[0].body, vec![Inst::AddrStatic(0), Inst::Return]);
+    }
+
+    #[test]
+    fn static_atama_reddedilir() {
+        assert_eq!(code_of("static b[8]
+fn main() { b = 1 }"), "E0036");
+    }
+
+    #[test]
+    fn static_adresi_alinamaz() {
+        assert_eq!(code_of("static b[8]
+fn main() { return &b }"), "E0036");
+    }
+
+    #[test]
+    fn static_sifir_boyut() {
+        assert_eq!(code_of("static b[0]
+fn main() { }"), "E0039");
+    }
+
+    #[test]
+    fn static_yerelle_golgelenmez() {
+        assert_eq!(code_of("static b[8]
+fn main() { let b = 1 }"), "E0008");
+        assert_eq!(code_of("static b[8]
+fn f(b) { }
+fn main() { }"), "E0008");
+        assert_eq!(code_of("static b[8]
+static b[4]
+fn main() { }"), "E0008");
+        assert_eq!(code_of("static main[8]
+fn main() { }"), "E0008");
+    }
+
+    #[test]
+    fn store_ifade_icinde() {
+        assert_eq!(code_of("static b[8]
+fn main() { let x = store8(b, 1) }"), "E0034");
+        assert_eq!(code_of("static b[8]
+fn main() { return store8(b, 1) + 1 }"), "E0034");
+    }
+
+    #[test]
+    fn store_deyim_drop_yok() {
+        let b = body_of("static b[8]
+fn main() { store8(b, 1) }");
+        assert_eq!(
+            b,
+            vec![Inst::AddrStatic(0), Inst::PushInt(1), Inst::Store(Width::W8), Inst::PushInt(0), Inst::Return]
+        );
+    }
+
+    #[test]
+    fn adres_alma_yerel_ve_parametre() {
+        let b = body_of("fn main() { let x = 1
+ return &x }");
+        assert_eq!(&b[2..], &[Inst::AddrLocal(0), Inst::Return]);
+        let m = lower_src("fn f(p) { return &p }
+fn main() { }").unwrap();
+        assert_eq!(m.functions[0].body, vec![Inst::AddrParam(0), Inst::Return]);
+        assert_eq!(code_of("fn main() { return &yok }"), "E0007");
+    }
+
+    #[test]
+    fn argv_uses_args() {
+        assert!(lower_src("fn main() { return argv(1) }").unwrap().uses_args);
+        assert!(lower_src("fn main() { return argc() }").unwrap().uses_args);
+        assert!(!lower_src("fn main() { }").unwrap().uses_args);
+        assert_eq!(body_of("fn main() { return argv(1) }"), vec![Inst::PushInt(1), Inst::Argv, Inst::Return]);
+        assert_eq!(body_of("fn main() { return argc() }"), vec![Inst::Argc, Inst::Return]);
+    }
+
+    #[test]
+    fn raw_indirilir() {
+        let b = body_of("fn main() { raw [0x90, 0xC3] clobbers [rax, r15] }");
+        assert_eq!(b[0], Inst::Raw(vec![0x90, 0xC3]));
+    }
+
+    #[test]
+    fn raw_rsp_reddedilir() {
+        assert_eq!(code_of("fn main() { raw [0x90] clobbers [rsp] }"), "E0038");
+        assert_eq!(code_of("fn main() { raw [0x90] clobbers [rbp] }"), "E0038");
+        assert_eq!(code_of("fn main() { raw [0x90] clobbers [xyz] }"), "E0038");
+    }
+
+    #[test]
+    fn raw_bayt_araligi() {
+        assert_eq!(code_of("fn main() { raw [256] clobbers [] }"), "E0037");
+    }
+
+    #[test]
+    fn yerlesik_adi_static_olamaz() {
+        assert_eq!(code_of("static load8[1]
+fn main() { }"), "E0008");
+        assert_eq!(code_of("fn main() { let argc = 1 }"), "E0008");
+        assert_eq!(code_of("fn slt() { }
+fn main() { }"), "E0008");
     }
 
     #[test]
