@@ -1,0 +1,5 @@
+@metal
+
+fn main() {
+    return 0
+}

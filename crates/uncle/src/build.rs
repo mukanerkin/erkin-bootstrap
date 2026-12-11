@@ -9,7 +9,9 @@ use erkin_syntax::diag::{self, Diagnostic};
 use erkin_meta::contract::ContractSet;
 use erkin_meta::expand::{Expander, ExpanderFactory};
 use erkin_meta::load::{load_contracts, SearchPaths};
+use erkin_meta::program::run_program_hooks;
 use erkin_meta::vm::Vm;
+use erkin_syntax::ast::Program;
 use erkin_syntax::parser::parse_with;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -74,8 +76,19 @@ fn locate_load_failure(set: &ContractSet, root: &Path, d: Diagnostic) -> Failure
     (path, d)
 }
 
+/// `program` kancalarına verilen katman: dosyanın `@katman` satırı (birden çoksa en
+/// yükseği), yoksa config'teki. Bilinmeyen katman adı burada E0012 olur.
+fn hook_layer(prog: &Program, cfg: &Config) -> Result<Layer, Diagnostic> {
+    let mut highest = None;
+    for (name, span) in &prog.layers {
+        let l = Layer::parse(name).ok_or_else(|| diag::unknown_layer(name, *span))?;
+        highest = highest.max(Some(l));
+    }
+    Ok(highest.unwrap_or(cfg.layer))
+}
+
 /// Bir giriş dosyasını kod üretmeden indirir: config → kontratlar → ayrıştırma
-/// (kontrat genişletmesiyle) → katman kuralı → `lower`. Teşhisle birlikte teşhisin
+/// (kontrat genişletmesiyle) → `program` kancaları → katman kuralı → `lower`. Teşhisle birlikte teşhisin
 /// ait olduğu dosyanın yolunu döndürür. `layer` verilirse config'teki katmanı ezer.
 /// `config`, `<kök>/src/config.erkin` olmalıdır (kontrat arama kökü ondan çıkar).
 pub fn front_end_full(
@@ -98,6 +111,9 @@ pub fn front_end_full(
     let set = load_contracts(&cfg.contracts, &paths, root, &mut ExpanderFactory::default())?;
     let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
     let prog = parse_with(&src, &expander).map_err(|d| (entry.to_path_buf(), d))?;
+    // Kancalar config sırasıyla, katman numarasıyla koşar: 0 @metal … 3 @script.
+    let layer = hook_layer(&prog, &cfg).map_err(|d| (entry.to_path_buf(), d))?;
+    let prog = run_program_hooks(&set, prog, layer as u64).map_err(|d| (entry.to_path_buf(), d))?;
     check_contract_layers(&set, &cfg)?;
     let module = lower(&prog, &cfg).map_err(|d| {
         let owner = prog.expansions.iter().find(|(s, _)| Some(*s) == d.span).map(|(_, c)| c.clone());

@@ -1,0 +1,7 @@
+@metal
+
+sabit X = 42
+
+fn main() {
+    return X
+}

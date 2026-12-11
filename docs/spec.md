@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M3)
+# Erkin dil tanımı (M4-1)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -14,7 +14,7 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 
 ## Sözdizimi (M2 çekirdeği)
 
-Anahtar kelimeler: `fn let return if else label goto static raw clobbers`.
+Anahtar kelimeler: `fn let return if else label goto static raw clobbers as`.
 
 ```
 static buf[256]            // üst seviye; BSS'te bayt tamponu, ad = adres
@@ -28,12 +28,34 @@ if c { ... } else if d { ... } else { ... }
 label top                  // etiket: fonksiyon kapsamlı
 goto top                   // ileri ya da geri; if bloğundan dışarı atlamak serbest
 raw [0x0f, 0x31] clobbers [rax, rdx]   // ham bayt; clobbers zorunlu
+let buf[64]                // yerel tampon (M4-1): yığında 64 bayt, sıfırlı; ad = adres
 ifade                      // ifade deyimi
 ```
 
 Döngü yapısı çekirdekte yoktur; döngüler `label`/`goto`/`if` ile ya da kurulumla gelen `while`/`for`
 kontratlarıyla (aşağıda) yazılır. Config'te listelenmemiş bir kontrat kelimesi (`while`, `for` vb.) E0006 ile
 reddedilir ve ipucu verir: *config.erkin'deki `contracts` listesine eklemeyi unuttun mu?*
+
+### Çekirdek okur, kontrat anlamlandırır (M4-1)
+
+Çekirdek aşağıdaki biçimleri **okur ve AST'te tutar ama anlamlandırmaz**. Anlamlarını bir kontratın `program`
+kancası verir (M4-2'de `types` kontratı). Kancalar bittikten sonra hâlâ duran her biri adıyla, kendi konumunda
+reddedilir:
+
+| Biçim | Nerede | Kontrat yoksa |
+|---|---|---|
+| `ad: T` | `let x: u32 = 1`, `let x: u32` (değersiz), parametre `fn f(a: u32)`, `static s: u64` | E0052 |
+| `-> T` | fonksiyon imzası, `)`'dan sonra: `fn f(a) -> u64 { … }` | E0052 |
+| `e.ad` | ifade; atama hedefi `e.ad = v` | E0053 (`.` alan erişimi) |
+| `e[i]` | ifade; atama hedefi `e[i] = v` | E0053 (`[]` indeks) |
+| `e as T` | ifade | E0053 (`as` dönüşümü) |
+| `a / b`, `a % b` | ikili işleç | E0006 |
+| üst seviye kontrat kelimesi (`sabit X = 1`) | dosya düzeyi; kontratın `parse` kancası okur | E0054 (kelime ve kontrat) |
+
+Tür ifadesi: `T := ad | *T | [T; N]` (N tamsayı literali). Yeni belirteçler `:`, `->`, `;` (yalnız `[T; N]`
+içinde), `.`, `[`, `]`. İpuçları *config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?* der.
+`a.f(…)` (yöntem çağrısı) çekirdekte yoktur (E0006). Kontrat dosyasında `meta.x(…)`/`base.x(…)` eskisi gibidir;
+`0..10` aralığı (for kontratı) `.` alan erişimi sayılmaz.
 
 ### İfadeler ve öncelik
 
@@ -48,11 +70,13 @@ Tamsayı (ondalık, `0x…`, `0b…`; u64 sınırı), dize (`"…"`; kaçışlar
 | 4 | `&` | |
 | 5 | `<< >>` | |
 | 6 | `+ -` | |
-| 7 | `*` | |
-| 8 | tekli `-` `~` `&ad` | en sıkı |
+| 7 | `* / %` | `/ %` yalnız okunur (yukarıda) |
+| 8 | `e as T` | soldan, tekrarlanabilir: `-x as u32` = `(-x) as u32` |
+| 9 | tekli `-` `~` `&ad` | |
+| 10 | sonek `e.ad` `e[i]` | en sıkı |
 
 Aynı seviyede soldan birleşir. Bu C'den farklıdır: karşılaştırma en düşüktür, bu yüzden
-`a & 1 == 0` ifadesi `(a & 1) == 0` demektir. `/`, `%`, `!` çekirdekte yoktur (E0006; kontrat gerektirir).
+`a & 1 == 0` ifadesi `(a & 1) == 0` demektir. `/` ve `%` okunur ama anlamlarını bir kontrat verir (yoksa E0006); `!` çekirdekte yoktur (E0006).
 Çekirdek optimizasyon yapmaz: sabit katlama yoktur, `2 + 3` çalışma anında toplanır
 (`len("…")` dize sabitinin özelliğidir, istisna değildir).
 
@@ -83,6 +107,10 @@ Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tan�
 - `raw [b, …] clobbers [r, …]`: baytlar olduğu gibi gömülür (0..=255, aksi E0037). Bozulan yazmaçlar
   bildirilir; bilinmeyen ya da `rsp`/`rbp` E0038 (çerçeve onlara dayanır).
 - `static ad[N]`: N sıfırdan büyük tamsayı literali (E0039); BSS'te sıfırlı.
+- `let ad[N]`: yığında ⌈N/8⌉ ardışık yerel yuva; `ad` en düşük adrestir, **8'e hizalıdır**. Bildirim noktasında
+  sıfırlanır; döngüde ve her fonksiyon girişinde yeniden. N sıfırdan büyük tamsayı literali olmalı (E0039).
+  `static` gibi adı zaten adrestir: atanamaz, `&` alınamaz (E0036). Meta-VM'de de çalışır (kontrat kodunda
+  `let t[16]` + `load64`/`store64`).
 
 ## Kontratlar (M3)
 
@@ -102,10 +130,13 @@ contract for [extends ad | extends "yol.erkin"] {
 }
 ```
 
-- Gövdede sıra serbest; `parse` ve `lower` en fazla birer kez. Dosya tam bir `contract` içerir; dosya adı kontrat adıyla
+- `program(p) { ... }` (M4-1): bkz. `program` kancası. Bir kontratın `lower` ya da `program` kancasından en az
+  biri olmalıdır (E0045).
+- Gövdede sıra serbest; `parse`, `lower` ve `program` en fazla birer kez. Dosya tam bir `contract` içerir; dosya adı kontrat adıyla
   aynı olmalıdır (ad başvurusunda; E0051).
 - `contract extends keywords uses meta. base.` yalnız kontrat dosyasında anlamlıdır; uygulamada E0040.
-- Kontrat kodu çekirdek dildir; `syscall raw argc argv` kullanamaz (E0041). Tek kanca çağrısı 10 000 000 adımla sınırlıdır (E0042).
+- Kontrat kodu çekirdek dildir; `syscall raw argc argv` kullanamaz (E0041). Tek kanca çağrısı 10 000 000 adımla
+  (`program` kancası 200 000 000) sınırlıdır (E0042).
 - Kelime tablosundaki adlar uygulamada değişken ya da fonksiyon adı olamaz (E0008). Çekirdek kelimesi sahiplenilemez
   (E0043); bir kelimeyi iki kontrat sahiplenemez (E0044).
 - Kontratın `@katman`'ları kaynaktakilerle birlikte katman kuralına girer (E0011).
@@ -129,6 +160,94 @@ Bulunamazsa E0046 aranan yolları listeler. `extends`/`uses` döngüsü E0049; k
 - Yazılmayan kanca kalıtılır; yazılan yerini alır ve alttakini `base.parse(cur)` / `base.lower(form)` ile çağırabilir.
   `keywords` kalıtılır ve eklenebilir; yardımcı `fn`'ler kalıtılmaz.
 
+### `program` kancası (M4-1)
+
+```
+contract div {
+    program(p) { ... }           // tek parametre: programın kök düğümü
+}
+```
+
+- Bütün dosya okunup deyim genişletmeleri bittikten sonra, **katman kuralından ve `lower`'dan önce** koşar.
+  Config'te listelenen kontratlardan kancası olanlar config sırasıyla koşar; her biri öncekinin sonucunu görür.
+  `uses` ile gelen kontratın kancası koşmaz.
+- Program bir **düğüm ağacı** olarak verilir (aşağıdaki tablo); kanca onu `child`/`is` ile gezip `replace` ile
+  değiştirir. Kanca dönünce ağaç yeniden programa çevrilir.
+- `extends` zincirinde öbür kancalar gibi kalıtılır; `base.program(p)` çağrılabilir.
+- Adım sınırı **200 000 000** (öbür kancalar 10 000 000; aşılırsa E0042).
+- `meta.layer()`: dosyanın `@katman` satırı varsa onun, yoksa config'teki (ya da `with -layer:X`) katmanın
+  numarası: 0 `@metal`, 1 `@sys`, 2 `@app`, 3 `@script`.
+- Kancanın kurduğu kodda doğan `lower` hatası, değiştirdiği düğümün konumunu gösterir (kurulan düğüm o konumu
+  alır). Bildirimler de genişletme sayılır: `lower` teşhisi bir bildirimin konumundaysa *(`<kontrat>` kontratının
+  açtığı kodda)* eklenir.
+
+#### Düğüm ağacı
+
+`is(h, "tür")` 1/0 döner (`is(0, …)` 0; düğüm olmayan tutamaç E0050; bilinmeyen tür adı E0045). "ad" sütunu
+`name_eq` ile, "sayı" `int_value` ile, "işleç" `op_eq` ile okunur; "tür" `type_of` ile okunur (yoksa 0),
+`set_type` ile değişir (0 siler; `static`'e tür vermek boyutu kaldırır).
+
+| Tür adı | Kaynak | Çocuklar | ad / sayı / işleç / tür |
+|---|---|---|---|
+| `program` | dosya | bildirimler, sonra `static`'ler, sonra `fn`'ler | — |
+| `fn` | fonksiyon | 0: `list` (param'lar), 1: `block` (gövde) | ad; tür = dönüş |
+| `param` | parametre | — | ad; tür |
+| `static` | `static` | — | ad; sayı = boyut (türlüyse 0); tür |
+| `decl` | üst seviye bildirim | 0: biçim | ad = kelime |
+| `block` · `list` | blok, biçim listesi | öğeler | — |
+| `let` | `let` | 0: değer (yoksa çocuk yok) | ad; tür |
+| `let_buf` | `let ad[N]` | — | ad; sayı = boyut |
+| `assign` | `x = e` | 0: değer | ad |
+| `set` | `e.f = v`, `e[i] = v` | 0: yer, 1: değer | — |
+| `return` · `expr_stmt` | | 0: ifade | — |
+| `if` | `if` | 0: koşul, 1: `block`, 2: `block` (else varsa) | — |
+| `label` · `goto` | | — | ad |
+| `raw` | `raw` | — (opak) | — |
+| `int` · `str` · `name` · `addr` | | — | sayı / — / ad / ad |
+| `call` | çağrı | argümanlar | ad |
+| `unary` · `binary` | | 0 (,1): işlenenler | işleç (`-` `~` / `+` … `/` `%`) |
+| `field` | `e.ad` | 0: taban | ad = alan |
+| `index` | `e[i]` | 0: taban, 1: indeks | — |
+| `cast` | `e as T` | 0: ifade | tür = hedef |
+| `type_name` · `type_ptr` · `type_array` | tür ifadesi | ptr/array: 0: eleman | ad / — / sayı = N |
+
+Bildirim biçimi (`parse` kancasının döndürdüğü) düğüme şöyle çevrilir: tamsayı → `int`, ad → `name`, ifade →
+ifade düğümü, tür → tür düğümü, liste → `list`, blok → `block`.
+
+**`replace(h, x)`:**
+- `x` bir düğüm tutamacı ya da kurucuyla yapılmış bir öğe olabilir. Kurucuyla yapılan öğe `h`'nin konumunu alır;
+  `child` ile alınan düğüm kendi konumunu korur. Yerleştirilen düğüm her seferinde derin kopyalanır (aynı düğüm
+  iki yere konabilir).
+- `replace`'ten sonra `h` yeni düğümü gösterir (örn. `binary` iken `call` olur).
+- `x = 0`: deyim, `decl`, `static`, `fn` silinir. Silme ve `block` ile değiştirme **kanca sürerken indeks
+  kaydırmaz**: düğüm boş/dolu bir `block` olur; düzleştirme ağaç programa dönerken yapılır.
+- Tür uyuşmazlığı (ifade yerine deyim, ifadeyi silmek, kökü değiştirmek …) E0050.
+- Kancanın `new_name`/`new_label` adları `$<kontrat>$p…` önekini alır.
+
+Örnek (`tests/m4/bolme`): `a / b` → `udiv(a, b)`:
+
+```
+fn walk(h) {
+    let n = meta.child_count(h)
+    let i = 0
+    label top
+    if i < n {
+        walk(meta.child(h, i))
+        i = i + 1
+        goto top
+    }
+    if meta.is(h, "binary") {
+        if meta.op_eq(h, "/") {
+            let args = meta.list()
+            meta.list_push(args, meta.child(h, 0))
+            meta.list_push(args, meta.child(h, 1))
+            meta.replace(h, meta.call("udiv", args))
+        }
+    }
+    return 0
+}
+```
+
 ### Meta API (v1)
 
 Tüm değerler kelimedir; AST parçaları **tutamaçtır** (`(1 << 62) | indeks`, 0 = boş). Ad ve etiket argümanları hem
@@ -145,7 +264,16 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | | `block()` `block_push(blok, deyim_ya_da_blok)` | blok (iç bloklar düzleşir) |
 | adlar | `new_label()` `new_name()` | kullanıcının yazamayacağı `$` içeren etiket · ad |
 | liste | `list()` `list_push(l, x)` `list_get(l, i)` `list_len(l)` | — |
-| hata | `error(tutamaç, "mesaj")` | dönmez; E0045 |
+| hata | `error(tutamaç, "mesaj")` | dönmez; E0045 (konum düğümün konumu) |
+| tablo (M4-1) | `map()` `map_get(m, k)` `map_set(m, k, v)` `map_has(m, k)` | anahtar tamsayı, ad tutamacı ya da dize (adlar metinle karşılaştırılır); olmayan anahtar 0 |
+| bellek (M4-1) | `load(w, adr)` `store(w, adr, v)` | `loadW(adr)` ifadesi · `storeW(adr, v)` deyimi; w ∈ 8 16 32 64 |
+| | `let_buf(ad, n)` | `let ad[n]` deyimi |
+| okuma (M4-1) | `parse_type(cur)` | tür ifadesi (`parse` kancasında) |
+| yalnız `program` | `is(h, "tür")` `child_count(h)` `child(h, i)` | 1/0 · sayı · düğüm (sınır dışı E0050) |
+| | `int_value(h)` `name_eq(h, ad)` `op_eq(h, "/")` `type_of(h)` | sayı · 1/0 · 1/0 · tür düğümü ya da 0 |
+| | `set_type(h, T)` `replace(h, x)` `layer()` `static_buf(ad, n)` | 0 · 0 · 0..3 · `static ad[n]` düğümü |
+
+"Yalnız `program`" satırındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045.
 
 `binary` işleç dizesi çekirdeğin işleçleridir (`+ - * & | ^ << >> == != < <= > >=`).
 
@@ -156,7 +284,8 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
   üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
   yani art arda iki `for i` döngüsü yazılabilir.
 
-Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez (aynı program `contracts = []` ve `contracts = [while, for]`
+Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez; hiçbir şeyi değiştirmeyen bir `program` kancası da
+(bkz. `bayt_ozdes_m4`) (aynı program `contracts = []` ve `contracts = [while, for]`
 ile bayt bayt aynı ikiliyi üretir).
 
 ### Açılan kodda hata
@@ -213,7 +342,7 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0003 | bilinmeyen kaçış |
 | E0004 | sayı 64 bite sığmıyor |
 | E0005 | sözdizimi: beklenen ≠ bulunan |
-| E0006 | çekirdekte olmayan sözcük (kontrat gerektirir) |
+| E0006 | çekirdekte olmayan sözcük ya da sahipsiz `/` `%` (kontrat gerektirir; `/ %` için `types` ipucu) |
 | E0007 | tanımsız ad |
 | E0008 | ad zaten tanımlı |
 | E0009 | argüman sayısı uyuşmuyor |
@@ -230,10 +359,10 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0033 | yol zaten var |
 | E0034 | `store*` değer üretmez, ifadede kullanılamaz |
 | E0035 | tanımsız etiket |
-| E0036 | `static` adı atanamaz ve `&` alınamaz |
+| E0036 | `static` ya da tampon (`let ad[N]`) adı atanamaz ve `&` alınamaz |
 | E0037 | `raw` baytı 0..=255 olmalı |
 | E0038 | `clobbers`'ta bilinmeyen yazmaç ya da `rsp`/`rbp` |
-| E0039 | `static` boyutu sıfır olamaz |
+| E0039 | `static` boyutu sıfır olamaz; `let ad[N]`'de N sıfırdan büyük tamsayı literali olmalı |
 | E0040 | `meta.`/`base.`/`contract` kontrat dosyası dışında |
 | E0041 | kontrat derleme anında `syscall`/`raw`/`argc`/`argv` kullanamaz |
 | E0042 | kontrat adım sınırını aştı |
@@ -246,5 +375,8 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0049 | `uses`/`extends` döngüsü |
 | E0050 | meta çağrısında yanlış tutamaç türü |
 | E0051 | ad başvurusuyla bulunan dosyada başka bir kontrat adı bildirilmiş |
+| E0052 | kancalardan sonra hâlâ duran tür işareti (`: T`, `-> T`); `types` ipucu |
+| E0053 | kancalardan sonra hâlâ duran `.` alan erişimi, `[]` indeks ya da `as` dönüşümü; `types` ipucu |
+| E0054 | üst seviye bildirim hiçbir `program` kancasınca işlenmedi (kelime ve kontrat) |
 
 E0022 (M2'deki "`contracts` boş olmalı") M3'te **kaldırıldı**.
