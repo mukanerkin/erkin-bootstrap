@@ -214,3 +214,52 @@ fn run_to_almaz() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0021"));
 }
+
+#[test]
+fn check_temiz_proje() {
+    let (tmp, p) = yeni_proje("c-temiz");
+    let o = uncle_in(&tmp, &["check", "p"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "sorun yok: p");
+    assert!(!p.join("target").exists(), "target yazılmamalı");
+    assert!(!p.join("cache").exists(), "cache yazılmamalı");
+}
+
+#[test]
+fn check_hata_konumlu() {
+    let (tmp, p) = yeni_proje("c-hata");
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n    goto yok\n}\n").unwrap();
+    let o = uncle_in(&tmp, &["check", "p"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty(), "stdout boş olmalı");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("E0035"), "E0035 bekleniyordu: {err}");
+    assert!(err.contains(":3:"), "satır:sütun bekleniyordu: {err}");
+    assert!(!p.join("target").exists() && !p.join("cache").exists());
+}
+
+#[test]
+fn check_to_kabul_etmez() {
+    let (tmp, p) = yeni_proje("c-to");
+    for extra in [["to", "x"], ["as", "x"]] {
+        let o = uncle_in(&tmp, &["check", "p", extra[0], extra[1]]);
+        assert_eq!(o.status.code(), Some(2));
+        assert!(o.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&o.stderr).contains("çıktı üretmez"));
+    }
+    assert!(!p.join("target").exists() && !tmp.join("x").exists());
+}
+
+#[test]
+fn check_with_layer_calisir() {
+    let (tmp, p) = yeni_proje("c-with");
+    std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() {\n    return 0\n}\n").unwrap();
+    assert_eq!(uncle_in(&tmp, &["check", "p"]).status.code(), Some(2));
+    assert_eq!(uncle_in(&tmp, &["check", "p", "with", "-layer:sys"]).status.code(), Some(0));
+}
+
+#[test]
+fn help_check_icerir() {
+    let o = uncle(&["help"]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("uncle check"));
+}
