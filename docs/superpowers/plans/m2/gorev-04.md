@@ -66,3 +66,8 @@
 
 - [ ] **Adım 2:** FAIL. **Adım 3:** Uygula. **Adım 4:** `cargo test -p erkin_core` → PASS.
 - [ ] **Adım 5: Commit** ("M2 Görev 4: çekirdeğin tamamı IR'a iniyor").
+
+**Dalga 1'den notlar (PM):**
+- `lower.rs` hem `ast::*` hem `ir::*`'ı glob ile alıyor; iki modülde de `BinOp` var → `ast::BinOp` / `ir::BinOp` diye nitele.
+- Parser, fonksiyon gövdesindeki `static`'i E0006 ile reddediyor (yeni kod yok); bunu değiştirme.
+- Görev 2'nin geçici E0006 kollarını (`if_henuz_indirilmez`, `yeni_yapilar_henuz_indirilmez` testleri dahil) kaldır; o testler bu görevin gerçek testleriyle değişir.

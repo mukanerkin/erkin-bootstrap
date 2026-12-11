@@ -78,9 +78,9 @@ Her oturum bu dosyayı ve **yalnız kendi görev dosyalarını** okur.
 
 | # | Dosya | Konu | Crate / alan | Bağlı | Dalga |
 |---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | lexer operatörleri, AST, parser | `erkin_syntax` | — | 1 · oturum A |
-| 2 | [gorev-02.md](gorev-02.md) | IR tipleri + geçici kollar | `erkin_core/ir.rs`, `lower.rs`, `erkin_x86_64/codegen.rs` (yalnız geçici kol) | 1 | 1 · oturum A |
-| 3 | [gorev-03.md](gorev-03.md) | kodlayıcı ekleri + ELF BSS segmenti | `erkin_x86_64/encode.rs`, `elf.rs` | — | 1 · oturum B |
+| 1 | [gorev-01.md](gorev-01.md) | lexer operatörleri, AST, parser | `erkin_syntax` | — | ✅ ana dalda |
+| 2 | [gorev-02.md](gorev-02.md) | IR tipleri + geçici kollar | `erkin_core/ir.rs`, `lower.rs`, `erkin_x86_64/codegen.rs` (yalnız geçici kol) | 1 | ✅ ana dalda |
+| 3 | [gorev-03.md](gorev-03.md) | kodlayıcı ekleri + ELF BSS segmenti | `erkin_x86_64/encode.rs`, `elf.rs` | — | ✅ ana dalda |
 | 4 | [gorev-04.md](gorev-04.md) | indirme (lower) | `erkin_core/lower.rs` | 1, 2 | 2 · oturum C |
 | 5 | [gorev-05.md](gorev-05.md) | `uncle check` | `uncle` | 4 | 2 · oturum C |
 | 6 | [gorev-06.md](gorev-06.md) | kod üretici | `erkin_x86_64/codegen.rs`, `lib.rs` | 2, 3 | 2 · oturum D |
