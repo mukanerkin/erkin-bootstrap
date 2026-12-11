@@ -2,3 +2,4 @@
 //! çeviri. Assembler, linker ya da libc kullanılmaz.
 
 pub mod encode;
+pub mod elf;
