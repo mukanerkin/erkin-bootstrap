@@ -6,7 +6,8 @@ Bootstrap dili Rust.
 
 ## Belgeler
 - Tasarım (onaylı): `docs/superpowers/specs/2026-12-11-uncle-design.md`
-- Uygulama planları: `docs/superpowers/plans/`. Bir görev alan oturum **yalnız
+- Uygulama planları: `docs/superpowers/plans/<aşama>/`. Önce `00-ortak.md`, sonra
+  yalnız kendi `gorev-NN.md` dosyaların. Bir görev alan oturum **yalnız
   kendi görevlerini** uygular.
 - Dilin bugünkü tanımı: `docs/spec.md` (M1 sonunda oluşur)
 
