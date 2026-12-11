@@ -2,7 +2,8 @@
 
 use crate::vm::{Memory, MetaHost};
 use erkin_core::ir::MetaFn;
-use erkin_syntax::ast::{BinOp, Expr, Stmt};
+use crate::program::{self, Node, BUILT};
+use erkin_syntax::ast::{BinOp, Expr, Form, Stmt, TypeExpr};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::Cursor;
 use erkin_syntax::span::Span;
@@ -21,6 +22,10 @@ pub enum Item {
     List(Vec<u64>),
     /// `meta.map()` tablosu.
     Map(HashMap<MapKey, u64>),
+    /// `meta.parse_type` ile okunan tür ifadesi.
+    Type(TypeExpr),
+    /// `program` kancasının düğüm ağacındaki bir düğüm (`crate::program`).
+    Node(Node),
 }
 
 /// Tablo anahtarı: ad/etiket tutamaçları metinleriyle, öbür sayılar değerleriyle karşılaştırılır.
@@ -52,7 +57,7 @@ const BINOPS: [(&str, BinOp); 14] = [
     (">=", BinOp::Ge),
 ];
 
-fn expr_span(e: &Expr) -> Span {
+pub(crate) fn expr_span(e: &Expr) -> Span {
     match e {
         Expr::Int(_, s)
         | Expr::Str(_, s)
@@ -77,12 +82,86 @@ pub struct Host<'x, 'a, 'h> {
     /// Her girdi kaynak konumuyla: `parse_*` ile okunanlar kendi konumunu, kurulanlar `at`'i taşır.
     arena: Vec<(Item, Span)>,
     cur: Option<&'x mut Cursor<'a, 'h>>,
+    /// `Some(katman)`: `program` kancası modu; düğüm işlevleri ve `layer()` açıktır.
+    layer: Option<u64>,
 }
 
 impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// `cur` verilmezse okuma işlevleri (`parse_*`, `expect_*`, ...) E0045 verir.
     pub fn new(contract: &'x str, at: Span, counter: &'x Cell<u64>, cur: Option<&'x mut Cursor<'a, 'h>>) -> Self {
-        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur }
+        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None }
+    }
+
+    /// `program` kancası modu: imleç yoktur; kurulan öğeler geçici `BUILT` konumunu
+    /// taşır ve `replace` ile yerleştikleri düğümün konumunu alır.
+    pub fn for_program(contract: &'x str, counter: &'x Cell<u64>, layer: u64) -> Self {
+        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer) }
+    }
+
+    /// Kontratın adı.
+    pub(crate) fn contract(&self) -> &str {
+        self.contract
+    }
+
+    /// `parse` kancasının döndürdüğü öğeyi üst seviye biçime çevirir (tasarım §4).
+    pub fn take_form(&self, h: u64) -> Result<Form, Diagnostic> {
+        self.form_at(h, 0)
+    }
+
+    fn form_at(&self, h: u64, depth: usize) -> Result<Form, Diagnostic> {
+        if h & TAG == 0 {
+            return Ok(Form::Int(h, self.at));
+        }
+        let expected = "biçim öğesi (sayı, ad, ifade, tür, liste ya da blok)";
+        // Kendini içeren liste sonsuz biçim olurdu; derinlik arena boyunu aşamaz.
+        if depth > self.arena.len() {
+            return Err(self.bad("parse", expected, h));
+        }
+        match self.entry(h) {
+            Some((Item::Name(n, sp), _)) => Ok(Form::Name(n.clone(), *sp)),
+            Some((Item::Expr(e), _)) => Ok(Form::Expr(e.clone())),
+            Some((Item::Type(t), _)) => Ok(Form::Type(t.clone())),
+            Some((Item::Block(b), sp)) => Ok(Form::Block(b.clone(), *sp)),
+            Some((Item::List(v), sp)) => {
+                let parts = v.iter().map(|&x| self.form_at(x, depth + 1)).collect::<Result<_, _>>()?;
+                Ok(Form::List(parts, *sp))
+            }
+            _ => Err(self.bad("parse", expected, h)),
+        }
+    }
+
+    // ---- düğüm ağacı erişimi (`crate::program`) ----
+
+    pub(crate) fn alloc_at(&mut self, item: Item, span: Span) -> u64 {
+        self.arena.push((item, span));
+        TAG | self.arena.len() as u64
+    }
+
+    /// Düğüm ve konumu; düğüm olmayan tutamaçta `None`.
+    pub(crate) fn node(&self, h: u64) -> Option<(&Node, Span)> {
+        match self.entry(h) {
+            Some((Item::Node(n), sp)) => Some((n, *sp)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn node_mut(&mut self, h: u64) -> Option<&mut Node> {
+        match self.index(h).and_then(|i| self.arena.get_mut(i)) {
+            Some((Item::Node(n), _)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Düğümün kaydını ve konumunu yerinde değiştirir (tutamaç aynı kalır).
+    pub(crate) fn set_node(&mut self, h: u64, n: Node, span: Span) {
+        if let Some(slot) = self.index(h).and_then(|i| self.arena.get_mut(i)) {
+            *slot = (Item::Node(n), span);
+        }
+    }
+
+    /// Katman (`program` modunda).
+    pub(crate) fn layer(&self) -> Option<u64> {
+        self.layer
     }
 
     /// `Cursor` tutamacı (her zaman 1).
@@ -93,11 +172,6 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// Arenaya girdi ekler, tutamacını verir; konumu `at`'tir.
     pub fn alloc(&mut self, item: Item) -> u64 {
         self.alloc_at(item, self.at)
-    }
-
-    fn alloc_at(&mut self, item: Item, span: Span) -> u64 {
-        self.arena.push((item, span));
-        TAG | self.arena.len() as u64
     }
 
     /// Tutamacın girdisi (testler ve genişletici için).
@@ -135,12 +209,12 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     // ---- yardımcılar ----
 
-    fn bad(&self, func: &str, expected: &str, h: u64) -> Diagnostic {
+    pub(crate) fn bad(&self, func: &str, expected: &str, h: u64) -> Diagnostic {
         let span = self.entry(h).map(|(_, s)| *s).unwrap_or(self.at);
         diag::bad_handle(self.contract, func, &format!("beklenen: {expected}"), Some(span))
     }
 
-    fn fail(&self, message: &str) -> Diagnostic {
+    pub(crate) fn fail(&self, message: &str) -> Diagnostic {
         diag::contract_error(self.contract, message, Some(self.at))
     }
 
@@ -170,18 +244,22 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         Ok(self.alloc_at(Item::Block(b), at))
     }
 
+    /// İfade argümanı: kurulmuş ifade ya da (program kancasında) ifade düğümü.
     fn expr(&self, f: MetaFn, h: u64) -> Result<Expr, Diagnostic> {
         match self.item(h) {
             Some(Item::Expr(e)) => Ok(e.clone()),
+            Some(Item::Node(n)) if n.kind.is_expr() => program::node_expr(self, h),
             _ => Err(self.bad(f.name(), "ifade", h)),
         }
     }
 
     /// Ad argümanı: `Name` tutamacı (`parse_ident`/`new_name`) ya da dize sabiti.
-    fn name_arg(&self, f: MetaFn, h: u64, mem: &Memory) -> Result<String, Diagnostic> {
+    /// Program kancasında adı olan bir düğüm de verilebilir.
+    pub(crate) fn name_arg(&self, f: MetaFn, h: u64, mem: &Memory) -> Result<String, Diagnostic> {
         if h & TAG != 0 {
             return match self.item(h) {
                 Some(Item::Name(n, _)) => Ok(n.clone()),
+                Some(Item::Node(Node { name: Some(n), .. })) => Ok(n.clone()),
                 _ => Err(self.bad(f.name(), "ad", h)),
             };
         }
@@ -199,7 +277,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         self.string(f, h, mem, "etiket")
     }
 
-    fn string(&self, f: MetaFn, addr: u64, mem: &Memory, expected: &str) -> Result<String, Diagnostic> {
+    pub(crate) fn string(&self, f: MetaFn, addr: u64, mem: &Memory, expected: &str) -> Result<String, Diagnostic> {
         if addr & TAG != 0 {
             return Err(self.bad(f.name(), expected, addr));
         }
@@ -220,7 +298,10 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
             return Ok(MapKey::Int(k));
         }
         match self.item(k) {
-            Some(Item::Name(n, _)) | Some(Item::Label(n)) | Some(Item::Expr(Expr::Name(n, _))) => Ok(MapKey::Text(n.clone())),
+            Some(Item::Name(n, _))
+            | Some(Item::Label(n))
+            | Some(Item::Expr(Expr::Name(n, _)))
+            | Some(Item::Node(Node { name: Some(n), .. })) => Ok(MapKey::Text(n.clone())),
             _ => Err(self.bad(f.name(), "tamsayı, ad ya da etiket anahtarı", k)),
         }
     }
@@ -241,10 +322,12 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         }
     }
 
+    /// Program kancasının adları `p` önekiyle genişletmelerinkinden ayrılır.
     fn fresh(&self, tag: char) -> String {
         let n = self.counter.get();
         self.counter.set(n + 1);
-        format!("${}${}{}", self.contract, tag, n)
+        let pre = if self.layer.is_some() { "p" } else { "" };
+        format!("${}${pre}{}{}", self.contract, tag, n)
     }
 }
 
@@ -345,6 +428,7 @@ impl MetaHost for Host<'_, '_, '_> {
                 let add = match self.item(a[1]) {
                     Some(Item::Stmt(st)) => vec![st.clone()],
                     Some(Item::Block(v)) => v.clone(),
+                    Some(Item::Node(n)) if n.kind.is_stmt() => program::node_stmts(self, a[1])?,
                     _ => return Err(self.bad(f.name(), "deyim ya da blok", a[1])),
                 };
                 let target = self.index(a[0]);
@@ -408,7 +492,7 @@ impl MetaHost for Host<'_, '_, '_> {
                 let args = vec![self.expr(f, a[1])?, self.expr(f, a[2])?];
                 Ok(self.alloc(Item::Stmt(Stmt::Expr(Expr::Call { name: format!("store{w}"), args, span: at }))))
             }
-            // Düğüm ağacı yalnız `program` kancasında vardır (Görev 4 orada uygular).
+            // Düğüm ağacı yalnız `program` kancasında vardır.
             MetaFn::Is
             | MetaFn::ChildCount
             | MetaFn::Child
@@ -418,10 +502,26 @@ impl MetaHost for Host<'_, '_, '_> {
             | MetaFn::TypeOf
             | MetaFn::SetType
             | MetaFn::Replace
-            | MetaFn::Layer => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
-            // Görev 4: `parse_type`, `let_buf`, `static_buf` AST'in tür/tampon biçimleri gelince uygulanır.
-            MetaFn::ParseType | MetaFn::LetBuf | MetaFn::StaticBuf => {
-                Err(self.fail(&format!("`meta.{}` henüz uygulanmadı", f.name())))
+            | MetaFn::Layer => match self.layer {
+                Some(_) => program::node_call(self, f, a, mem),
+                None => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
+            },
+            MetaFn::ParseType => {
+                let t = self.cursor(f, a[0])?.parse_type()?;
+                let sp = t.span();
+                Ok(self.alloc_at(Item::Type(t), sp))
+            }
+            MetaFn::LetBuf => {
+                let name = self.name_arg(f, a[0], mem)?;
+                Ok(self.alloc(Item::Stmt(Stmt::LetBuf { name, size: a[1], span: at })))
+            }
+            // `static` deyim değil üst seviye öğedir; yalnız düğüm ağacına konabilir.
+            MetaFn::StaticBuf => match self.layer {
+                Some(_) => {
+                    let name = self.name_arg(f, a[0], mem)?;
+                    Ok(program::static_node(self, name, a[1]))
+                }
+                None => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
             }
         }
     }
@@ -693,14 +793,18 @@ mod tests {
     }
 
     #[test]
-    fn gorev4_yer_tutuculari() {
+    fn let_buf_ve_static_buf_genisletmede() {
         let c = Cell::new(0);
         let mut h = yeni(&c);
-        for f in [MetaFn::ParseType, MetaFn::LetBuf, MetaFn::StaticBuf] {
-            let args = (0..f.arity()).map(|_| i(0)).collect();
-            let e = kos(&mut h, &[], mc(f, args)).unwrap_err();
-            assert_eq!(e.code, "E0045", "`{}` henüz E0045 vermeli", f.name());
-            assert!(e.message.contains(f.name()), "mesaj işlevi anmalı: {}", e.message);
-        }
+        let b = kos(&mut h, &["t"], mc(MetaFn::LetBuf, vec![s(0), i(16)])).unwrap();
+        assert!(
+            matches!(h.item(b), Some(Item::Stmt(Stmt::LetBuf { name, size: 16, span })) if name == "t" && *span == AT),
+            "let_buf(\"t\", 16) → Stmt::LetBuf olmalı: {:?}", h.item(b)
+        );
+        let e = kos(&mut h, &["u"], mc(MetaFn::StaticBuf, vec![s(0), i(8)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "static_buf genişletmede E0045 olmalı: {}", e.message);
+        assert!(e.message.contains("static_buf") && e.message.contains("program"), "mesaj işlevi ve `program`'ı anmalı: {}", e.message);
+        let e = kos(&mut h, &[], mc(MetaFn::ParseType, vec![i(1 << 62 | 1)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "imleçsiz parse_type E0045 olmalı: {}", e.message);
     }
 }

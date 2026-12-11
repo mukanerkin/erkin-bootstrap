@@ -3,7 +3,7 @@
 use crate::contract::{ContractSet, LoadedContract};
 use crate::host::Host;
 use crate::vm::Vm;
-use erkin_syntax::ast::Stmt;
+use erkin_syntax::ast::{Decl, Form, Stmt};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::{Cursor, FormHost};
 use erkin_syntax::span::Span;
@@ -61,6 +61,21 @@ impl<'c> Expander<'c> {
         let block = vm.call(lower, &[form], &mut host).map_err(konum)?;
         host.take_block(block)
     }
+
+    /// Üst seviye biçim: `parse` kancası zorunludur, dönen öğe `Form`'a çevrilir.
+    fn run_decl(&self, vm: &mut Vm, c: &LoadedContract, word: &str, at: Span, cur: &mut Cursor) -> Result<Form, Diagnostic> {
+        let Some(parse) = c.parse_hook else {
+            let msg = format!("`{word}` üst seviyede kullanıldı ama `{}` kontratının `parse` kancası yok", c.name);
+            return Err(diag::contract_error(&c.name, &msg, Some(at)));
+        };
+        let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
+        let konum = |mut e: Diagnostic| {
+            e.span = e.span.or(Some(at));
+            e
+        };
+        let form = vm.call(parse, &[host.cursor_handle()], &mut host).map_err(konum)?;
+        host.take_form(form)
+    }
 }
 
 impl FormHost for Expander<'_> {
@@ -77,6 +92,17 @@ impl FormHost for Expander<'_> {
         let r = self.run(&mut vm, c, at, cur);
         self.pool.borrow_mut()[idx].push(vm);
         r
+    }
+
+    fn expand_decl(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Decl, Diagnostic> {
+        let Some(idx) = self.owner(word) else {
+            return Err(diag::no_contract_for(word, at));
+        };
+        let c = &self.set.contracts[idx];
+        let mut vm = self.take_vm(idx, c)?;
+        let r = self.run_decl(&mut vm, c, word, at, cur);
+        self.pool.borrow_mut()[idx].push(vm);
+        Ok(Decl { keyword: word.to_string(), contract: c.name.clone(), form: r?, span: at })
     }
 }
 

@@ -6,3 +6,4 @@ pub mod load;
 pub mod vm;
 pub mod expand;
 pub mod host;
+pub mod program;
