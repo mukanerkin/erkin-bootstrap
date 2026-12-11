@@ -1,0 +1,10 @@
+[package]
+name = "erkin_x86_64"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+erkin_core = { path = "../erkin_core" }
+
+[dev-dependencies]
+erkin_syntax = { path = "../erkin_syntax" }

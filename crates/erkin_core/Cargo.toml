@@ -1,0 +1,7 @@
+[package]
+name = "erkin_core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+erkin_syntax = { path = "../erkin_syntax" }
