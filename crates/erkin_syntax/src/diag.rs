@@ -169,6 +169,32 @@ pub fn static_size_zero(name: &str, span: Span) -> Diagnostic {
     at("E0039", format!("`static {name}` boyutu sıfır olamaz"), span)
 }
 
+/// `at` ile aynı, ama konum isteğe bağlı: IR'da konum bilgisi yoktur.
+fn maybe_at(code: &'static str, message: String, span: Option<Span>) -> Diagnostic {
+    Diagnostic { code, message, span }
+}
+
+pub fn contract_forbidden_op(contract: &str, func: &str, what: &str) -> Diagnostic {
+    bare("E0041", format!("`{contract}` kontratı derleme anında `{what}` kullanamaz (`{func}` işlevinde)"))
+}
+
+pub fn contract_step_limit(contract: &str, limit: u64) -> Diagnostic {
+    bare("E0042", format!("`{contract}` kontratı sınırı aştı: tek kanca çağrısında en fazla {limit} adım ve en fazla 100000 iç içe çağrı yapılabilir"))
+}
+
+/// Kontratın kendi hatası (`meta.error`); `span` tutamacın kaynak konumudur.
+pub fn contract_error(contract: &str, message: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0045", format!("`{contract}` kontratı: {message}"), span)
+}
+
+pub fn contract_bad_address(contract: &str, addr: u64) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: kontrat geçersiz bellek adresi: {addr:#x}"))
+}
+
+pub fn contract_div_zero(contract: &str) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: sıfıra bölme"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +250,17 @@ mod tests {
         for (kod, beklenen) in kodlar {
             assert_eq!(kod, beklenen, "kurucu yanlış kod döndürdü");
         }
+    }
+
+    #[test]
+    fn kontrat_motoru_kurucu_kodlari() {
+        let s = Span { line: 1, col: 1 };
+        assert_eq!(contract_forbidden_op("while", "f", "syscall").code, "E0041");
+        assert_eq!(contract_step_limit("while", 10).code, "E0042");
+        assert_eq!(contract_error("while", "m", Some(s)).code, "E0045");
+        assert_eq!(contract_error("while", "m", Some(s)).span, Some(s), "kontrat hatası verilen konumu taşımalı");
+        assert_eq!(contract_bad_address("while", 0).code, "E0045");
+        assert_eq!(contract_div_zero("while").code, "E0045");
     }
 
     #[test]

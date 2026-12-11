@@ -116,4 +116,140 @@ pub enum Inst {
     Argv,
     /// (yığın değişmez) baytlar olduğu gibi yayılır
     Raw(Vec<u8>),
+    /// a0..an-1 → dönüş. Yalnız kontrat kodunda (meta-VM) bulunur; kod üretici
+    /// bu komutu asla görmez, çünkü uygulama kodunda `meta.` E0040 ile reddedilir.
+    Meta { func: MetaFn, args: u32 },
+}
+
+/// Kontratın derleme anında çağırabildiği meta API işlevleri (tasarım §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MetaFn {
+    ParseExpr,
+    ParseBlock,
+    ParseIdent,
+    ExpectWord,
+    ExpectSymbol,
+    PeekWord,
+    Declared,
+    Int,
+    Name,
+    Binary,
+    Call,
+    Let,
+    Assign,
+    ExprStmt,
+    Label,
+    Goto,
+    IfNotGoto,
+    Return,
+    Block,
+    BlockPush,
+    NewLabel,
+    NewName,
+    List,
+    ListPush,
+    ListGet,
+    ListLen,
+    Error,
+}
+
+impl MetaFn {
+    /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
+    pub const ALL: [MetaFn; 27] = [
+        MetaFn::ParseExpr,
+        MetaFn::ParseBlock,
+        MetaFn::ParseIdent,
+        MetaFn::ExpectWord,
+        MetaFn::ExpectSymbol,
+        MetaFn::PeekWord,
+        MetaFn::Declared,
+        MetaFn::Int,
+        MetaFn::Name,
+        MetaFn::Binary,
+        MetaFn::Call,
+        MetaFn::Let,
+        MetaFn::Assign,
+        MetaFn::ExprStmt,
+        MetaFn::Label,
+        MetaFn::Goto,
+        MetaFn::IfNotGoto,
+        MetaFn::Return,
+        MetaFn::Block,
+        MetaFn::BlockPush,
+        MetaFn::NewLabel,
+        MetaFn::NewName,
+        MetaFn::List,
+        MetaFn::ListPush,
+        MetaFn::ListGet,
+        MetaFn::ListLen,
+        MetaFn::Error,
+    ];
+
+    /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
+    pub fn name(self) -> &'static str {
+        match self {
+            MetaFn::ParseExpr => "parse_expr",
+            MetaFn::ParseBlock => "parse_block",
+            MetaFn::ParseIdent => "parse_ident",
+            MetaFn::ExpectWord => "expect_word",
+            MetaFn::ExpectSymbol => "expect_symbol",
+            MetaFn::PeekWord => "peek_word",
+            MetaFn::Declared => "declared",
+            MetaFn::Int => "int",
+            MetaFn::Name => "name",
+            MetaFn::Binary => "binary",
+            MetaFn::Call => "call",
+            MetaFn::Let => "let",
+            MetaFn::Assign => "assign",
+            MetaFn::ExprStmt => "expr_stmt",
+            MetaFn::Label => "label",
+            MetaFn::Goto => "goto",
+            MetaFn::IfNotGoto => "if_not_goto",
+            MetaFn::Return => "return",
+            MetaFn::Block => "block",
+            MetaFn::BlockPush => "block_push",
+            MetaFn::NewLabel => "new_label",
+            MetaFn::NewName => "new_name",
+            MetaFn::List => "list",
+            MetaFn::ListPush => "list_push",
+            MetaFn::ListGet => "list_get",
+            MetaFn::ListLen => "list_len",
+            MetaFn::Error => "error",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<MetaFn> {
+        MetaFn::ALL.into_iter().find(|f| f.name() == s)
+    }
+
+    /// Argüman sayısı (tasarım §7 tablosu); kontratın ilk argümanı olan `cur`
+    /// dahil.
+    pub fn arity(self) -> u32 {
+        match self {
+            MetaFn::Block | MetaFn::NewLabel | MetaFn::NewName | MetaFn::List => 0,
+            MetaFn::ParseExpr
+            | MetaFn::ParseBlock
+            | MetaFn::ParseIdent
+            | MetaFn::Declared
+            | MetaFn::Int
+            | MetaFn::Name
+            | MetaFn::ExprStmt
+            | MetaFn::Label
+            | MetaFn::Goto
+            | MetaFn::Return
+            | MetaFn::ListLen => 1,
+            MetaFn::ExpectWord
+            | MetaFn::ExpectSymbol
+            | MetaFn::PeekWord
+            | MetaFn::Call
+            | MetaFn::Let
+            | MetaFn::Assign
+            | MetaFn::IfNotGoto
+            | MetaFn::BlockPush
+            | MetaFn::ListPush
+            | MetaFn::ListGet
+            | MetaFn::Error => 2,
+            MetaFn::Binary => 3,
+        }
+    }
 }

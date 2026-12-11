@@ -2,7 +2,8 @@
 //!
 //! Çıktı: ELF başlığı + 3 program başlığı yuvası + metin (ilk sayfada), ardından
 //! sayfa sınırına hizalı rodata. Section header yoktur. Metin segmenti `R|X`,
-//! rodata segmenti `R`; BSS varsa üçüncü segment `R|W` (dosyada yer tutmaz).
+//! rodata segmenti `R` (rodata boşsa yazılmaz); BSS varsa son segment `R|W`
+//! (dosyada yer tutmaz).
 //! Hiçbir segment hem yazılabilir hem çalıştırılabilir değildir (W^X).
 
 /// Programın yükleneceği taban sanal adres.
@@ -65,9 +66,12 @@ fn phdr(out: &mut Vec<u8>, flags: u32, offset: u64, filesz: u64, memsz: u64) {
 
 /// Çalıştırılabilir ELF64 imgesini üretir. `entry` sanal giriş adresidir.
 /// `bss_len > 0` ise dosyada yer tutmayan, sıfırlı `R|W` bir segment eklenir.
+/// Rodata boşsa sıfır boyutlu `PT_LOAD` yazılmaz; yerleşim (BSS adresi dahil)
+/// yine de aynı hizalama kuralıyla hesaplanır.
 pub fn write_elf(text: &[u8], rodata: &[u8], bss_len: u64, entry: u64) -> Vec<u8> {
     let ro_off = rodata_offset(text.len());
-    let phnum: u64 = if bss_len > 0 { 3 } else { 2 };
+    let has_rodata = !rodata.is_empty();
+    let phnum: u64 = 1 + has_rodata as u64 + (bss_len > 0) as u64;
     let mut out = Vec::with_capacity(ro_off as usize + rodata.len());
 
     // ELF başlığı
@@ -90,7 +94,9 @@ pub fn write_elf(text: &[u8], rodata: &[u8], bss_len: u64, entry: u64) -> Vec<u8
     // Program başlıkları: metin (R|X, başlıkları da kapsar), rodata (R).
     let text_size = HEADERS_SIZE + text.len() as u64;
     phdr(&mut out, PF_R | PF_X, 0, text_size, text_size);
-    phdr(&mut out, PF_R, ro_off, rodata.len() as u64, rodata.len() as u64);
+    if has_rodata {
+        phdr(&mut out, PF_R, ro_off, rodata.len() as u64, rodata.len() as u64);
+    }
     if bss_len > 0 {
         // BSS: dosyada bayt yok (filesz 0), bellekte sıfırlı. p_offset, p_vaddr
         // ile sayfa içinde uyumlu olsun diye vaddr − BASE alınır.
@@ -151,6 +157,23 @@ mod tests {
             assert_eq!(u32_at(&e, phdr(&e, i)), 1, "segment {i} PT_LOAD olmalı");
             assert_eq!(u64_at(&e, phdr(&e, i) + 48), 0x1000, "p_align 0x1000 olmalı");
         }
+    }
+
+    #[test]
+    fn rodata_bossa_segment_yok() {
+        let e = write_elf(&[0xC3], &[], 0, BASE + 0xE8);
+        assert_eq!(u16_at(&e, 56), 1, "rodata boşken yalnız metin segmenti olmalı (e_phnum 1)");
+        assert_eq!(u32_at(&e, phdr(&e, 0) + 4), 5, "tek segment R|X olmalı");
+    }
+
+    #[test]
+    fn rodata_bos_bss_var() {
+        let e = write_elf(&[0xC3], &[], 64, BASE + 0xE8);
+        assert_eq!(u16_at(&e, 56), 2, "rodata boş, BSS var: e_phnum 2");
+        let flags: Vec<u32> = (0..2).map(|i| u32_at(&e, phdr(&e, i) + 4)).collect();
+        assert_eq!(flags, [5, 6], "bayraklar [R|X, R|W] olmalı");
+        assert_eq!(u64_at(&e, phdr(&e, 1) + 40), 64, "BSS p_memsz yanlış");
+        assert_eq!(u64_at(&e, phdr(&e, 1) + 16), layout(1, 0).bss_vaddr, "BSS adresi rodata boşken de aynı kuralla hesaplanmalı");
     }
 
     #[test]

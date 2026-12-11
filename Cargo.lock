@@ -10,6 +10,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "erkin_meta"
+version = "0.1.0"
+dependencies = [
+ "erkin_core",
+ "erkin_syntax",
+]
+
+[[package]]
 name = "erkin_syntax"
 version = "0.1.0"
 
