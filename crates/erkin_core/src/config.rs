@@ -38,12 +38,19 @@ impl Layer {
     }
 }
 
+/// `contracts` listesindeki bir başvuru: çıplak ad aranır, tırnaklı değer tam yoldur.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContractRef {
+    Name(String, Span),
+    Path(String, Span),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub layer: Layer,
     pub target: String,
     pub profile: String,
-    pub contracts: Vec<String>,
+    pub contracts: Vec<ContractRef>,
 }
 
 impl Default for Config {
@@ -109,15 +116,75 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
                     .strip_prefix('[')
                     .and_then(|v| v.strip_suffix(']'))
                     .ok_or_else(|| diag::config_bad_value(key, value, val_span))?;
-                if !inner.trim().is_empty() {
-                    return Err(diag::contracts_not_yet(val_span));
-                }
+                // `inner`, `value`'nun `[`'den sonrasıdır: bayt konumu `value` başına göre.
+                let inner_at = eq + 1 + value_lead + 1;
+                cfg.contracts = parse_contract_refs(inner, key, value, line_no, |b| col_of(inner_at + b), val_span)?;
             }
             _ => return Err(diag::config_unknown_key(key, key_span)),
         }
         seen.push(key);
     }
     Ok(cfg)
+}
+
+/// `a, b, "yol"` listesi. Çıplak ad `[A-Za-z_][A-Za-z0-9_]*`; tırnak içi kaçışsız yoldur.
+fn parse_contract_refs(
+    inner: &str,
+    key: &str,
+    value: &str,
+    line: u32,
+    col_at: impl Fn(usize) -> u32,
+    val_span: Span,
+) -> Result<Vec<ContractRef>, Diagnostic> {
+    let bad = || diag::config_bad_value(key, value, val_span);
+    let mut out: Vec<ContractRef> = Vec::new();
+    if inner.trim().is_empty() {
+        return Ok(out);
+    }
+    let bytes = inner.as_bytes();
+    let mut i = 0;
+    loop {
+        while i < bytes.len() && bytes[i] == b' ' {
+            i += 1;
+        }
+        let span = Span { line, col: col_at(i) };
+        let item = if bytes.get(i) == Some(&b'"') {
+            let rest = &inner[i + 1..];
+            let end = rest.find('"').ok_or_else(bad)?;
+            i += end + 2;
+            ContractRef::Path(rest[..end].to_string(), span)
+        } else {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b',' {
+                i += 1;
+            }
+            let word = inner[start..i].trim();
+            let mut cs = word.chars();
+            let ok = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && cs.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !ok {
+                return Err(bad());
+            }
+            ContractRef::Name(word.to_string(), span)
+        };
+        let dup = out.iter().any(|r| match (r, &item) {
+            (ContractRef::Name(a, _), ContractRef::Name(b, _)) | (ContractRef::Path(a, _), ContractRef::Path(b, _)) => a == b,
+            _ => false,
+        });
+        if dup {
+            let (ContractRef::Name(n, sp) | ContractRef::Path(n, sp)) = &item;
+            return Err(diag::duplicate_name(n, *sp));
+        }
+        out.push(item);
+        while i < bytes.len() && bytes[i] == b' ' {
+            i += 1;
+        }
+        match bytes.get(i) {
+            None => return Ok(out),
+            Some(b',') => i += 1,
+            Some(_) => return Err(bad()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -158,8 +225,27 @@ mod tests {
     }
 
     #[test]
-    fn kontrat_listesi_bos_olmali() {
-        assert_eq!(parse_config("contracts = [while]").unwrap_err().code, "E0022");
+    fn config_kontrat_ad_ve_yol() {
+        let c = parse_config("contracts = [while, \"v/x.erkin\"]").unwrap();
+        assert_eq!(c.contracts.len(), 2);
+        assert!(matches!(&c.contracts[0], ContractRef::Name(n, s) if n == "while" && s.line == 1 && s.col == 14));
+        assert!(matches!(&c.contracts[1], ContractRef::Path(p, _) if p == "v/x.erkin"));
+    }
+
+    #[test]
+    fn config_kontrat_tekrari() {
+        assert_eq!(parse_config("contracts = [while, for, while]").unwrap_err().code, "E0008");
+        assert_eq!(parse_config("contracts = [\"a.erkin\", \"a.erkin\"]").unwrap_err().code, "E0008");
+        // Aynı yazım farklı türdür: ad ile yol çakışmaz.
+        assert!(parse_config("contracts = [a, \"a\"]").is_ok());
+    }
+
+    #[test]
+    fn config_kontrat_gecersiz_biciimler() {
+        assert_eq!(parse_config("contracts = [a,,b]").unwrap_err().code, "E0021");
+        assert_eq!(parse_config("contracts = [1x]").unwrap_err().code, "E0021");
+        assert_eq!(parse_config("contracts = [\"yarim]").unwrap_err().code, "E0021");
+        assert_eq!(parse_config("contracts = while").unwrap_err().code, "E0021");
     }
 
     #[test]

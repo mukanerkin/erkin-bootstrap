@@ -19,7 +19,8 @@ pub enum Tok {
     RBrace,
     LBracket,
     RBracket,
-    /// Çekirdek operatörü: `== != <= >= << >> + - * & | ^ ~ < >`.
+    /// Çekirdek operatörü: `== != <= >= << >> + - * & | ^ ~ < >`; ayrıca `.` ve `..`
+    /// (yalnız kontrat dosyasında anlamlı).
     Op(&'static str),
     Comma,
     Eq,
@@ -136,6 +137,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                         '^' => Tok::Op("^"),
                         _ => Tok::Op("~"),
                     }
+                };
+                out.push(Token { tok, span });
+            }
+            '.' => {
+                cur.bump();
+                let tok = if cur.peek() == Some('.') {
+                    cur.bump();
+                    Tok::Op("..")
+                } else {
+                    Tok::Op(".")
                 };
                 out.push(Token { tok, span });
             }
@@ -395,5 +406,15 @@ mod tests {
     #[test]
     fn crlf_satir_sonu_olur() {
         assert_eq!(toks("a\r\nb"), vec![Tok::Ident("a".into()), Tok::Newline, Tok::Ident("b".into()), Tok::Eof]);
+    }
+
+    #[test]
+    fn iki_nokta_operator() {
+        assert_eq!(
+            toks("0..10"),
+            vec![Tok::Int(0), Tok::Op(".."), Tok::Int(10), Tok::Eof],
+            "`0..10` üç belirteç olmalı"
+        );
+        assert_eq!(toks("a.b"), vec![Tok::Ident("a".into()), Tok::Op("."), Tok::Ident("b".into()), Tok::Eof]);
     }
 }
