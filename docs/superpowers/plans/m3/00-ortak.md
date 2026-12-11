@@ -130,9 +130,9 @@ impl Vm {
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga |
 |---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | `.`/`..`, `meta.`/`base.` çağrıları, kontrat dosyası parser'ı, teşhisler | `erkin_syntax` | — | 1 · A |
-| 2 | [gorev-02.md](gorev-02.md) | `FormHost`/`Cursor`, devretme, `declared`, `expansions`; config `ContractRef` | `erkin_syntax/parser.rs`, `erkin_core/config.rs` | 1 | 1 · A |
-| 3 | [gorev-03.md](gorev-03.md) | `Inst::Meta`, `MetaFn`, `erkin_meta` crate'i: tipler + VM; ELF sıfır segment | `erkin_core/ir.rs`, `erkin_meta`, `erkin_x86_64` | — | 1 · B |
+| 1 | [gorev-01.md](gorev-01.md) | `.`/`..`, `meta.`/`base.` çağrıları, kontrat dosyası parser'ı, teşhisler | `erkin_syntax` | — | ✅ ana dalda |
+| 2 | [gorev-02.md](gorev-02.md) | `FormHost`/`Cursor`, devretme, `declared`, `expansions`; config `ContractRef` | `erkin_syntax/parser.rs`, `erkin_core/config.rs` | 1 | ✅ ana dalda |
+| 3 | [gorev-03.md](gorev-03.md) | `Inst::Meta`, `MetaFn`, `erkin_meta` crate'i: tipler + VM; ELF sıfır segment | `erkin_core/ir.rs`, `erkin_meta`, `erkin_x86_64` | — | ✅ ana dalda |
 | 4 | [gorev-04.md](gorev-04.md) | kontratı IR'a indirme, arama, `extends`/`base`, `uses` sırası, kelime tablosu | `erkin_core/lower.rs`, `erkin_meta/load.rs` | 1–3 | 2 · C |
 | 5 | [gorev-05.md](gorev-05.md) | meta API (host), tutamaç arenası, genişletici (`FormHost` uygulaması) | `erkin_meta/host.rs`, `expand.rs` | 1–3 | 2 · D |
 | 6 | [gorev-06.md](gorev-06.md) | uncle entegrasyonu, `contracts/while.erkin`, `for.erkin`, e2e, spec | `uncle`, `contracts/`, `docs` | 4, 5 | 3 · E |
