@@ -7,6 +7,7 @@ use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::Cursor;
 use erkin_syntax::span::Span;
 use std::cell::Cell;
+use std::collections::HashMap;
 
 /// Arena girdisi. Tutamaç = 1 tabanlı indeks; 0 boş anlamına gelir.
 #[derive(Debug, Clone)]
@@ -18,6 +19,15 @@ pub enum Item {
     Name(String, Span),
     Label(String),
     List(Vec<u64>),
+    /// `meta.map()` tablosu.
+    Map(HashMap<MapKey, u64>),
+}
+
+/// Tablo anahtarı: ad/etiket tutamaçları metinleriyle, öbür sayılar değerleriyle karşılaştırılır.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MapKey {
+    Int(u64),
+    Text(String),
 }
 
 /// Tutamaçlar bu bitle etiketlenir; VM belleği bu büyüklüğe ulaşamadığı için bir dize
@@ -200,6 +210,34 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         }
     }
 
+    /// Tablo anahtarı. Dize sabitleri adres olduğundan metin sayılmaz; metin anahtarı
+    /// ad (`meta.name`, `parse_ident`, `new_name`) ya da etiket tutamacıyla verilir.
+    fn map_key(&self, f: MetaFn, k: u64) -> Result<MapKey, Diagnostic> {
+        if k & TAG == 0 {
+            return Ok(MapKey::Int(k));
+        }
+        match self.item(k) {
+            Some(Item::Name(n, _)) | Some(Item::Label(n)) | Some(Item::Expr(Expr::Name(n, _))) => Ok(MapKey::Text(n.clone())),
+            _ => Err(self.bad(f.name(), "tamsayı, ad ya da etiket anahtarı", k)),
+        }
+    }
+
+    fn map_mut(&mut self, f: MetaFn, h: u64) -> Result<&mut HashMap<MapKey, u64>, Diagnostic> {
+        let err = self.bad(f.name(), "tablo", h);
+        match self.index(h).and_then(|i| self.arena.get_mut(i)) {
+            Some((Item::Map(m), _)) => Ok(m),
+            _ => Err(err),
+        }
+    }
+
+    /// `load`/`store` genişliği: 8, 16, 32 ya da 64.
+    fn width(&self, f: MetaFn, w: u64) -> Result<u64, Diagnostic> {
+        match w {
+            8 | 16 | 32 | 64 => Ok(w),
+            _ => Err(self.fail(&format!("`meta.{}`: genişlik 8, 16, 32 ya da 64 olmalı, {w} verildi", f.name()))),
+        }
+    }
+
     fn fresh(&self, tag: char) -> String {
         let n = self.counter.get();
         self.counter.set(n + 1);
@@ -342,6 +380,45 @@ impl MetaHost for Host<'_, '_, '_> {
                 let msg = self.string(f, a[1], mem, "dize")?;
                 let span = self.entry(a[0]).map(|(_, s)| *s).unwrap_or(at);
                 Err(diag::contract_error(self.contract, &msg, Some(span)))
+            }
+            MetaFn::Map => Ok(self.alloc(Item::Map(HashMap::new()))),
+            MetaFn::MapGet => {
+                let k = self.map_key(f, a[1])?;
+                Ok(self.map_mut(f, a[0])?.get(&k).copied().unwrap_or(0))
+            }
+            MetaFn::MapSet => {
+                let k = self.map_key(f, a[1])?;
+                self.map_mut(f, a[0])?.insert(k, a[2]);
+                Ok(0)
+            }
+            MetaFn::MapHas => {
+                let k = self.map_key(f, a[1])?;
+                Ok(self.map_mut(f, a[0])?.contains_key(&k) as u64)
+            }
+            MetaFn::Load => {
+                let w = self.width(f, a[0])?;
+                let addr = self.expr(f, a[1])?;
+                Ok(self.alloc(Item::Expr(Expr::Call { name: format!("load{w}"), args: vec![addr], span: at })))
+            }
+            MetaFn::Store => {
+                let w = self.width(f, a[0])?;
+                let args = vec![self.expr(f, a[1])?, self.expr(f, a[2])?];
+                Ok(self.alloc(Item::Stmt(Stmt::Expr(Expr::Call { name: format!("store{w}"), args, span: at }))))
+            }
+            // Düğüm ağacı yalnız `program` kancasında vardır (Görev 4 orada uygular).
+            MetaFn::Is
+            | MetaFn::ChildCount
+            | MetaFn::Child
+            | MetaFn::IntValue
+            | MetaFn::NameEq
+            | MetaFn::OpEq
+            | MetaFn::TypeOf
+            | MetaFn::SetType
+            | MetaFn::Replace
+            | MetaFn::Layer => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
+            // Görev 4: `parse_type`, `let_buf`, `static_buf` AST'in tür/tampon biçimleri gelince uygulanır.
+            MetaFn::ParseType | MetaFn::LetBuf | MetaFn::StaticBuf => {
+                Err(self.fail(&format!("`meta.{}` henüz uygulanmadı", f.name())))
             }
         }
     }
@@ -512,5 +589,115 @@ mod tests {
         // Etiketli ama arenada olmayan değer E0050.
         let e = kos(&mut h, &[], mc(MetaFn::Name, vec![i((1 << 62) | 999)])).unwrap_err();
         assert_eq!(e.code, "E0050", "arenada olmayan etiketli değer E0050 olmalı: {}", e.message);
+    }
+
+    #[test]
+    fn map_temel() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let m = kos(&mut h, &[], mc(MetaFn::Map, vec![])).unwrap();
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapSet, vec![i(m), i(5), i(50)])).unwrap(), 0, "map_set 0 dönmeli");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapGet, vec![i(m), i(5)])).unwrap(), 50, "map_get(5) 50 olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapHas, vec![i(m), i(5)])).unwrap(), 1, "map_has(5) 1 olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapGet, vec![i(m), i(6)])).unwrap(), 0, "olmayan anahtar 0 olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapHas, vec![i(m), i(6)])).unwrap(), 0, "map_has(6) 0 olmalı");
+        kos(&mut h, &[], mc(MetaFn::MapSet, vec![i(m), i(5), i(51)])).unwrap();
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapGet, vec![i(m), i(5)])).unwrap(), 51, "map_set üzerine yazmalı");
+        // Tablo olmayan tutamaç E0050.
+        let l = kos(&mut h, &[], mc(MetaFn::List, vec![])).unwrap();
+        let e = kos(&mut h, &[], mc(MetaFn::MapGet, vec![i(l), i(5)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "liste tablo değildir: {}", e.message);
+    }
+
+    #[test]
+    fn map_ad_anahtari() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let m = kos(&mut h, &[], mc(MetaFn::Map, vec![])).unwrap();
+        let x1 = kos(&mut h, &["x"], mc(MetaFn::Name, vec![s(0)])).unwrap();
+        let x2 = kos(&mut h, &["x"], mc(MetaFn::Name, vec![s(0)])).unwrap();
+        let y = kos(&mut h, &["y"], mc(MetaFn::Name, vec![s(0)])).unwrap();
+        assert_ne!(x1, x2, "ön koşul: iki ayrı tutamaç");
+        kos(&mut h, &[], mc(MetaFn::MapSet, vec![i(m), i(x1), i(7)])).unwrap();
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapGet, vec![i(m), i(x2)])).unwrap(), 7, "aynı adlı tutamaç aynı anahtar olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapHas, vec![i(m), i(y)])).unwrap(), 0, "başka ad başka anahtar");
+        // Ad anahtarı tutamacın sayısal değeriyle karışmaz.
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapHas, vec![i(m), i(x1 & !(1 << 62))])).unwrap(), 0, "sayı anahtarı ad anahtarıyla karışmamalı");
+        // new_label/new_name tutamaçları da metin anahtarıdır.
+        let lb = kos(&mut h, &[], mc(MetaFn::NewLabel, vec![])).unwrap();
+        kos(&mut h, &[], mc(MetaFn::MapSet, vec![i(m), i(lb), i(3)])).unwrap();
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::MapGet, vec![i(m), i(lb)])).unwrap(), 3, "etiket anahtarı çalışmalı");
+    }
+
+    #[test]
+    fn map_yanlis_anahtar() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let m = kos(&mut h, &[], mc(MetaFn::Map, vec![])).unwrap();
+        let b = kos(&mut h, &[], mc(MetaFn::Block, vec![])).unwrap();
+        let e = kos(&mut h, &[], mc(MetaFn::MapSet, vec![i(m), i(b), i(1)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "blok tutamacı anahtar olamaz: {}", e.message);
+        assert!(e.message.contains("map_set"), "mesaj işlevi anmalı: {}", e.message);
+        let e = kos(&mut h, &[], mc(MetaFn::MapHas, vec![i(m), i(b)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "map_has da E0050 vermeli: {}", e.message);
+    }
+
+    #[test]
+    fn load_store_kurucu() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let a = kos(&mut h, &[], mc(MetaFn::Load, vec![i(32), mc(MetaFn::Int, vec![i(64)])])).unwrap();
+        assert!(
+            matches!(h.item(a), Some(Item::Expr(Expr::Call { name, args, span })) if name == "load32" && matches!(&args[..], [Expr::Int(64, _)]) && *span == AT),
+            "load(32, a) → load32(a) olmalı: {:?}", h.item(a)
+        );
+        let st = kos(&mut h, &[], mc(MetaFn::Store, vec![i(8), mc(MetaFn::Int, vec![i(64)]), mc(MetaFn::Int, vec![i(1)])])).unwrap();
+        assert!(
+            matches!(h.item(st), Some(Item::Stmt(Stmt::Expr(Expr::Call { name, args, .. }))) if name == "store8" && matches!(&args[..], [Expr::Int(64, _), Expr::Int(1, _)])),
+            "store(8, a, v) → store8(a, v) deyimi olmalı: {:?}", h.item(st)
+        );
+        for w in [16, 64] {
+            kos(&mut h, &[], mc(MetaFn::Load, vec![i(w), mc(MetaFn::Int, vec![i(0)])])).unwrap();
+        }
+        let e = kos(&mut h, &[], mc(MetaFn::Load, vec![i(12), mc(MetaFn::Int, vec![i(64)])])).unwrap_err();
+        assert_eq!(e.code, "E0045", "geçersiz genişlik E0045 olmalı: {}", e.message);
+        assert!(e.message.contains("12"), "mesaj genişliği anmalı: {}", e.message);
+        let e = kos(&mut h, &[], mc(MetaFn::Store, vec![i(7), mc(MetaFn::Int, vec![i(64)]), mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
+        assert_eq!(e.code, "E0045", "store'da da geçersiz genişlik E0045 olmalı: {}", e.message);
+        let blk = kos(&mut h, &[], mc(MetaFn::Block, vec![])).unwrap();
+        let e = kos(&mut h, &[], mc(MetaFn::Load, vec![i(8), i(blk)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "adres ifade olmalı: {}", e.message);
+    }
+
+    #[test]
+    fn program_fonksiyonu_genislemede_yasak() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let e = kos(&mut h, &["fn"], mc(MetaFn::Is, vec![i(1 << 62 | 1), s(0)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "is genişletmede E0045 olmalı: {}", e.message);
+        assert!(e.message.contains("program") && e.message.contains("meta.is"), "mesaj `program` kancasını ve işlevi anmalı: {}", e.message);
+        assert_eq!(e.span, Some(AT), "konum kelimenin yeri olmalı");
+        let yasak = [
+            MetaFn::Is, MetaFn::ChildCount, MetaFn::Child, MetaFn::IntValue, MetaFn::NameEq,
+            MetaFn::OpEq, MetaFn::TypeOf, MetaFn::SetType, MetaFn::Replace, MetaFn::Layer,
+        ];
+        for f in yasak {
+            let args = (0..f.arity()).map(|_| i(0)).collect();
+            let e = kos(&mut h, &[], mc(f, args)).unwrap_err();
+            assert_eq!(e.code, "E0045", "`{}` genişletmede E0045 olmalı", f.name());
+            assert!(e.message.contains(f.name()) && e.message.contains("program"), "mesaj işlevi anmalı: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn gorev4_yer_tutuculari() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        for f in [MetaFn::ParseType, MetaFn::LetBuf, MetaFn::StaticBuf] {
+            let args = (0..f.arity()).map(|_| i(0)).collect();
+            let e = kos(&mut h, &[], mc(f, args)).unwrap_err();
+            assert_eq!(e.code, "E0045", "`{}` henüz E0045 vermeli", f.name());
+            assert!(e.message.contains(f.name()), "mesaj işlevi anmalı: {}", e.message);
+        }
     }
 }

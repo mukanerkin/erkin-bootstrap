@@ -151,11 +151,32 @@ pub enum MetaFn {
     ListGet,
     ListLen,
     Error,
+    // M4: program kancasının gezinme/okuma/yazma işlevleri (yalnız `program` kancasında).
+    Is,
+    ChildCount,
+    Child,
+    IntValue,
+    NameEq,
+    OpEq,
+    TypeOf,
+    SetType,
+    Replace,
+    Layer,
+    // M4: tablo, bellek kurucuları ve tür/tampon kurucuları.
+    Map,
+    MapGet,
+    MapSet,
+    MapHas,
+    Load,
+    Store,
+    ParseType,
+    LetBuf,
+    StaticBuf,
 }
 
 impl MetaFn {
     /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
-    pub const ALL: [MetaFn; 27] = [
+    pub const ALL: [MetaFn; 46] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -183,6 +204,25 @@ impl MetaFn {
         MetaFn::ListGet,
         MetaFn::ListLen,
         MetaFn::Error,
+        MetaFn::Is,
+        MetaFn::ChildCount,
+        MetaFn::Child,
+        MetaFn::IntValue,
+        MetaFn::NameEq,
+        MetaFn::OpEq,
+        MetaFn::TypeOf,
+        MetaFn::SetType,
+        MetaFn::Replace,
+        MetaFn::Layer,
+        MetaFn::Map,
+        MetaFn::MapGet,
+        MetaFn::MapSet,
+        MetaFn::MapHas,
+        MetaFn::Load,
+        MetaFn::Store,
+        MetaFn::ParseType,
+        MetaFn::LetBuf,
+        MetaFn::StaticBuf,
     ];
 
     /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
@@ -215,6 +255,25 @@ impl MetaFn {
             MetaFn::ListGet => "list_get",
             MetaFn::ListLen => "list_len",
             MetaFn::Error => "error",
+            MetaFn::Is => "is",
+            MetaFn::ChildCount => "child_count",
+            MetaFn::Child => "child",
+            MetaFn::IntValue => "int_value",
+            MetaFn::NameEq => "name_eq",
+            MetaFn::OpEq => "op_eq",
+            MetaFn::TypeOf => "type_of",
+            MetaFn::SetType => "set_type",
+            MetaFn::Replace => "replace",
+            MetaFn::Layer => "layer",
+            MetaFn::Map => "map",
+            MetaFn::MapGet => "map_get",
+            MetaFn::MapSet => "map_set",
+            MetaFn::MapHas => "map_has",
+            MetaFn::Load => "load",
+            MetaFn::Store => "store",
+            MetaFn::ParseType => "parse_type",
+            MetaFn::LetBuf => "let_buf",
+            MetaFn::StaticBuf => "static_buf",
         }
     }
 
@@ -226,7 +285,7 @@ impl MetaFn {
     /// dahil.
     pub fn arity(self) -> u32 {
         match self {
-            MetaFn::Block | MetaFn::NewLabel | MetaFn::NewName | MetaFn::List => 0,
+            MetaFn::Block | MetaFn::NewLabel | MetaFn::NewName | MetaFn::List | MetaFn::Layer | MetaFn::Map => 0,
             MetaFn::ParseExpr
             | MetaFn::ParseBlock
             | MetaFn::ParseIdent
@@ -237,7 +296,11 @@ impl MetaFn {
             | MetaFn::Label
             | MetaFn::Goto
             | MetaFn::Return
-            | MetaFn::ListLen => 1,
+            | MetaFn::ListLen
+            | MetaFn::ChildCount
+            | MetaFn::IntValue
+            | MetaFn::TypeOf
+            | MetaFn::ParseType => 1,
             MetaFn::ExpectWord
             | MetaFn::ExpectSymbol
             | MetaFn::PeekWord
@@ -248,8 +311,47 @@ impl MetaFn {
             | MetaFn::BlockPush
             | MetaFn::ListPush
             | MetaFn::ListGet
-            | MetaFn::Error => 2,
-            MetaFn::Binary => 3,
+            | MetaFn::Error
+            | MetaFn::Is
+            | MetaFn::Child
+            | MetaFn::NameEq
+            | MetaFn::OpEq
+            | MetaFn::SetType
+            | MetaFn::Replace
+            | MetaFn::MapGet
+            | MetaFn::MapHas
+            | MetaFn::Load
+            | MetaFn::LetBuf
+            | MetaFn::StaticBuf => 2,
+            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store => 3,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yeni_metafn_adlari() {
+        assert_eq!(MetaFn::from_name("child_count"), Some(MetaFn::ChildCount), "child_count tanınmalı");
+        assert_eq!(MetaFn::ChildCount.arity(), 1, "child_count bir argüman alır");
+        assert_eq!(MetaFn::from_name("map_set"), Some(MetaFn::MapSet), "map_set tanınmalı");
+        assert_eq!(MetaFn::MapSet.arity(), 3, "map_set üç argüman alır");
+        assert_eq!(MetaFn::from_name("layer"), Some(MetaFn::Layer), "layer tanınmalı");
+        assert_eq!(MetaFn::Layer.arity(), 0, "layer argüman almaz");
+        // 00-ortak tablosu: (ad, arity)
+        let tablo = [
+            ("is", 2), ("child_count", 1), ("child", 2), ("int_value", 1), ("name_eq", 2),
+            ("op_eq", 2), ("type_of", 1), ("set_type", 2), ("replace", 2), ("layer", 0),
+            ("map", 0), ("map_get", 2), ("map_set", 3), ("map_has", 2), ("load", 2),
+            ("store", 3), ("parse_type", 1), ("let_buf", 2), ("static_buf", 2),
+        ];
+        for (ad, arity) in tablo {
+            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
+            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
+            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
+        }
+        assert_eq!(MetaFn::ALL.len(), 46, "27 eski + 19 yeni işlev olmalı");
     }
 }

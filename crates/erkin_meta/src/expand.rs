@@ -44,6 +44,10 @@ impl<'c> Expander<'c> {
     }
 
     fn run(&self, vm: &mut Vm, c: &LoadedContract, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+        // Biçim okunmadan reddedilir: `lower`'sız kontratın kelimesi deyim değildir.
+        let Some(lower) = c.lower_hook else {
+            return Err(diag::contract_error(&c.name, "`lower` kancası yok; bu kelime deyim olarak kullanılamaz", Some(at)));
+        };
         let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
         // Meta-VM hataları IR'da konum taşımaz; konumu kelimenin yeri yap.
         let konum = |mut e: Diagnostic| {
@@ -54,7 +58,7 @@ impl<'c> Expander<'c> {
             Some(f) => vm.call(f, &[host.cursor_handle()], &mut host).map_err(konum)?,
             None => host.default_form()?,
         };
-        let block = vm.call(c.lower_hook, &[form], &mut host).map_err(konum)?;
+        let block = vm.call(lower, &[form], &mut host).map_err(konum)?;
         host.take_block(block)
     }
 }
@@ -167,7 +171,8 @@ mod tests {
             chain: vec![],
             module: Module { functions: vec![lower], strings: vec![], statics: vec![], main: 0, uses_args: false },
             parse_hook: None,
-            lower_hook: 0,
+            lower_hook: Some(0),
+            program_hook: None,
             keywords: vec!["while".into()],
             layers: vec![],
         }
@@ -226,7 +231,8 @@ mod tests {
                 uses_args: false,
             },
             parse_hook: Some(0),
-            lower_hook: 1,
+            lower_hook: Some(1),
+            program_hook: None,
             keywords: vec!["for".into()],
             layers: vec![],
         }
@@ -330,5 +336,16 @@ mod tests {
         let mut f = ExpanderFactory::default();
         let host = f.host_for(&set);
         assert_eq!(host.owns("while"), Some("while".to_string()), "uses ile gelen kapalı kontrat da sahiplenmeli");
+    }
+
+    #[test]
+    fn lower_yoksa_deyim_e0045() {
+        let mut c = while_contract();
+        c.lower_hook = None;
+        let set = set_of(vec![c], vec![true]);
+        let e = parse_main(&set, "fn main() {\n let x = 0\n  while x < 3 { x = x + 1 }\n return x\n}").unwrap_err();
+        assert_eq!(e.code, "E0045", "lower kancası olmayan kelime deyim olamaz: {}", e.message);
+        assert!(e.message.contains("while") && e.message.contains("lower"), "mesaj kontratı ve `lower`'ı anmalı: {}", e.message);
+        assert_eq!(e.span, Some(Span { line: 3, col: 3 }), "konum kelimenin konumu olmalı");
     }
 }

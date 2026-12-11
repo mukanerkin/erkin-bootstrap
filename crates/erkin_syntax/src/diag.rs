@@ -258,6 +258,11 @@ pub fn contract_error(contract: &str, message: &str, span: Option<Span>) -> Diag
     maybe_at("E0045", format!("`{contract}` kontratı: {message}"), span)
 }
 
+/// Yalnız `program` kancasına ait bir meta işlevi başka bir kancada çağrıldı.
+pub fn meta_program_only(contract: &str, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0045", format!("`{contract}` kontratı: `meta.{func}` yalnız `program` kancasında kullanılabilir"), span)
+}
+
 pub fn contract_bad_address(contract: &str, addr: u64) -> Diagnostic {
     bare("E0045", format!("`{contract}` kontratı: kontrat geçersiz bellek adresi: {addr:#x}"))
 }
@@ -353,6 +358,10 @@ mod tests {
         assert_eq!(contract_error("while", "m", Some(s)).span, Some(s), "kontrat hatası verilen konumu taşımalı");
         assert_eq!(contract_bad_address("while", 0).code, "E0045");
         assert_eq!(contract_div_zero("while").code, "E0045");
+        let p = meta_program_only("types", "child", Some(s));
+        assert_eq!(p.code, "E0045");
+        assert_eq!(p.span, Some(s), "program-only teşhisi konumu taşımalı");
+        assert!(p.message.contains("meta.child") && p.message.contains("program"), "mesaj işlevi ve kancayı anmalı: {}", p.message);
     }
 
     #[test]
