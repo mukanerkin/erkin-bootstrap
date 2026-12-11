@@ -2,4 +2,5 @@
 //! yorumlayan meta-VM.
 
 pub mod contract;
+pub mod load;
 pub mod vm;

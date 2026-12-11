@@ -1,0 +1,571 @@
+//! Kontrat yükleme: arama sırası, `extends`/`base` zinciri, `uses` sırası ve kelime tablosu.
+
+use crate::contract::{ContractSet, LoadedContract};
+use erkin_core::config::ContractRef;
+use erkin_core::lower::{lower_contract, ContractIr, BUILTINS};
+use erkin_syntax::ast::ExtendsTarget;
+use erkin_syntax::diag::{self, Diagnostic};
+use erkin_syntax::lexer::{lex, Tok};
+use erkin_syntax::parser::{parse_contract, FormHost, NoForms};
+use erkin_syntax::span::Span;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Kontrat arama kademeleri. Her alan, `<ad>.erkin` dosyalarını **doğrudan** içeren dizindir.
+#[derive(Debug, Clone)]
+pub struct SearchPaths {
+    /// `<proje>/src/contracts`
+    pub project_src: PathBuf,
+    /// `$ERKIN_HOME/contracts` (yoksa `~/.erkin/contracts`)
+    pub user: Option<PathBuf>,
+    /// `$UNCLE_CONTRACTS_DIR` (yoksa `<uncle dizini>/contracts`)
+    pub install: Option<PathBuf>,
+}
+
+impl SearchPaths {
+    pub fn from_env(project_src: &Path, exe_dir: Option<&Path>) -> SearchPaths {
+        let var = |k: &str| std::env::var_os(k);
+        SearchPaths::from_values(
+            project_src,
+            exe_dir,
+            var("ERKIN_HOME"),
+            var("HOME").or_else(|| var("USERPROFILE")),
+            var("UNCLE_CONTRACTS_DIR"),
+        )
+    }
+
+    /// Ortama dokunmayan saf kurucu: `from_env` değerleri okuyup buraya verir.
+    ///
+    /// Kullanıcı kademesi: `erkin_home` varsa `<erkin_home>/contracts`, yoksa
+    /// `<home>/.erkin/contracts`. Kurulum: `install` olduğu gibi, yoksa `<exe_dir>/contracts`.
+    pub fn from_values(
+        project_src: &Path,
+        exe_dir: Option<&Path>,
+        erkin_home: Option<OsString>,
+        home: Option<OsString>,
+        install: Option<OsString>,
+    ) -> SearchPaths {
+        let user = match (erkin_home, home) {
+            (Some(h), _) => Some(PathBuf::from(h).join("contracts")),
+            (None, Some(h)) => Some(PathBuf::from(h).join(".erkin").join("contracts")),
+            (None, None) => None,
+        };
+        let install = match install {
+            Some(d) => Some(PathBuf::from(d)),
+            None => exe_dir.map(|d| d.join("contracts")),
+        };
+        SearchPaths { project_src: project_src.join("contracts"), user, install }
+    }
+}
+
+/// Bir kontratı okurken kullanılacak host'u üretir; `deps` o ana kadar yüklenmiş bütün kontratlardır.
+pub trait HostFactory {
+    fn host_for(&mut self, deps: &ContractSet) -> Box<dyn FormHost + '_>;
+}
+
+/// Her zaman `NoForms` veren fabrika.
+pub struct NoFormsFactory;
+
+impl HostFactory for NoFormsFactory {
+    fn host_for(&mut self, _deps: &ContractSet) -> Box<dyn FormHost + '_> {
+        Box::new(NoForms)
+    }
+}
+
+type Err = (PathBuf, Diagnostic);
+
+/// Çekirdek kelimeleri; bir kontrat bunları sahiplenemez (yerleşik adlar da dahil).
+const CORE_WORDS: [&str; 10] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers"];
+
+fn is_core_word(w: &str) -> bool {
+    CORE_WORDS.contains(&w) || BUILTINS.contains(&w)
+}
+
+/// Bir kontrat dosyasının (alttaki halkalar dahil) yüklenmiş hali.
+struct Chained {
+    name: String,
+    chain: Vec<PathBuf>,
+    ir: ContractIr,
+    keywords: Vec<(String, Span)>,
+    layers: Vec<(String, Span)>,
+}
+
+struct Loader<'a> {
+    paths: &'a SearchPaths,
+    root: &'a Path,
+    f: &'a mut dyn HostFactory,
+    set: ContractSet,
+    /// Şu an yüklenmekte olan dosyalar (döngü tespiti için): `(ad, yol)`.
+    stack: Vec<(String, PathBuf)>,
+}
+
+/// Dosyanın `uses` listesini ve bildirilen adını, ayrıştırmadan önce sözcüklerden okur
+/// (kontratın kendi kodu `uses` ile gelen kelimeleri kullanabilir; host onlarsız kurulamaz).
+fn prescan(src: &str) -> (Option<String>, Vec<(String, Span)>) {
+    let Ok(toks) = lex(src) else { return (None, Vec::new()) };
+    let (mut name, mut uses, mut depth) = (None, Vec::new(), 0usize);
+    let mut i = 0;
+    while i < toks.len() {
+        match &toks[i].tok {
+            Tok::LBrace => depth += 1,
+            Tok::RBrace => depth = depth.saturating_sub(1),
+            Tok::Ident(w) if w == "contract" && depth == 0 && name.is_none() => {
+                if let Some(Tok::Ident(n)) = toks.get(i + 1).map(|t| &t.tok) {
+                    name = Some(n.clone());
+                }
+            }
+            Tok::Ident(w) if w == "uses" && depth == 1 && matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::LBracket)) => {
+                i += 2;
+                while i < toks.len() && toks[i].tok != Tok::RBracket && toks[i].tok != Tok::Eof {
+                    if let Tok::Ident(u) = &toks[i].tok {
+                        uses.push((u.clone(), toks[i].span));
+                    }
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (name, uses)
+}
+
+impl Loader<'_> {
+    fn levels(&self) -> [Option<&Path>; 3] {
+        [Some(&self.paths.project_src), self.paths.user.as_deref(), self.paths.install.as_deref()]
+    }
+
+    /// `from` kademesinden başlayarak `<ad>.erkin` arar. `skip`: bu dosya sonuç sayılmaz.
+    /// Bulunamazsa aranan yollar döner.
+    fn find(&self, name: &str, from: usize, skip: Option<&Path>) -> Result<(usize, PathBuf), Vec<String>> {
+        let mut searched = Vec::new();
+        for (lvl, dir) in self.levels().into_iter().enumerate().skip(from) {
+            let Some(dir) = dir else { continue };
+            let p = dir.join(format!("{name}.erkin"));
+            searched.push(p.display().to_string());
+            if p.is_file() && skip.map_or(true, |s| s != p) {
+                return Ok((lvl, p));
+            }
+        }
+        Err(searched)
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.root.join("src").join("config.erkin")
+    }
+
+    fn load_ref(&mut self, r: &ContractRef) -> Result<(), Err> {
+        let (path, level) = match r {
+            ContractRef::Name(n, span) => match self.find(n, 0, None) {
+                Ok((lvl, p)) => (p, Some(lvl)),
+                Err(searched) => return Err((self.config_path(), diag::contract_not_found(n, &searched, *span))),
+            },
+            ContractRef::Path(p, span) => {
+                let full = self.root.join(p);
+                if !full.is_file() {
+                    let searched = [full.display().to_string()];
+                    return Err((self.config_path(), diag::contract_not_found(p, &searched, *span)));
+                }
+                (full, None)
+            }
+        };
+        self.load_entry(path, level, true).map(|_| ())
+    }
+
+    /// Dosyayı yükler ve kümeye ekler; zaten yüklüyse indeksini döndürür.
+    fn load_entry(&mut self, path: PathBuf, level: Option<usize>, exposed: bool) -> Result<usize, Err> {
+        if let Some(i) = self.set.contracts.iter().position(|c| c.chain[0] == path) {
+            self.set.exposed[i] |= exposed;
+            return Ok(i);
+        }
+        let c = self.load_chain(&path, level)?;
+        let chain0 = c.chain[0].clone();
+        for (kw, span) in &c.keywords {
+            if let Some(&j) = self.set.keywords.get(kw) {
+                let other = self.set.contracts[j].name.clone();
+                return Err((chain0, diag::word_owned_twice(kw, &other, &c.name, *span)));
+            }
+        }
+        let idx = self.set.contracts.len();
+        for (kw, _) in &c.keywords {
+            self.set.keywords.insert(kw.clone(), idx);
+        }
+        self.set.exposed.push(exposed);
+        self.set.contracts.push(LoadedContract {
+            name: c.name,
+            chain: c.chain,
+            module: c.ir.module,
+            parse_hook: c.ir.parse_hook,
+            lower_hook: c.ir.lower_hook.expect("lower_contract başarıda lower kancasını garanti eder"),
+            keywords: c.keywords.into_iter().map(|(k, _)| k).collect(),
+            layers: c.layers,
+        });
+        Ok(idx)
+    }
+
+    fn cycle(&self, back_to: &Path, last: &str) -> Vec<String> {
+        let start = self.stack.iter().position(|(_, p)| p == back_to).unwrap_or(0);
+        let mut names: Vec<String> = self.stack[start..].iter().map(|(n, _)| n.clone()).collect();
+        names.push(last.to_string());
+        names
+    }
+
+    fn load_chain(&mut self, path: &Path, level: Option<usize>) -> Result<Chained, Err> {
+        let fail = |e: Diagnostic| (path.to_path_buf(), e);
+        let src = fs::read_to_string(path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let (declared, uses) = prescan(&src);
+        let own_name = declared.unwrap_or_else(|| stem.clone());
+        self.stack.push((own_name.clone(), path.to_path_buf()));
+
+        for (u, span) in &uses {
+            if *u == own_name || *u == stem {
+                return Err(fail(diag::self_uses(u, *span)));
+            }
+            let (lvl, up) = self.find(u, 0, None).map_err(|s| fail(diag::contract_not_found(u, &s, *span)))?;
+            if self.stack.iter().any(|(_, p)| *p == up) {
+                return Err(fail(diag::uses_cycle(&self.cycle(&up, u), *span)));
+            }
+            self.load_entry(up, Some(lvl), false)?;
+        }
+
+        let host = self.f.host_for(&self.set);
+        let file = parse_contract(&src, &*host).map_err(fail)?;
+        drop(host);
+        let def = &file.contract;
+        for (kw, span) in &def.keywords {
+            if is_core_word(kw) {
+                return Err(fail(diag::core_word_owned(kw, *span)));
+            }
+        }
+
+        let base = match &def.extends {
+            None => None,
+            Some((target, span)) => {
+                let (bpath, blevel) = match target {
+                    ExtendsTarget::Path(p) => {
+                        let full = self.root.join(p);
+                        if !full.is_file() {
+                            let searched = [full.display().to_string()];
+                            return Err(fail(diag::extends_not_found(&def.name, p, &searched, *span)));
+                        }
+                        (full, None)
+                    }
+                    ExtendsTarget::Name(n) => {
+                        // Kendi adı: bir alt kademeden başla (yolla yüklenmişse kademe bilinmez; kendisi atlanır).
+                        let own = *n == def.name || *n == stem;
+                        let from = if own { level.map_or(0, |l| l + 1) } else { 0 };
+                        let skip = if own { Some(path) } else { None };
+                        let (lvl, p) = self
+                            .find(n, from, skip)
+                            .map_err(|s| fail(diag::extends_not_found(&def.name, n, &s, *span)))?;
+                        (p, Some(lvl))
+                    }
+                };
+                if self.stack.iter().any(|(_, p)| *p == bpath) {
+                    let shown = bpath.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                    return Err(fail(diag::uses_cycle(&self.cycle(&bpath, &shown), *span)));
+                }
+                Some(self.load_chain(&bpath, blevel)?)
+            }
+        };
+
+        let ir = lower_contract(&file, base.as_ref().map(|b| &b.ir)).map_err(fail)?;
+        let mut chain = vec![path.to_path_buf()];
+        let mut keywords = Vec::new();
+        let mut layers = file.layers.clone();
+        if let Some(b) = base {
+            chain.extend(b.chain);
+            keywords = b.keywords;
+            layers.extend(b.layers);
+        }
+        for (kw, span) in &def.keywords {
+            if !keywords.iter().any(|(k, _)| k == kw) {
+                keywords.push((kw.clone(), *span));
+            }
+        }
+        self.stack.pop();
+        Ok(Chained { name: def.name.clone(), chain, ir, keywords, layers })
+    }
+}
+
+/// Config'teki başvuruları yükler. Hata yolu, teşhisin ait olduğu kontrat dosyasıdır
+/// (config'teki başvuru çözülemezse `src/config.erkin`).
+pub fn load_contracts(
+    refs: &[ContractRef],
+    paths: &SearchPaths,
+    project_root: &Path,
+    f: &mut dyn HostFactory,
+) -> Result<ContractSet, (PathBuf, Diagnostic)> {
+    let mut l = Loader { paths, root: project_root, f, set: ContractSet::default(), stack: Vec::new() };
+    for r in refs {
+        l.load_ref(r)?;
+    }
+    Ok(l.set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use erkin_core::ir::Inst;
+    use erkin_syntax::span::Span;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SAYAC: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "erkin_load_{}_{}",
+            std::process::id(),
+            SAYAC.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Üç kademeli düzen: `<kök>/{proje,kullanici,kurulum}`.
+    struct Duzen {
+        kok: PathBuf,
+        paths: SearchPaths,
+    }
+
+    fn duzen() -> Duzen {
+        let kok = temp_dir();
+        let paths = SearchPaths {
+            project_src: kok.join("proje"),
+            user: Some(kok.join("kullanici")),
+            install: Some(kok.join("kurulum")),
+        };
+        for d in [&paths.project_src, paths.user.as_ref().unwrap(), paths.install.as_ref().unwrap()] {
+            fs::create_dir_all(d).unwrap();
+        }
+        Duzen { kok, paths }
+    }
+
+    impl Duzen {
+        fn yaz(&self, kademe: &str, ad: &str, src: &str) -> PathBuf {
+            let p = self.kok.join(kademe).join(format!("{ad}.erkin"));
+            fs::write(&p, src).unwrap();
+            p
+        }
+
+        fn yukle(&self, refs: &[ContractRef]) -> Result<ContractSet, (PathBuf, Diagnostic)> {
+            load_contracts(refs, &self.paths, &self.kok, &mut NoFormsFactory)
+        }
+    }
+
+    fn ad(n: &str) -> ContractRef {
+        ContractRef::Name(n.to_string(), Span { line: 1, col: 1 })
+    }
+
+    fn duz(ad: &str, kw: &str) -> String {
+        format!("contract {ad} {{ keywords [{kw}] parse(c) {{ return c }} lower(f) {{ return f }} }}")
+    }
+
+    fn hata(r: Result<ContractSet, (PathBuf, Diagnostic)>) -> (PathBuf, Diagnostic) {
+        r.expect_err("hata bekleniyordu")
+    }
+
+    #[test]
+    fn arama_sirasi_proje_once() {
+        let d = duzen();
+        let p = d.yaz("proje", "while", &duz("while", "while"));
+        d.yaz("kullanici", "while", &duz("while", "while"));
+        d.yaz("kurulum", "while", &duz("while", "while"));
+        let s = d.yukle(&[ad("while")]).unwrap();
+        assert_eq!(s.contracts[0].chain, vec![p], "proje dosyası kazanmalı, zincir tek halka");
+    }
+
+    #[test]
+    fn arama_kullanici_sonra_kurulum() {
+        let d = duzen();
+        let u = d.yaz("kullanici", "while", &duz("while", "while"));
+        d.yaz("kurulum", "while", &duz("while", "while"));
+        let s = d.yukle(&[ad("while")]).unwrap();
+        assert_eq!(s.contracts[0].chain, vec![u]);
+        let d2 = duzen();
+        let k = d2.yaz("kurulum", "while", &duz("while", "while"));
+        assert_eq!(d2.yukle(&[ad("while")]).unwrap().contracts[0].chain, vec![k]);
+    }
+
+    #[test]
+    fn bulunamadi_yollari_listeler() {
+        let d = duzen();
+        let (_, e) = hata(d.yukle(&[ad("yok")]));
+        assert_eq!(e.code, "E0046");
+        for k in ["proje", "kullanici", "kurulum"] {
+            assert!(e.message.contains(&format!("{k}/yok.erkin")), "{k} yolu mesajda olmalı: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn extends_bir_alt_kademe() {
+        let d = duzen();
+        let ext = "contract while extends while { lower(f) { return base.lower(f) } }";
+        let p = d.yaz("proje", "while", ext);
+        let u = d.yaz("kullanici", "while", ext);
+        let k = d.yaz("kurulum", "while", &duz("while", "while"));
+        let s = d.yukle(&[ad("while")]).unwrap();
+        assert_eq!(s.contracts[0].chain, vec![p, u, k]);
+        assert_eq!(s.contracts[0].keywords, vec!["while".to_string()], "kelimeler kalıtılır");
+        assert!(s.contracts[0].parse_hook.is_some());
+    }
+
+    #[test]
+    fn extends_hedef_yok() {
+        let d = duzen();
+        let p = d.yaz("proje", "while", "contract while extends while { lower(f) { return f } }");
+        let (yol, e) = hata(d.yukle(&[ad("while")]));
+        assert_eq!(e.code, "E0047");
+        assert_eq!(yol, p);
+    }
+
+    #[test]
+    fn extends_baska_ad_normal_arama() {
+        let d = duzen();
+        d.yaz("kurulum", "taban", &duz("taban", "t"));
+        d.yaz("proje", "yeni", "contract yeni extends taban { keywords [y] lower(f) { return base.lower(f) } }");
+        let s = d.yukle(&[ad("yeni")]).unwrap();
+        assert_eq!(s.contracts[0].chain.len(), 2);
+        assert_eq!(s.contracts[0].keywords, vec!["t".to_string(), "y".to_string()]);
+        assert!(s.keywords.contains_key("t") && s.keywords.contains_key("y"));
+    }
+
+    #[test]
+    fn kanca_kalitimi() {
+        let d = duzen();
+        d.yaz("kurulum", "while", &duz("while", "while"));
+        d.yaz("proje", "while", "contract while extends while { lower(f) { return 1 } }");
+        let s = d.yukle(&[ad("while")]).unwrap();
+        assert!(s.contracts[0].parse_hook.is_some(), "parse alttakinden gelmeli");
+    }
+
+    #[test]
+    fn base_lower_cagrisi() {
+        let d = duzen();
+        d.yaz("kurulum", "while", &duz("while", "while"));
+        d.yaz("proje", "while", "contract while extends while { lower(f) { return base.lower(f) } }");
+        let c = &d.yukle(&[ad("while")]).unwrap().contracts[0];
+        let bid = c.module.functions.iter().position(|f| f.name == "base$lower").unwrap();
+        assert!(c.module.functions[c.lower_hook].body.contains(&Inst::Call { func: bid, args: 1 }));
+    }
+
+    #[test]
+    fn lower_hic_yok() {
+        let d = duzen();
+        let p = d.yaz("proje", "a", "contract a { keywords [a] }");
+        let (yol, e) = hata(d.yukle(&[ad("a")]));
+        assert_eq!(e.code, "E0045");
+        assert_eq!(yol, p);
+    }
+
+    #[test]
+    fn uses_sirasi_ve_exposed() {
+        let d = duzen();
+        d.yaz("proje", "while", &duz("while", "while"));
+        d.yaz("proje", "for", "contract for { keywords [for] uses [while] lower(f) { return f } }");
+        let s = d.yukle(&[ad("for")]).unwrap();
+        let adlar: Vec<_> = s.contracts.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(adlar, ["while", "for"], "bağımlılık önce");
+        assert_eq!(s.exposed, [false, true]);
+        assert_eq!(s.keywords["while"], 0);
+        assert_eq!(s.keywords["for"], 1);
+        // config'te de listelenirse açığa çıkar, iki kez yüklenmez.
+        let s = d.yukle(&[ad("for"), ad("while")]).unwrap();
+        assert_eq!(s.contracts.len(), 2);
+        assert_eq!(s.exposed, [true, true]);
+    }
+
+    #[test]
+    fn uses_dongusu() {
+        let d = duzen();
+        d.yaz("proje", "a", "contract a { uses [b] lower(f) { return f } }");
+        d.yaz("proje", "b", "contract b { uses [a] lower(f) { return f } }");
+        let (_, e) = hata(d.yukle(&[ad("a")]));
+        assert_eq!(e.code, "E0049");
+        assert!(e.message.contains('a') && e.message.contains('b'));
+    }
+
+    #[test]
+    fn kendini_kullanma() {
+        let d = duzen();
+        let p = d.yaz("proje", "a", "contract a { uses [a] lower(f) { return f } }");
+        let (yol, e) = hata(d.yukle(&[ad("a")]));
+        assert_eq!(e.code, "E0048");
+        assert_eq!(yol, p);
+    }
+
+    #[test]
+    fn uses_bulunamadi() {
+        let d = duzen();
+        let p = d.yaz("proje", "a", "contract a { uses [yok] lower(f) { return f } }");
+        let (yol, e) = hata(d.yukle(&[ad("a")]));
+        assert_eq!(e.code, "E0046");
+        assert_eq!(yol, p, "teşhis `uses` yazan kontrata ait");
+    }
+
+    #[test]
+    fn cekirdek_kelime_sahiplenilemez() {
+        let d = duzen();
+        // Yerleşik adlar yükleyiciye ulaşır ve E0043 alır.
+        for w in ["syscall", "len", "load8", "argv"] {
+            let p = d.yaz("proje", "b", &duz("b", w));
+            let (yol, e) = hata(d.yukle(&[ad("b")]));
+            assert_eq!((e.code, yol), ("E0043", p), "{w}");
+        }
+        // Çekirdek anahtar kelimeleri de `keywords` listesinde okunur ve E0043 alır.
+        for w in ["if", "let", "fn", "clobbers"] {
+            let p = d.yaz("proje", "a", &duz("a", w));
+            let (yol, e) = hata(d.yukle(&[ad("a")]));
+            assert_eq!((e.code, yol), ("E0043", p), "{w}");
+        }
+        assert!(is_core_word("if") && is_core_word("clobbers") && is_core_word("slt"));
+        assert!(!is_core_word("while"));
+    }
+
+    #[test]
+    fn kelime_iki_kontratta() {
+        let d = duzen();
+        d.yaz("proje", "a", &duz("a", "x"));
+        d.yaz("proje", "b", &duz("b", "x"));
+        let (_, e) = hata(d.yukle(&[ad("a"), ad("b")]));
+        assert_eq!(e.code, "E0044");
+        assert!(e.message.contains("`a`") && e.message.contains("`b`"), "{}", e.message);
+    }
+
+    #[test]
+    fn yol_ile_kontrat() {
+        let d = duzen();
+        fs::create_dir_all(d.kok.join("vendor")).unwrap();
+        let p = d.kok.join("vendor/x.erkin");
+        fs::write(&p, duz("x", "x")).unwrap();
+        // Arama yolunda `x` yok; yol doğrudan kullanılır.
+        let r = ContractRef::Path("vendor/x.erkin".into(), Span { line: 1, col: 1 });
+        let s = d.yukle(&[r]).unwrap();
+        assert_eq!(s.contracts[0].chain, vec![p]);
+        let yok = ContractRef::Path("vendor/yok.erkin".into(), Span { line: 1, col: 1 });
+        assert_eq!(hata(d.yukle(&[yok])).1.code, "E0046");
+    }
+
+    #[test]
+    fn from_values_kademeleri_kurar() {
+        let sp = SearchPaths::from_values(
+            Path::new("/p/src"),
+            Some(Path::new("/bin")),
+            Some("/h".into()),
+            Some("/home/u".into()),
+            None,
+        );
+        assert_eq!(sp.project_src, Path::new("/p/src/contracts"));
+        assert_eq!(sp.user, Some(PathBuf::from("/h/contracts")), "ERKIN_HOME önce");
+        assert_eq!(sp.install, Some(PathBuf::from("/bin/contracts")));
+        let sp = SearchPaths::from_values(Path::new("/p/src"), None, None, Some("/home/u".into()), Some("/k".into()));
+        assert_eq!(sp.user, Some(PathBuf::from("/home/u/.erkin/contracts")));
+        assert_eq!(sp.install, Some(PathBuf::from("/k")), "UNCLE_CONTRACTS_DIR olduğu gibi");
+        let sp = SearchPaths::from_values(Path::new("/p/src"), None, None, None, None);
+        assert_eq!((sp.user, sp.install), (None, None));
+    }
+}

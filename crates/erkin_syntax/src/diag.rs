@@ -200,6 +200,11 @@ pub fn extends_not_found(contract: &str, target: &str, searched: &[String], span
     )
 }
 
+/// `base.<kanca>` çağrısı: alttaki kontrat yok ya da o kancayı yazmamış.
+pub fn base_hook_missing(contract: &str, hook: &str, span: Span) -> Diagnostic {
+    at("E0047", format!("`{contract}` kontratında `base.{hook}` çağrılamaz: alttaki kontrat yok ya da `{hook}` kancası yok"), span)
+}
+
 pub fn self_uses(name: &str, span: Span) -> Diagnostic {
     at("E0048", format!("`{name}` kontratı kendini `uses` ile kullanıyor"), span)
 }
