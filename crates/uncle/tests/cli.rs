@@ -177,3 +177,40 @@ fn giris_dosyasi_yoksa_e0031() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0031"));
 }
+
+// ---- Görev 11: uncle run ----
+
+#[test]
+fn run_stdout_ve_cikis() {
+    let (tmp, p) = yeni_proje("r-stdout");
+    let o = uncle_in(&tmp, &["run", "p"]);
+    assert_eq!(o.stdout, "merhaba, dünya\n".as_bytes(), "program çıktısı aktarılmalı");
+    assert_eq!(o.status.code(), Some(0));
+    assert!(p.join("cache/p").is_file(), "cache/p oluşmalı");
+    assert!(!p.join("target").exists(), "run target/ oluşturmamalı");
+}
+
+#[test]
+fn run_cikis_kodunu_tasir() {
+    let (tmp, p) = yeni_proje("r-kod");
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n    return 7\n}\n").unwrap();
+    assert_eq!(uncle_in(&tmp, &["run", "p"]).status.code(), Some(7), "uncle çıkışı programınki olmalı");
+}
+
+#[test]
+fn run_hatada_calistirmaz() {
+    let (tmp, p) = yeni_proje("r-hata");
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n").unwrap();
+    let o = uncle_in(&tmp, &["run", "p"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty(), "stdout boş olmalı");
+    assert!(!p.join("cache/p").exists(), "çıktı yazılmamalı");
+}
+
+#[test]
+fn run_to_almaz() {
+    let (tmp, _p) = yeni_proje("r-to");
+    let o = uncle_in(&tmp, &["run", "p", "to", "x"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("E0021"));
+}

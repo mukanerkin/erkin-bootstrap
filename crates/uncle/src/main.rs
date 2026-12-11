@@ -57,7 +57,7 @@ fn main() -> ExitCode {
             }
             Err(()) => ExitCode::from(2),
         },
-        Command::Run(_) => not_yet("run"),
+        Command::Run(args) => ExitCode::from(build::run(&args) as u8),
         Command::Test { .. } => not_yet("test"),
     }
 }

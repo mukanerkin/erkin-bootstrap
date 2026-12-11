@@ -103,3 +103,36 @@ pub fn compile_into(args: &BuildArgs, out_dir: Option<&Path>, default_dir: &str)
 pub fn compile(args: &BuildArgs) -> Result<PathBuf, ()> {
     compile_into(args, args.to.as_deref(), "target")
 }
+
+/// Çalıştırılan sürecin çıkış kodu; sinyalle ölürse `128 + sinyal`.
+pub fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// `uncle run`: `<root>/cache/<ad>`'a derler ve çalıştırır. Dönen değer
+/// uncle'ın çıkış kodudur: derleme teşhisinde 2, aksi halde programın kodu.
+pub fn run(args: &BuildArgs) -> i32 {
+    if args.to.is_some() {
+        print_diag(&diag::run_takes_no_to(), &args.source);
+        return 2;
+    }
+    let Ok(out) = compile_into(args, None, "cache") else {
+        return 2;
+    };
+    // Aynı dosyayı yeni yazmışken başka bir fork yazma tutamacını miras almışsa ETXTBSY döner.
+    let mut tries = 0;
+    loop {
+        match std::process::Command::new(&out).status() {
+            Ok(st) => return exit_code(st),
+            Err(e) if e.raw_os_error() == Some(26) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                print_diag(&diag::io(&out.display().to_string(), e), &args.source);
+                return 2;
+            }
+        }
+    }
+}
