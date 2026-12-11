@@ -1,0 +1,10 @@
+// beklenen-cikis: 0
+// beklenen-stdout: merhaba, dünya\n
+
+@metal
+
+fn main() {
+    let msg = "merhaba, dünya\n"
+    syscall(1, 1, msg, len("merhaba, dünya\n"))
+    return 0
+}

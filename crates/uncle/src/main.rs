@@ -3,8 +3,10 @@
 //! Erkin'in İsviçre çakısı: derleyici, çalıştırıcı, test koşucusu ve proje
 //! oluşturucu tek ikilide.
 
+mod build;
 mod cli;
 mod new;
+mod test;
 
 use cli::{parse_args, Command};
 use std::process::ExitCode;
@@ -35,7 +37,6 @@ fn main() -> ExitCode {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
-        // Sessizlik yasağı: henüz yazılmamış komut adıyla reddedilir.
         Command::New { name } => {
             let cwd = match std::env::current_dir() {
                 Ok(d) => d,
@@ -49,9 +50,15 @@ fn main() -> ExitCode {
                 Err(d) => report(d, &name),
             }
         }
-        Command::Compile(_) => not_yet("compile"),
-        Command::Run(_) => not_yet("run"),
-        Command::Test { .. } => not_yet("test"),
+        Command::Compile(args) => match build::compile(&args) {
+            Ok(out) => {
+                println!("derlendi: {}", out.display());
+                ExitCode::SUCCESS
+            }
+            Err(()) => ExitCode::from(2),
+        },
+        Command::Run(args) => ExitCode::from(build::run(&args) as u8),
+        Command::Test { source } => ExitCode::from(test::test(&source) as u8),
     }
 }
 
@@ -64,8 +71,4 @@ fn fail(msg: &str) -> ExitCode {
 fn report(d: erkin_syntax::diag::Diagnostic, path: &str) -> ExitCode {
     eprint!("{}", d.render(path));
     ExitCode::from(2)
-}
-
-fn not_yet(cmd: &str) -> ExitCode {
-    fail(&format!("`{cmd}` henüz uygulanmadı"))
 }

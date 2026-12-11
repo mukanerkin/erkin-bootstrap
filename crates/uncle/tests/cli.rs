@@ -77,3 +77,140 @@ fn new_gecersiz_ad_reddedilir() {
     }
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "reddedilen adla hiçbir şey oluşmamalı");
 }
+
+// ---- Görev 10: uncle compile ----
+
+/// Geçici dizinde `p` projesini oluşturur ve (tmp, proje yolu) döndürür.
+fn yeni_proje(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let tmp = temp_dir(tag);
+    let o = uncle_in(&tmp, &["new", "p"]);
+    assert!(o.status.success(), "new başarısız: {}", String::from_utf8_lossy(&o.stderr));
+    let p = tmp.join("p");
+    (tmp, p)
+}
+
+#[test]
+fn new_sonra_compile_sonra_calistir() {
+    let (tmp, p) = yeni_proje("c-calistir");
+    let o = uncle_in(&tmp, &["compile", "p"]);
+    assert!(o.status.success(), "compile başarısız: {}", String::from_utf8_lossy(&o.stderr));
+    let o = Command::new(p.join("target/p")).output().unwrap();
+    assert_eq!(o.stdout, "merhaba, dünya\n".as_bytes(), "ikili beklenen metni basmalı");
+    assert_eq!(o.status.code(), Some(0));
+}
+
+#[test]
+fn nokta_ile_derleme() {
+    let (_tmp, p) = yeni_proje("c-nokta");
+    let o = uncle_in(&p, &["compile", "."]);
+    assert!(o.status.success(), "compile . başarısız: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(p.join("target/p").is_file(), "target/p oluşmalı");
+}
+
+#[test]
+fn sonda_egik_cizgi() {
+    let (tmp, p) = yeni_proje("c-egik");
+    let o = uncle_in(&tmp, &["compile", "p/"]);
+    assert!(o.status.success(), "compile p/ başarısız: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(p.join("target/p").is_file(), "ad `p` olmalı");
+}
+
+#[test]
+fn to_ve_as() {
+    let (tmp, _p) = yeni_proje("c-toas");
+    let out = tmp.join("out");
+    let o = uncle_in(&tmp, &["compile", "p", "to", out.to_str().unwrap(), "as", "z"]);
+    assert!(o.status.success(), "başarısız: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(out.join("z").is_file(), "<out>/z oluşmalı");
+}
+
+#[test]
+fn hatali_kaynakta_cikti_yok() {
+    let (tmp, p) = yeni_proje("c-hata");
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n    let m = \"acik\n    return 0\n}\n").unwrap();
+    let o = uncle_in(&tmp, &["compile", "p"]);
+    assert_eq!(o.status.code(), Some(2), "çıkış kodu 2 olmalı");
+    assert!(o.stdout.is_empty(), "stdout boş olmalı");
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(err.contains("E0002"), "E0002 beklenirdi: {err}");
+    assert!(err.contains("p/src/p.erkin:3:"), "satır:sütun beklenirdi: {err}");
+    assert!(!p.join("target/p").exists(), "hatada çıktı dosyası oluşmamalı");
+    assert!(!p.join("target/.p.tmp").exists(), "geçici dosya kalmamalı");
+}
+
+#[test]
+fn hatali_kaynak_eski_ciktiyi_ezmez() {
+    let (tmp, p) = yeni_proje("c-eski");
+    assert!(uncle_in(&tmp, &["compile", "p"]).status.success());
+    let eski = std::fs::read(p.join("target/p")).unwrap();
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n").unwrap();
+    let o = uncle_in(&tmp, &["compile", "p"]);
+    assert_eq!(o.status.code(), Some(2), "çıkış kodu 2 olmalı");
+    assert_eq!(std::fs::read(p.join("target/p")).unwrap(), eski, "eski çıktı aynı kalmalı");
+}
+
+#[test]
+fn with_layer_ezer() {
+    let (tmp, p) = yeni_proje("c-layer");
+    std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() {\n    return 0\n}\n").unwrap();
+    let o = uncle_in(&tmp, &["compile", "p"]);
+    assert_eq!(o.status.code(), Some(2), "metal config'te @sys reddedilmeli");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("E0011"));
+    let o = uncle_in(&tmp, &["compile", "p", "with", "-layer:sys"]);
+    assert!(o.status.success(), "-layer:sys ile başarılı olmalı: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn with_bilinmeyen_anahtar_reddedilir() {
+    let (tmp, p) = yeni_proje("c-withbilinmez");
+    let o = uncle_in(&tmp, &["compile", "p", "with", "-os:linux"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("E0021"), "E0021 beklenirdi");
+    assert!(!p.join("target/p").exists(), "çıktı yazılmamalı");
+}
+
+#[test]
+fn giris_dosyasi_yoksa_e0031() {
+    let (tmp, p) = yeni_proje("c-giris");
+    std::fs::remove_file(p.join("src/p.erkin")).unwrap();
+    let o = uncle_in(&tmp, &["compile", "p"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("E0031"));
+}
+
+// ---- Görev 11: uncle run ----
+
+#[test]
+fn run_stdout_ve_cikis() {
+    let (tmp, p) = yeni_proje("r-stdout");
+    let o = uncle_in(&tmp, &["run", "p"]);
+    assert_eq!(o.stdout, "merhaba, dünya\n".as_bytes(), "program çıktısı aktarılmalı");
+    assert_eq!(o.status.code(), Some(0));
+    assert!(p.join("cache/p").is_file(), "cache/p oluşmalı");
+    assert!(!p.join("target").exists(), "run target/ oluşturmamalı");
+}
+
+#[test]
+fn run_cikis_kodunu_tasir() {
+    let (tmp, p) = yeni_proje("r-kod");
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n    return 7\n}\n").unwrap();
+    assert_eq!(uncle_in(&tmp, &["run", "p"]).status.code(), Some(7), "uncle çıkışı programınki olmalı");
+}
+
+#[test]
+fn run_hatada_calistirmaz() {
+    let (tmp, p) = yeni_proje("r-hata");
+    std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n").unwrap();
+    let o = uncle_in(&tmp, &["run", "p"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty(), "stdout boş olmalı");
+    assert!(!p.join("cache/p").exists(), "çıktı yazılmamalı");
+}
+
+#[test]
+fn run_to_almaz() {
+    let (tmp, _p) = yeni_proje("r-to");
+    let o = uncle_in(&tmp, &["run", "p", "to", "x"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("E0021"));
+}

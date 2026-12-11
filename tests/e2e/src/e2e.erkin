@@ -1,0 +1,6 @@
+@metal
+
+// Uçtan uca test projesi: asıl sınama tests/ altındaki programlardır.
+fn main() {
+    return 0
+}

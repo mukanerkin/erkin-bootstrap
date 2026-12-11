@@ -1,0 +1,8 @@
+// beklenen-cikis: 2
+
+@metal
+
+// "ü" UTF-8 ile 2 bayttır; len bayt sayar.
+fn main() {
+    return len("ü")
+}

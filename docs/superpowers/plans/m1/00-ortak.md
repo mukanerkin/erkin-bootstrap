@@ -69,7 +69,7 @@ ihtiyaç duyduğu her şeyi zaten yazar; o görevlerin dosyasını açmak gerekm
 | 6 | [gorev-06.md](gorev-06.md) | çekirdek IR, indirme | 2, 5 | ✅ ana dalda |
 | 7 | [gorev-07.md](gorev-07.md) | x86-64 kodlayıcı | 1 | ✅ ana dalda |
 | 8 | [gorev-08.md](gorev-08.md) | ELF64 yazıcı | 1 | ✅ ana dalda |
-| 9 | [gorev-09.md](gorev-09.md) | kod üretici, `_start` | 6, 7, 8 | bekliyor |
-| 10 | [gorev-10.md](gorev-10.md) | `uncle compile` | 2, 6, 9 | bekliyor |
-| 11 | [gorev-11.md](gorev-11.md) | `uncle run` | 10 | bekliyor |
-| 12 | [gorev-12.md](gorev-12.md) | `uncle test`, e2e, `docs/spec.md` | 10 | bekliyor |
+| 9 | [gorev-09.md](gorev-09.md) | kod üretici, `_start` | 6, 7, 8 | ✅ M1 son oturumu |
+| 10 | [gorev-10.md](gorev-10.md) | `uncle compile` | 2, 6, 9 | ✅ M1 son oturumu |
+| 11 | [gorev-11.md](gorev-11.md) | `uncle run` | 10 | ✅ M1 son oturumu |
+| 12 | [gorev-12.md](gorev-12.md) | `uncle test`, e2e, `docs/spec.md` | 10 | ✅ M1 son oturumu |
