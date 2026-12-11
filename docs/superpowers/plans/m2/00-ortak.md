@@ -81,9 +81,9 @@ Her oturum bu dosyayı ve **yalnız kendi görev dosyalarını** okur.
 | 1 | [gorev-01.md](gorev-01.md) | lexer operatörleri, AST, parser | `erkin_syntax` | — | ✅ ana dalda |
 | 2 | [gorev-02.md](gorev-02.md) | IR tipleri + geçici kollar | `erkin_core/ir.rs`, `lower.rs`, `erkin_x86_64/codegen.rs` (yalnız geçici kol) | 1 | ✅ ana dalda |
 | 3 | [gorev-03.md](gorev-03.md) | kodlayıcı ekleri + ELF BSS segmenti | `erkin_x86_64/encode.rs`, `elf.rs` | — | ✅ ana dalda |
-| 4 | [gorev-04.md](gorev-04.md) | indirme (lower) | `erkin_core/lower.rs` | 1, 2 | 2 · oturum C |
-| 5 | [gorev-05.md](gorev-05.md) | `uncle check` | `uncle` | 4 | 2 · oturum C |
-| 6 | [gorev-06.md](gorev-06.md) | kod üretici | `erkin_x86_64/codegen.rs`, `lib.rs` | 2, 3 | 2 · oturum D |
+| 4 | [gorev-04.md](gorev-04.md) | indirme (lower) | `erkin_core/lower.rs` | 1, 2 | ✅ ana dalda |
+| 5 | [gorev-05.md](gorev-05.md) | `uncle check` | `uncle` | 4 | ✅ ana dalda |
+| 6 | [gorev-06.md](gorev-06.md) | kod üretici | `erkin_x86_64/codegen.rs`, `lib.rs` | 2, 3 | ✅ ana dalda |
 | 7 | [gorev-07.md](gorev-07.md) | e2e: fib, fakt, cat, sınır testleri; `docs/spec.md` | `tests/e2e`, `examples/cat`, `docs` | 4, 6 | 3 · oturum E |
 
 Dalga 1'deki A ve B paralel çalışır. Dalga 2'deki C ve D de paralel çalışır: D, kod üreticiyi elle kurulmuş IR ile test eder, `lower`'a ihtiyaç duymaz.
