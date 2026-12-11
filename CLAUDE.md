@@ -31,6 +31,10 @@ Bootstrap dili Rust.
 - **TDD:** önce test yazılır, başarısız olduğu görülür, sonra kod yazılır.
 - Her değişiklikten sonra `cargo test` hepsi yeşil olmalı ve `cargo build`
   sıfır uyarı vermeli.
+- Birleştirmeden önce testler paralel yükte de koşturulur:
+  `cargo test -q -- --test-threads=64` en az 5 tur. Tek tur aralıklı hatayı
+  kaçırır (M2'de geçici dizin çakışması böyle yakalandı).
+- Testlerdeki geçici dizinler `temp_dir` yardımcısından alınır, elle ad uydurulmaz.
 - **Ölçmeden "çalışıyor" denmez:** her iddianın arkasında çalıştırılmış bir
   komut ve çıktısı olur.
 - Her plan görevi kendi commit'iyle biter. Commit mesajı Türkçe ve gerekçeli olur,
