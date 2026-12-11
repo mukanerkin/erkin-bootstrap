@@ -1,3 +1,6 @@
 //! Erkin'in sözdizimi katmanı: kaynak konumları, teşhisler, lexer, AST ve parser.
 //!
 //! Bağımlılık zincirinin en altındadır; başka hiçbir Erkin crate'ine bağlı değildir.
+
+pub mod diag;
+pub mod span;
