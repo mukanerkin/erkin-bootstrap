@@ -1,7 +1,7 @@
 //! Lexer: kaynak metni belirteçlere böler.
 //!
-//! M1'in tanımadığı noktalama (`+`, `<` gibi) reddedilmez, `Tok::Other` olur;
-//! parser onu adıyla reddeder. Böylece M2'de lexer değişmeden operatör eklenir.
+//! Çekirdeğin operatörleri `Tok::Op` olur. Çekirdekte olmayan noktalama
+//! (`/ % !` gibi) reddedilmez, `Tok::Other` olur; parser onu adıyla reddeder.
 
 use crate::diag::{self, Diagnostic};
 use crate::span::Span;
@@ -17,6 +17,10 @@ pub enum Tok {
     RParen,
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
+    /// Çekirdek operatörü: `== != <= >= << >> + - * & | ^ ~ < >`.
+    Op(&'static str),
     Comma,
     Eq,
     Newline,
@@ -101,7 +105,41 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 }
                 out.push(Token { tok: Tok::Ident(name), span });
             }
-            '@' | '(' | ')' | '{' | '}' | ',' | '=' => {
+            // Operatörler: en uzun eşleşme önce (`<=`, `<<` ... sonra tekli).
+            '=' | '!' | '<' | '>' | '+' | '-' | '*' | '&' | '|' | '^' | '~' => {
+                let next = cur.chars.get(cur.pos + 1).copied();
+                let two = match (c, next) {
+                    ('=', Some('=')) => Some("=="),
+                    ('!', Some('=')) => Some("!="),
+                    ('<', Some('=')) => Some("<="),
+                    ('>', Some('=')) => Some(">="),
+                    ('<', Some('<')) => Some("<<"),
+                    ('>', Some('>')) => Some(">>"),
+                    _ => None,
+                };
+                let tok = if let Some(op) = two {
+                    cur.bump();
+                    cur.bump();
+                    Tok::Op(op)
+                } else {
+                    cur.bump();
+                    match c {
+                        '=' => Tok::Eq,
+                        '!' => Tok::Other('!'), // çekirdekte yok
+                        '<' => Tok::Op("<"),
+                        '>' => Tok::Op(">"),
+                        '+' => Tok::Op("+"),
+                        '-' => Tok::Op("-"),
+                        '*' => Tok::Op("*"),
+                        '&' => Tok::Op("&"),
+                        '|' => Tok::Op("|"),
+                        '^' => Tok::Op("^"),
+                        _ => Tok::Op("~"),
+                    }
+                };
+                out.push(Token { tok, span });
+            }
+            '@' | '(' | ')' | '{' | '}' | '[' | ']' | ',' => {
                 cur.bump();
                 let tok = match c {
                     '@' => Tok::At,
@@ -109,8 +147,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                     ')' => Tok::RParen,
                     '{' => Tok::LBrace,
                     '}' => Tok::RBrace,
-                    ',' => Tok::Comma,
-                    _ => Tok::Eq,
+                    '[' => Tok::LBracket,
+                    ']' => Tok::RBracket,
+                    _ => Tok::Comma,
                 };
                 out.push(Token { tok, span });
             }
@@ -285,8 +324,41 @@ mod tests {
     }
 
     #[test]
-    fn operator_other_olur() {
-        assert!(toks("a + b").contains(&Tok::Other('+')), "`+` Other olmalı");
+    fn bolme_yuzde_unlem_other_kalir() {
+        assert!(toks("a / b").contains(&Tok::Other('/')), "`/` Other olmalı");
+        assert!(toks("a % b").contains(&Tok::Other('%')), "`%` Other olmalı");
+        assert!(toks("!a").contains(&Tok::Other('!')), "`!` Other olmalı");
+    }
+
+    #[test]
+    fn iki_karakterli_operatorler() {
+        assert_eq!(
+            toks("a<=b<<c"),
+            vec![Tok::Ident("a".into()), Tok::Op("<="), Tok::Ident("b".into()), Tok::Op("<<"), Tok::Ident("c".into()), Tok::Eof]
+        );
+        assert_eq!(
+            toks("== != <= >= << >>"),
+            vec![Tok::Op("=="), Tok::Op("!="), Tok::Op("<="), Tok::Op(">="), Tok::Op("<<"), Tok::Op(">>"), Tok::Eof]
+        );
+    }
+
+    #[test]
+    fn tek_karakterli_operatorler_ve_kose_parantez() {
+        assert_eq!(
+            toks("+ - * & | ^ ~ < > [ ] ="),
+            vec![
+                Tok::Op("+"), Tok::Op("-"), Tok::Op("*"), Tok::Op("&"), Tok::Op("|"), Tok::Op("^"),
+                Tok::Op("~"), Tok::Op("<"), Tok::Op(">"), Tok::LBracket, Tok::RBracket, Tok::Eq, Tok::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn esit_ve_esitlik_ayrimi() {
+        assert_eq!(
+            toks("a = b == c"),
+            vec![Tok::Ident("a".into()), Tok::Eq, Tok::Ident("b".into()), Tok::Op("=="), Tok::Ident("c".into()), Tok::Eof]
+        );
     }
 
     #[test]

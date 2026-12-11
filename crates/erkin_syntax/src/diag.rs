@@ -34,6 +34,9 @@ pub fn describe(tok: &Tok) -> String {
         Tok::RParen => "`)`".to_string(),
         Tok::LBrace => "`{`".to_string(),
         Tok::RBrace => "`}`".to_string(),
+        Tok::LBracket => "`[`".to_string(),
+        Tok::RBracket => "`]`".to_string(),
+        Tok::Op(o) => format!("`{o}`"),
         Tok::Comma => "`,`".to_string(),
         Tok::Eq => "`=`".to_string(),
         Tok::Newline => "satır sonu".to_string(),
@@ -142,6 +145,30 @@ pub fn path_exists(path: &str) -> Diagnostic {
     bare("E0033", format!("`{path}` zaten var; hiçbir şey ezilmedi"))
 }
 
+pub fn no_value(name: &str, span: Span) -> Diagnostic {
+    at("E0034", format!("`{name}` değer üretmez; bir ifadenin içinde kullanılamaz"), span)
+}
+
+pub fn unknown_label(name: &str, span: Span) -> Diagnostic {
+    at("E0035", format!("tanımsız etiket: `{name}`"), span)
+}
+
+pub fn static_is_address(name: &str, span: Span) -> Diagnostic {
+    at("E0036", format!("`{name}` bir `static`; adı zaten adrestir: atanamaz ve `&` alınamaz"), span)
+}
+
+pub fn raw_byte_range(value: u64, span: Span) -> Diagnostic {
+    at("E0037", format!("`raw` baytı 0..=255 olmalı, {value} verildi"), span)
+}
+
+pub fn bad_clobber(name: &str, span: Span) -> Diagnostic {
+    at("E0038", format!("`clobbers` içinde geçersiz yazmaç: `{name}` (bilinmiyor ya da çerçeve ona dayanıyor: `rsp`/`rbp` yazılamaz)"), span)
+}
+
+pub fn static_size_zero(name: &str, span: Span) -> Diagnostic {
+    at("E0039", format!("`static {name}` boyutu sıfır olamaz"), span)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +214,12 @@ mod tests {
             (project_entry_missing("a/src/a.erkin").code, "E0031"),
             (invalid_project_name("A b").code, "E0032"),
             (path_exists("p").code, "E0033"),
+            (no_value("store8", s).code, "E0034"),
+            (unknown_label("top", s).code, "E0035"),
+            (static_is_address("buf", s).code, "E0036"),
+            (raw_byte_range(300, s).code, "E0037"),
+            (bad_clobber("rsp", s).code, "E0038"),
+            (static_size_zero("buf", s).code, "E0039"),
         ];
         for (kod, beklenen) in kodlar {
             assert_eq!(kod, beklenen, "kurucu yanlış kod döndürdü");
@@ -199,5 +232,9 @@ mod tests {
         assert!(not_in_core_yet("while", s).message.contains("while"));
         assert!(arity("f", 1, 2, s).message.contains('f'));
         assert!(layer_too_low("metal", "sys", s).message.contains("sys"));
+        assert!(no_value("store8", s).message.contains("store8"));
+        assert!(unknown_label("top", s).message.contains("top"));
+        assert!(raw_byte_range(300, s).message.contains("300"));
+        assert!(bad_clobber("rsp", s).message.contains("rsp"));
     }
 }
