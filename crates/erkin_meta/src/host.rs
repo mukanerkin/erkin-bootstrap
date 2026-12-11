@@ -20,6 +20,10 @@ pub enum Item {
     List(Vec<u64>),
 }
 
+/// Tutamaçlar bu bitle etiketlenir; VM belleği bu büyüklüğe ulaşamadığı için bir dize
+/// adresi hiçbir tutamaçla çakışamaz. Boş tutamaç 0'dır.
+const TAG: u64 = 1 << 62;
+
 /// Çekirdek işleçleri (tasarım §7).
 const BINOPS: [(&str, BinOp); 14] = [
     ("+", BinOp::Add),
@@ -70,7 +74,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     /// `Cursor` tutamacı (her zaman 1).
     pub fn cursor_handle(&self) -> u64 {
-        1
+        TAG | 1
     }
 
     /// Arenaya girdi ekler, tutamacını verir; konumu `at`'tir.
@@ -80,7 +84,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     fn alloc_at(&mut self, item: Item, span: Span) -> u64 {
         self.arena.push((item, span));
-        self.arena.len() as u64
+        TAG | self.arena.len() as u64
     }
 
     /// Tutamacın girdisi (testler ve genişletici için).
@@ -89,7 +93,15 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     }
 
     fn entry(&self, h: u64) -> Option<&(Item, Span)> {
-        usize::try_from(h).ok().and_then(|h| h.checked_sub(1)).and_then(|i| self.arena.get(i))
+        self.index(h).and_then(|i| self.arena.get(i))
+    }
+
+    /// Etiketli tutamacın arena indeksi; etiketsiz değer tutamaç değildir.
+    fn index(&self, h: u64) -> Option<usize> {
+        if h & TAG == 0 {
+            return None;
+        }
+        usize::try_from(h & !TAG).ok()?.checked_sub(1)
     }
 
     /// Varsayılan biçim (tasarım §3): `[parse_expr, parse_block]` listesi.
@@ -132,14 +144,14 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     }
 
     fn read_expr(&mut self) -> Result<u64, Diagnostic> {
-        let c = self.cursor(MetaFn::ParseExpr, 1)?;
+        let c = self.cursor(MetaFn::ParseExpr, TAG | 1)?;
         let e = c.parse_expr()?;
         let sp = expr_span(&e);
         Ok(self.alloc_at(Item::Expr(e), sp))
     }
 
     fn read_block(&mut self) -> Result<u64, Diagnostic> {
-        let c = self.cursor(MetaFn::ParseBlock, 1)?;
+        let c = self.cursor(MetaFn::ParseBlock, TAG | 1)?;
         let at = c.span();
         let b = c.parse_block()?;
         Ok(self.alloc_at(Item::Block(b), at))
@@ -154,25 +166,31 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     /// Ad argümanı: `Name` tutamacı (`parse_ident`/`new_name`) ya da dize sabiti.
     fn name_arg(&self, f: MetaFn, h: u64, mem: &Memory) -> Result<String, Diagnostic> {
-        if let Some(Item::Name(n, _)) = self.item(h) {
-            return Ok(n.clone());
+        if h & TAG != 0 {
+            return match self.item(h) {
+                Some(Item::Name(n, _)) => Ok(n.clone()),
+                _ => Err(self.bad(f.name(), "ad", h)),
+            };
         }
         self.string(f, h, mem, "ad")
     }
 
     /// Etiket argümanı: `Label` tutamacı (`new_label`) ya da dize sabiti.
     fn label_arg(&self, f: MetaFn, h: u64, mem: &Memory) -> Result<String, Diagnostic> {
-        if let Some(Item::Label(n)) = self.item(h) {
-            return Ok(n.clone());
+        if h & TAG != 0 {
+            return match self.item(h) {
+                Some(Item::Label(n)) => Ok(n.clone()),
+                _ => Err(self.bad(f.name(), "etiket", h)),
+            };
         }
         self.string(f, h, mem, "etiket")
     }
 
     fn string(&self, f: MetaFn, addr: u64, mem: &Memory, expected: &str) -> Result<String, Diagnostic> {
-        match mem.read_cstr(addr) {
-            Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
-            Err(_) => Err(self.bad(f.name(), expected, addr)),
+        if addr & TAG != 0 {
+            return Err(self.bad(f.name(), expected, addr));
         }
+        mem.read_cstr(addr).map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
     fn list(&self, f: MetaFn, h: u64) -> Result<&Vec<u64>, Diagnostic> {
@@ -222,7 +240,7 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::Declared => {
                 let n = self.name_arg(f, a[0], mem)?;
                 // İmleç her zaman 1 numaralı tutamaçtır; kontrat onu argüman olarak vermez.
-                self.cursor(f, 1)?;
+                self.cursor(f, TAG | 1)?;
                 let cur = self.cur.as_deref().expect("cursor() imlecin var olduğunu doğruladı");
                 Ok(cur.declared(&n) as u64)
             }
@@ -288,7 +306,7 @@ impl MetaHost for Host<'_, '_, '_> {
                     Some(Item::Block(v)) => v.clone(),
                     _ => return Err(self.bad(f.name(), "deyim ya da blok", a[1])),
                 };
-                let target = usize::try_from(a[0]).ok().and_then(|h| h.checked_sub(1));
+                let target = self.index(a[0]);
                 match target.and_then(|i| self.arena.get_mut(i)) {
                     Some((Item::Block(v), _)) => v.extend(add),
                     _ => return Err(self.bad(f.name(), "blok", a[0])),
@@ -306,7 +324,7 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::List => Ok(self.alloc(Item::List(Vec::new()))),
             MetaFn::ListPush => {
                 self.list(f, a[0])?;
-                let i = a[0] as usize - 1;
+                let i = self.index(a[0]).expect("list() tutamacı doğruladı");
                 if let (Item::List(v), _) = &mut self.arena[i] {
                     v.push(a[1]);
                 }
@@ -470,5 +488,29 @@ mod tests {
         assert_eq!(e.code, "E0045", "meta.error E0045 vermeli");
         assert!(e.message.contains("deneme") && e.message.contains("gövde boş olamaz"), "mesaj kontratı ve metni taşımalı: {}", e.message);
         assert_eq!(e.span, Some(AT), "konum tutamacın konumu olmalı");
+    }
+
+    #[test]
+    fn dize_adresi_tutamacla_karismaz() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        // Eski şemada 2 numaralı tutamaç canlı bir Name'di; sayı olarak 2 artık tutamaç değildir.
+        let n = kos(&mut h, &[], mc(MetaFn::Int, vec![i(1)])).unwrap();
+        let ad = kos(&mut h, &["a"], mc(MetaFn::Name, vec![s(0)])).unwrap();
+        let (n_idx, ad_idx) = (n & !(1 << 62), ad & !(1 << 62));
+        assert!(ad_idx > n_idx && ad_idx >= 2, "ön koşul: canlı tutamaç indeksi 2 ve üstü");
+        let e = kos(&mut h, &[], mc(MetaFn::Let, vec![i(ad_idx), mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
+        assert_eq!(e.code, "E0045", "etiketsiz sayı tutamaç sayılmamalı, adres olarak okunamayıp E0045 vermeli: {}", e.message);
+        // Gerçek dize adresi ile gerçek tutamaç iki ayrı ad üretir.
+        let a1 = kos(&mut h, &["xyz"], mc(MetaFn::Name, vec![s(0)])).unwrap();
+        let ln = kos(&mut h, &[], mc(MetaFn::NewName, vec![])).unwrap();
+        let a2 = kos(&mut h, &[], mc(MetaFn::Name, vec![i(ln)])).unwrap();
+        let ad1 = format!("{:?}", h.item(a1));
+        let ad2 = format!("{:?}", h.item(a2));
+        assert_ne!(ad1, ad2, "dize adı ile tutamaç adı karışmamalı");
+        assert!(ad2.contains('$'), "tutamaç new_name adına çözülmeli: {ad2}");
+        // Etiketli ama arenada olmayan değer E0050.
+        let e = kos(&mut h, &[], mc(MetaFn::Name, vec![i((1 << 62) | 999)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "arenada olmayan etiketli değer E0050 olmalı: {}", e.message);
     }
 }
