@@ -1,0 +1,11 @@
+// beklenen-cikis: 7
+
+@metal
+
+fn ikinci(a, b) {
+    return b
+}
+
+fn main() {
+    return ikinci(3, 7)
+}

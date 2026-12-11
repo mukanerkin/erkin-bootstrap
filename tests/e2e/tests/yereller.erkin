@@ -1,0 +1,9 @@
+// beklenen-cikis: 9
+
+@metal
+
+fn main() {
+    let x = 5
+    x = 9
+    return x
+}

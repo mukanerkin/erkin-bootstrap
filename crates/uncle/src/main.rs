@@ -6,6 +6,7 @@
 mod build;
 mod cli;
 mod new;
+mod test;
 
 use cli::{parse_args, Command};
 use std::process::ExitCode;
@@ -36,7 +37,6 @@ fn main() -> ExitCode {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
-        // Sessizlik yasağı: henüz yazılmamış komut adıyla reddedilir.
         Command::New { name } => {
             let cwd = match std::env::current_dir() {
                 Ok(d) => d,
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
             Err(()) => ExitCode::from(2),
         },
         Command::Run(args) => ExitCode::from(build::run(&args) as u8),
-        Command::Test { .. } => not_yet("test"),
+        Command::Test { source } => ExitCode::from(test::test(&source) as u8),
     }
 }
 
@@ -71,8 +71,4 @@ fn fail(msg: &str) -> ExitCode {
 fn report(d: erkin_syntax::diag::Diagnostic, path: &str) -> ExitCode {
     eprint!("{}", d.render(path));
     ExitCode::from(2)
-}
-
-fn not_yet(cmd: &str) -> ExitCode {
-    fail(&format!("`{cmd}` henüz uygulanmadı"))
 }
