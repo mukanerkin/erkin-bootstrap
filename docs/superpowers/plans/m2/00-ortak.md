@@ -84,6 +84,6 @@ Her oturum bu dosyayı ve **yalnız kendi görev dosyalarını** okur.
 | 4 | [gorev-04.md](gorev-04.md) | indirme (lower) | `erkin_core/lower.rs` | 1, 2 | ✅ ana dalda |
 | 5 | [gorev-05.md](gorev-05.md) | `uncle check` | `uncle` | 4 | ✅ ana dalda |
 | 6 | [gorev-06.md](gorev-06.md) | kod üretici | `erkin_x86_64/codegen.rs`, `lib.rs` | 2, 3 | ✅ ana dalda |
-| 7 | [gorev-07.md](gorev-07.md) | e2e: fib, fakt, cat, sınır testleri; `docs/spec.md` | `tests/e2e`, `examples/cat`, `docs` | 4, 6 | 3 · oturum E |
+| 7 | [gorev-07.md](gorev-07.md) | e2e: fib, fakt, cat, sınır testleri; `docs/spec.md` | `tests/e2e`, `examples/cat`, `docs` | 4, 6 ✅ bitti |
 
 Dalga 1'deki A ve B paralel çalışır. Dalga 2'deki C ve D de paralel çalışır: D, kod üreticiyi elle kurulmuş IR ile test eder, `lower`'a ihtiyaç duymaz.

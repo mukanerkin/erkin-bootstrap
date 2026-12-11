@@ -1,0 +1,22 @@
+// beklenen-cikis: 55
+
+@metal
+
+// Döngü yalnız label / goto / if ile kurulur.
+fn fib(n) {
+    let a = 0
+    let b = 1
+    label top
+    if n == 0 {
+        return a
+    }
+    let t = a + b
+    a = b
+    b = t
+    n = n - 1
+    goto top
+}
+
+fn main() {
+    return fib(10)
+}
