@@ -106,6 +106,14 @@ pub fn project_entry_missing(path: &str) -> Diagnostic {
     bare("E0031", format!("giriş dosyası yok: `{path}`"))
 }
 
+pub fn invalid_project_name(name: &str) -> Diagnostic {
+    bare("E0032", format!("geçersiz proje adı: `{name}`; yalnız `a-z`, `0-9`, `_` ve `-` kullanılabilir"))
+}
+
+pub fn path_exists(path: &str) -> Diagnostic {
+    bare("E0033", format!("`{path}` zaten var; hiçbir şey ezilmedi"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +157,8 @@ mod tests {
             (contracts_not_yet(s).code, "E0022"),
             (io("a", "yok").code, "E0030"),
             (project_entry_missing("a/src/a.erkin").code, "E0031"),
+            (invalid_project_name("A b").code, "E0032"),
+            (path_exists("p").code, "E0033"),
         ];
         for (kod, beklenen) in kodlar {
             assert_eq!(kod, beklenen, "kurucu yanlış kod döndürdü");
