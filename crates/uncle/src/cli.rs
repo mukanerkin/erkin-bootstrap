@@ -1,7 +1,8 @@
 //! Komut satırı ayrıştırma.
 //!
 //! Biçim tasarım belgesi §6'dakidir:
-//! `uncle compile <kaynak> [to <dizin>] [as <ad>] [with -anahtar:değer ...]`.
+//! `uncle compile <kaynak> [to <dizin>] [as <ad>] [with -anahtar:değer ...]`;
+//! `uncle check <kaynak> [with ...]` çıktı üretmediği için `to`/`as` almaz.
 //! `to`, `as` ve `with` herhangi bir sırada gelebilir, her biri en fazla bir kez.
 
 use std::path::PathBuf;
@@ -22,6 +23,8 @@ pub enum Command {
     New { name: String },
     Compile(BuildArgs),
     Run(BuildArgs),
+    /// Derlemeden denetler; çıktı üretmez (`to`/`as` yok).
+    Check(BuildArgs),
     Test { source: PathBuf },
 }
 
@@ -40,6 +43,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         },
         "compile" => parse_build(rest).map(Command::Compile),
         "run" => parse_build(rest).map(Command::Run),
+        "check" => {
+            let args = parse_build(rest)?;
+            if args.to.is_some() || args.as_name.is_some() {
+                return Err("`check` çıktı üretmez; `to` ve `as` verilemez".into());
+            }
+            Ok(Command::Check(args))
+        }
         "test" => match rest {
             [source] => Ok(Command::Test { source: source.into() }),
             [] => Err("`test` bir proje dizini bekliyor".into()),
@@ -160,6 +170,17 @@ mod tests {
     #[test]
     fn tekrarlanan_to_reddedilir() {
         assert!(parse_args(&s(&["compile", "x", "to", "a", "to", "b"])).is_err());
+    }
+
+    #[test]
+    fn check_bicimi() {
+        assert_eq!(parse_args(&s(&["check", "x"])), Ok(Command::Check(build("x"))));
+        assert_eq!(
+            parse_args(&s(&["check", "x", "with", "-layer:sys"])),
+            Ok(Command::Check(BuildArgs { with: vec![("layer".into(), "sys".into())], ..build("x") }))
+        );
+        assert!(parse_args(&s(&["check", "x", "to", "y"])).unwrap_err().contains("çıktı üretmez"));
+        assert!(parse_args(&s(&["check", "x", "as", "y"])).is_err());
     }
 
     #[test]

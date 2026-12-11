@@ -20,6 +20,8 @@ Kullanım:
                                          projeyi derler (varsayılan çıktı: target/)
   uncle run <kaynak> [as <ad>] [with ...]
                                          derler ve çalıştırır (çıktı: cache/)
+  uncle check <kaynak> [with -anahtar:değer ...]
+                                         derlemeden denetler; hiçbir dosya yazmaz
   uncle test <kaynak>                    tests/ altındaki programları sınar
   uncle help                             bu yardımı gösterir
 
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
             Err(()) => ExitCode::from(2),
         },
         Command::Run(args) => ExitCode::from(build::run(&args) as u8),
+        Command::Check(args) => ExitCode::from(build::check(&args) as u8),
         Command::Test { source } => ExitCode::from(test::test(&source) as u8),
     }
 }

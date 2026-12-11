@@ -3,6 +3,7 @@
 
 use crate::cli::BuildArgs;
 use erkin_core::config::{parse_config, Config, Layer};
+use erkin_core::ir::Module;
 use erkin_core::lower::lower;
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::parse;
@@ -29,13 +30,14 @@ pub fn resolve_project(source: &Path) -> Result<Project, Diagnostic> {
     Ok(Project { root, name })
 }
 
-/// Bir giriş dosyasını derler. Teşhisle birlikte teşhisin ait olduğu dosyanın
-/// yolunu döndürür. `layer` verilirse config'teki katmanı ezer.
-pub fn build_file(
+/// Bir giriş dosyasını kod üretmeden indirir (ayrıştırma + `lower`). Teşhisle
+/// birlikte teşhisin ait olduğu dosyanın yolunu döndürür. `layer` verilirse
+/// config'teki katmanı ezer.
+pub fn front_end(
     entry: &Path,
     config: &Path,
     layer: Option<Layer>,
-) -> Result<Vec<u8>, (PathBuf, Diagnostic)> {
+) -> Result<Module, (PathBuf, Diagnostic)> {
     let read = |p: &Path| fs::read_to_string(p).map_err(|e| (p.to_path_buf(), diag::io(&p.display().to_string(), e)));
     let cfg_text = read(config)?;
     let mut cfg: Config = parse_config(&cfg_text).map_err(|d| (config.to_path_buf(), d))?;
@@ -44,8 +46,16 @@ pub fn build_file(
     }
     let src = read(entry)?;
     let prog = parse(&src).map_err(|d| (entry.to_path_buf(), d))?;
-    let module = lower(&prog, &cfg).map_err(|d| (entry.to_path_buf(), d))?;
-    Ok(erkin_x86_64::compile(&module))
+    lower(&prog, &cfg).map_err(|d| (entry.to_path_buf(), d))
+}
+
+/// Bir giriş dosyasını derler (bkz. `front_end`) ve kod üretir.
+pub fn build_file(
+    entry: &Path,
+    config: &Path,
+    layer: Option<Layer>,
+) -> Result<Vec<u8>, (PathBuf, Diagnostic)> {
+    Ok(erkin_x86_64::compile(&front_end(entry, config, layer)?))
 }
 
 /// `with` anahtarlarını çözer; M1'de yalnız `layer`.
@@ -80,8 +90,9 @@ fn print_diag(d: &Diagnostic, path: &Path) {
     eprint!("{}", d.render(&path.display().to_string()));
 }
 
-/// Çözümleme + derleme + yazım; `out_dir` yoksa `<root>/<default_dir>` kullanılır.
-pub fn compile_into(args: &BuildArgs, out_dir: Option<&Path>, default_dir: &str) -> Result<PathBuf, ()> {
+/// Projeyi çözer ve ön yüzden (ayrıştırma + indirme) geçirir. `compile` ve
+/// `check` aynı yolu izler; teşhisi kendisi stderr'e basar.
+fn front_end_project(args: &BuildArgs) -> Result<(Project, Module), ()> {
     let fail = |d: &Diagnostic| print_diag(d, &args.source);
     let project = resolve_project(&args.source).map_err(|d| fail(&d))?;
     let layer = layer_override(&args.with).map_err(|d| fail(&d))?;
@@ -93,10 +104,28 @@ pub fn compile_into(args: &BuildArgs, out_dir: Option<&Path>, default_dir: &str)
         let d = diag::project_entry_missing(&shown(&entry).display().to_string());
         return Err(fail(&d));
     }
-    let bytes = build_file(&entry, &config, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
+    let module = front_end(&entry, &config, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
+    Ok((project, module))
+}
+
+/// Çözümleme + derleme + yazım; `out_dir` yoksa `<root>/<default_dir>` kullanılır.
+pub fn compile_into(args: &BuildArgs, out_dir: Option<&Path>, default_dir: &str) -> Result<PathBuf, ()> {
+    let (project, module) = front_end_project(args)?;
+    let bytes = erkin_x86_64::compile(&module);
     let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(|| project.root.join(default_dir));
     let name = args.as_name.as_deref().unwrap_or(&project.name);
-    write_atomic(&dir, name, &bytes).map_err(|d| fail(&d))
+    write_atomic(&dir, name, &bytes).map_err(|d| print_diag(&d, &args.source))
+}
+
+/// `uncle check`: `compile` ile aynı ön yüz, ama kod üretmez ve hiçbir şey yazmaz.
+pub fn check(args: &BuildArgs) -> i32 {
+    match front_end_project(args) {
+        Ok((project, _)) => {
+            println!("sorun yok: {}", project.name);
+            0
+        }
+        Err(()) => 2,
+    }
 }
 
 /// `uncle compile`: çıktıyı yazar, teşhisleri kendisi stderr'e basar.
