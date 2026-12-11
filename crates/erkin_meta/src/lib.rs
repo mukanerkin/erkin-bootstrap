@@ -3,3 +3,5 @@
 
 pub mod contract;
 pub mod vm;
+pub mod expand;
+pub mod host;

@@ -1,0 +1,474 @@
+//! Meta API'nin (tasarım §7) genişletici tarafı: tutamaç arenası ve `MetaHost`.
+
+use crate::vm::{Memory, MetaHost};
+use erkin_core::ir::MetaFn;
+use erkin_syntax::ast::{BinOp, Expr, Stmt};
+use erkin_syntax::diag::{self, Diagnostic};
+use erkin_syntax::parser::Cursor;
+use erkin_syntax::span::Span;
+use std::cell::Cell;
+
+/// Arena girdisi. Tutamaç = 1 tabanlı indeks; 0 boş anlamına gelir.
+#[derive(Debug, Clone)]
+pub enum Item {
+    Cursor,
+    Expr(Expr),
+    Stmt(Stmt),
+    Block(Vec<Stmt>),
+    Name(String, Span),
+    Label(String),
+    List(Vec<u64>),
+}
+
+/// Çekirdek işleçleri (tasarım §7).
+const BINOPS: [(&str, BinOp); 14] = [
+    ("+", BinOp::Add),
+    ("-", BinOp::Sub),
+    ("*", BinOp::Mul),
+    ("&", BinOp::And),
+    ("|", BinOp::Or),
+    ("^", BinOp::Xor),
+    ("<<", BinOp::Shl),
+    (">>", BinOp::Shr),
+    ("==", BinOp::Eq),
+    ("!=", BinOp::Ne),
+    ("<", BinOp::Lt),
+    ("<=", BinOp::Le),
+    (">", BinOp::Gt),
+    (">=", BinOp::Ge),
+];
+
+fn expr_span(e: &Expr) -> Span {
+    match e {
+        Expr::Int(_, s)
+        | Expr::Str(_, s)
+        | Expr::Name(_, s)
+        | Expr::AddrOf(_, s)
+        | Expr::Call { span: s, .. }
+        | Expr::Unary { span: s, .. }
+        | Expr::Binary { span: s, .. }
+        | Expr::QualCall { span: s, .. } => *s,
+    }
+}
+
+/// Tek bir genişletmenin meta API'si: kendi arenası vardır, `new_name`/`new_label`
+/// sayacı ise genişletici boyunca paylaşılır.
+pub struct Host<'x, 'a, 'h> {
+    contract: &'x str,
+    at: Span,
+    counter: &'x Cell<u64>,
+    /// Her girdi kaynak konumuyla: `parse_*` ile okunanlar kendi konumunu, kurulanlar `at`'i taşır.
+    arena: Vec<(Item, Span)>,
+    cur: Option<&'x mut Cursor<'a, 'h>>,
+}
+
+impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
+    /// `cur` verilmezse okuma işlevleri (`parse_*`, `expect_*`, ...) E0045 verir.
+    pub fn new(contract: &'x str, at: Span, counter: &'x Cell<u64>, cur: Option<&'x mut Cursor<'a, 'h>>) -> Self {
+        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur }
+    }
+
+    /// `Cursor` tutamacı (her zaman 1).
+    pub fn cursor_handle(&self) -> u64 {
+        1
+    }
+
+    /// Arenaya girdi ekler, tutamacını verir; konumu `at`'tir.
+    pub fn alloc(&mut self, item: Item) -> u64 {
+        self.alloc_at(item, self.at)
+    }
+
+    fn alloc_at(&mut self, item: Item, span: Span) -> u64 {
+        self.arena.push((item, span));
+        self.arena.len() as u64
+    }
+
+    /// Tutamacın girdisi (testler ve genişletici için).
+    pub fn item(&self, h: u64) -> Option<&Item> {
+        self.entry(h).map(|(i, _)| i)
+    }
+
+    fn entry(&self, h: u64) -> Option<&(Item, Span)> {
+        usize::try_from(h).ok().and_then(|h| h.checked_sub(1)).and_then(|i| self.arena.get(i))
+    }
+
+    /// Varsayılan biçim (tasarım §3): `[parse_expr, parse_block]` listesi.
+    pub fn default_form(&mut self) -> Result<u64, Diagnostic> {
+        let e = self.read_expr()?;
+        let b = self.read_block()?;
+        Ok(self.alloc(Item::List(vec![e, b])))
+    }
+
+    /// `lower` kancasının döndürdüğü blok tutamacını deyim listesine çevirir.
+    pub fn take_block(&mut self, h: u64) -> Result<Vec<Stmt>, Diagnostic> {
+        match self.item(h) {
+            Some(Item::Block(v)) => Ok(v.clone()),
+            Some(Item::Stmt(st)) => Ok(vec![st.clone()]),
+            _ => Err(self.bad("lower", "blok", h)),
+        }
+    }
+
+    // ---- yardımcılar ----
+
+    fn bad(&self, func: &str, expected: &str, h: u64) -> Diagnostic {
+        let span = self.entry(h).map(|(_, s)| *s).unwrap_or(self.at);
+        diag::bad_handle(self.contract, func, &format!("beklenen: {expected}"), Some(span))
+    }
+
+    fn fail(&self, message: &str) -> Diagnostic {
+        diag::contract_error(self.contract, message, Some(self.at))
+    }
+
+    fn cursor(&mut self, f: MetaFn, h: u64) -> Result<&mut Cursor<'a, 'h>, Diagnostic> {
+        if !matches!(self.item(h), Some(Item::Cursor)) {
+            return Err(self.bad(f.name(), "imleç", h));
+        }
+        let msg = format!("`meta.{}` imleç olmadan çağrıldı", f.name());
+        let err = self.fail(&msg);
+        match self.cur.as_deref_mut() {
+            Some(c) => Ok(c),
+            None => Err(err),
+        }
+    }
+
+    fn read_expr(&mut self) -> Result<u64, Diagnostic> {
+        let c = self.cursor(MetaFn::ParseExpr, 1)?;
+        let e = c.parse_expr()?;
+        let sp = expr_span(&e);
+        Ok(self.alloc_at(Item::Expr(e), sp))
+    }
+
+    fn read_block(&mut self) -> Result<u64, Diagnostic> {
+        let c = self.cursor(MetaFn::ParseBlock, 1)?;
+        let at = c.span();
+        let b = c.parse_block()?;
+        Ok(self.alloc_at(Item::Block(b), at))
+    }
+
+    fn expr(&self, f: MetaFn, h: u64) -> Result<Expr, Diagnostic> {
+        match self.item(h) {
+            Some(Item::Expr(e)) => Ok(e.clone()),
+            _ => Err(self.bad(f.name(), "ifade", h)),
+        }
+    }
+
+    /// Ad argümanı: `Name` tutamacı (`parse_ident`/`new_name`) ya da dize sabiti.
+    fn name_arg(&self, f: MetaFn, h: u64, mem: &Memory) -> Result<String, Diagnostic> {
+        if let Some(Item::Name(n, _)) = self.item(h) {
+            return Ok(n.clone());
+        }
+        self.string(f, h, mem, "ad")
+    }
+
+    /// Etiket argümanı: `Label` tutamacı (`new_label`) ya da dize sabiti.
+    fn label_arg(&self, f: MetaFn, h: u64, mem: &Memory) -> Result<String, Diagnostic> {
+        if let Some(Item::Label(n)) = self.item(h) {
+            return Ok(n.clone());
+        }
+        self.string(f, h, mem, "etiket")
+    }
+
+    fn string(&self, f: MetaFn, addr: u64, mem: &Memory, expected: &str) -> Result<String, Diagnostic> {
+        match mem.read_cstr(addr) {
+            Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+            Err(_) => Err(self.bad(f.name(), expected, addr)),
+        }
+    }
+
+    fn list(&self, f: MetaFn, h: u64) -> Result<&Vec<u64>, Diagnostic> {
+        match self.item(h) {
+            Some(Item::List(v)) => Ok(v),
+            _ => Err(self.bad(f.name(), "liste", h)),
+        }
+    }
+
+    fn fresh(&self, tag: char) -> String {
+        let n = self.counter.get();
+        self.counter.set(n + 1);
+        format!("${}${}{}", self.contract, tag, n)
+    }
+}
+
+impl MetaHost for Host<'_, '_, '_> {
+    fn call(&mut self, f: MetaFn, a: &[u64], mem: &Memory) -> Result<u64, Diagnostic> {
+        let at = self.at;
+        match f {
+            MetaFn::ParseExpr => {
+                self.cursor(f, a[0])?;
+                self.read_expr()
+            }
+            MetaFn::ParseBlock => {
+                self.cursor(f, a[0])?;
+                self.read_block()
+            }
+            MetaFn::ParseIdent => {
+                let (n, sp) = self.cursor(f, a[0])?.parse_ident()?;
+                Ok(self.alloc_at(Item::Name(n, sp), sp))
+            }
+            MetaFn::ExpectWord => {
+                let w = self.string(f, a[1], mem, "dize")?;
+                self.cursor(f, a[0])?.expect_word(&w)?;
+                Ok(0)
+            }
+            MetaFn::ExpectSymbol => {
+                let w = self.string(f, a[1], mem, "dize")?;
+                self.cursor(f, a[0])?.expect_symbol(&w)?;
+                Ok(0)
+            }
+            MetaFn::PeekWord => {
+                let w = self.string(f, a[1], mem, "dize")?;
+                Ok(self.cursor(f, a[0])?.peek_word(&w) as u64)
+            }
+            MetaFn::Declared => {
+                let n = self.name_arg(f, a[0], mem)?;
+                // İmleç her zaman 1 numaralı tutamaçtır; kontrat onu argüman olarak vermez.
+                self.cursor(f, 1)?;
+                let cur = self.cur.as_deref().expect("cursor() imlecin var olduğunu doğruladı");
+                Ok(cur.declared(&n) as u64)
+            }
+            MetaFn::Int => Ok(self.alloc(Item::Expr(Expr::Int(a[0], at)))),
+            MetaFn::Name => {
+                let n = self.name_arg(f, a[0], mem)?;
+                Ok(self.alloc(Item::Expr(Expr::Name(n, at))))
+            }
+            MetaFn::Binary => {
+                let op = self.string(f, a[0], mem, "işleç")?;
+                let Some(&(_, bop)) = BINOPS.iter().find(|(s, _)| *s == op) else {
+                    return Err(self.fail(&format!("bilinmeyen işleç `{op}`")));
+                };
+                let lhs = Box::new(self.expr(f, a[1])?);
+                let rhs = Box::new(self.expr(f, a[2])?);
+                Ok(self.alloc(Item::Expr(Expr::Binary { op: bop, lhs, rhs, span: at })))
+            }
+            MetaFn::Call => {
+                let name = self.string(f, a[0], mem, "ad")?;
+                let mut args = Vec::new();
+                for &h in self.list(f, a[1])?.clone().iter() {
+                    args.push(self.expr(f, h)?);
+                }
+                Ok(self.alloc(Item::Expr(Expr::Call { name, args, span: at })))
+            }
+            MetaFn::Let => {
+                let name = self.name_arg(f, a[0], mem)?;
+                let value = self.expr(f, a[1])?;
+                Ok(self.alloc(Item::Stmt(Stmt::Let { name, value, span: at })))
+            }
+            MetaFn::Assign => {
+                let name = self.name_arg(f, a[0], mem)?;
+                let value = self.expr(f, a[1])?;
+                Ok(self.alloc(Item::Stmt(Stmt::Assign { name, value, span: at })))
+            }
+            MetaFn::ExprStmt => {
+                let e = self.expr(f, a[0])?;
+                Ok(self.alloc(Item::Stmt(Stmt::Expr(e))))
+            }
+            MetaFn::Label => {
+                let name = self.label_arg(f, a[0], mem)?;
+                Ok(self.alloc(Item::Stmt(Stmt::Label { name, span: at })))
+            }
+            MetaFn::Goto => {
+                let name = self.label_arg(f, a[0], mem)?;
+                Ok(self.alloc(Item::Stmt(Stmt::Goto { name, span: at })))
+            }
+            MetaFn::IfNotGoto => {
+                let e = self.expr(f, a[0])?;
+                let name = self.label_arg(f, a[1], mem)?;
+                let cond = Expr::Binary { op: BinOp::Eq, lhs: Box::new(e), rhs: Box::new(Expr::Int(0, at)), span: at };
+                let then = vec![Stmt::Goto { name, span: at }];
+                Ok(self.alloc(Item::Stmt(Stmt::If { cond, then, els: None, span: at })))
+            }
+            MetaFn::Return => {
+                let value = self.expr(f, a[0])?;
+                Ok(self.alloc(Item::Stmt(Stmt::Return { value, span: at })))
+            }
+            MetaFn::Block => Ok(self.alloc(Item::Block(Vec::new()))),
+            MetaFn::BlockPush => {
+                let add = match self.item(a[1]) {
+                    Some(Item::Stmt(st)) => vec![st.clone()],
+                    Some(Item::Block(v)) => v.clone(),
+                    _ => return Err(self.bad(f.name(), "deyim ya da blok", a[1])),
+                };
+                let target = usize::try_from(a[0]).ok().and_then(|h| h.checked_sub(1));
+                match target.and_then(|i| self.arena.get_mut(i)) {
+                    Some((Item::Block(v), _)) => v.extend(add),
+                    _ => return Err(self.bad(f.name(), "blok", a[0])),
+                }
+                Ok(a[0])
+            }
+            MetaFn::NewLabel => {
+                let n = self.fresh('L');
+                Ok(self.alloc(Item::Label(n)))
+            }
+            MetaFn::NewName => {
+                let n = self.fresh('v');
+                Ok(self.alloc(Item::Name(n, at)))
+            }
+            MetaFn::List => Ok(self.alloc(Item::List(Vec::new()))),
+            MetaFn::ListPush => {
+                self.list(f, a[0])?;
+                let i = a[0] as usize - 1;
+                if let (Item::List(v), _) = &mut self.arena[i] {
+                    v.push(a[1]);
+                }
+                Ok(a[0])
+            }
+            MetaFn::ListGet => {
+                let v = self.list(f, a[0])?;
+                match usize::try_from(a[1]).ok().and_then(|i| v.get(i)) {
+                    Some(&x) => Ok(x),
+                    None => Err(self.fail(&format!("`meta.list_get`: indeks {} liste uzunluğunu ({}) aşıyor", a[1], v.len()))),
+                }
+            }
+            MetaFn::ListLen => Ok(self.list(f, a[0])?.len() as u64),
+            MetaFn::Error => {
+                let msg = self.string(f, a[1], mem, "dize")?;
+                let span = self.entry(a[0]).map(|(_, s)| *s).unwrap_or(at);
+                Err(diag::contract_error(self.contract, &msg, Some(span)))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use erkin_core::ir::{Function, Inst, Module};
+    use erkin_syntax::ast::BinOp;
+    use crate::vm::Vm;
+
+    const AT: Span = Span { line: 7, col: 3 };
+
+    fn mc(f: MetaFn, args: Vec<Vec<Inst>>) -> Vec<Inst> {
+        let mut v: Vec<Inst> = args.into_iter().flatten().collect();
+        v.push(Inst::Meta { func: f, args: f.arity() });
+        v
+    }
+    fn i(v: u64) -> Vec<Inst> {
+        vec![Inst::PushInt(v)]
+    }
+    fn s(id: usize) -> Vec<Inst> {
+        vec![Inst::PushStr(id)]
+    }
+
+    /// `body` ifadesini bir fonksiyon olarak koşturur; host'u VM üzerinden sürer.
+    fn kos(host: &mut Host, strs: &[&str], mut body: Vec<Inst>) -> Result<u64, Diagnostic> {
+        body.push(Inst::Return);
+        let m = Module {
+            functions: vec![Function { name: "f".into(), params: 0, locals: 0, labels: 0, body }],
+            strings: strs.iter().map(|x| x.as_bytes().to_vec()).collect(),
+            statics: vec![],
+            main: 0,
+            uses_args: false,
+        };
+        Vm::load(m, "deneme").unwrap().call(0, &[], host)
+    }
+
+    fn yeni(counter: &Cell<u64>) -> Host<'_, 'static, 'static> {
+        Host::new("deneme", AT, counter, None)
+    }
+
+    #[test]
+    fn int_ve_name() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let a = kos(&mut h, &[], mc(MetaFn::Int, vec![i(5)])).unwrap();
+        assert!(matches!(h.item(a), Some(Item::Expr(Expr::Int(5, sp))) if *sp == AT), "Int(5) konumu kelimenin yeri olmalı: {:?}", h.item(a));
+        let n = kos(&mut h, &["x"], mc(MetaFn::Name, vec![s(0)])).unwrap();
+        assert!(matches!(h.item(n), Some(Item::Expr(Expr::Name(x, _))) if x == "x"), "Name(x) bekleniyordu: {:?}", h.item(n));
+    }
+
+    #[test]
+    fn binary_isleci() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let ok = mc(MetaFn::Binary, vec![s(0), mc(MetaFn::Int, vec![i(1)]), mc(MetaFn::Int, vec![i(2)])]);
+        let b = kos(&mut h, &["<"], ok).unwrap();
+        assert!(matches!(h.item(b), Some(Item::Expr(Expr::Binary { op: BinOp::Lt, .. }))), "`<` Lt olmalı: {:?}", h.item(b));
+        let kotu = mc(MetaFn::Binary, vec![s(0), mc(MetaFn::Int, vec![i(1)]), mc(MetaFn::Int, vec![i(2)])]);
+        let e = kos(&mut h, &["%"], kotu).unwrap_err();
+        assert_eq!(e.code, "E0045", "bilinmeyen işleç E0045 olmalı: {}", e.message);
+        assert!(e.message.contains('%') && e.message.contains("deneme"), "mesaj işleci ve kontratı anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn yanlis_tutamac_turu() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let int = mc(MetaFn::Int, vec![i(1)]);
+        let e = kos(&mut h, &[], mc(MetaFn::BlockPush, vec![int, mc(MetaFn::Block, vec![])])).unwrap_err();
+        assert_eq!(e.code, "E0050", "blok yerine ifade verilince E0050 olmalı: {}", e.message);
+        assert!(e.message.contains("deneme") && e.message.contains("block_push"), "mesaj kontratı ve işlevi anmalı: {}", e.message);
+        assert!(e.message.contains("blok"), "beklenen tür anılmalı: {}", e.message);
+    }
+
+    #[test]
+    fn block_push_duzlestirir() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        // iç = block(); iç += expr_stmt(1); iç += expr_stmt(2); dış = block(); dış += iç
+        let b = kos(&mut h, &[], {
+            let ic = mc(MetaFn::Block, vec![]);
+            let ic = mc(MetaFn::BlockPush, vec![ic, mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(1)])])]);
+            let ic = mc(MetaFn::BlockPush, vec![ic, mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(2)])])]);
+            let dis = mc(MetaFn::Block, vec![]);
+            mc(MetaFn::BlockPush, vec![dis, ic])
+        })
+        .unwrap();
+        let Some(Item::Block(v)) = h.item(b) else { panic!("blok bekleniyordu: {:?}", h.item(b)) };
+        assert_eq!(v.len(), 2, "iç blok düzleşmeli: {v:?}");
+    }
+
+    #[test]
+    fn if_not_goto_bicimi() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let l = mc(MetaFn::NewLabel, vec![]);
+        let d = kos(&mut h, &[], mc(MetaFn::IfNotGoto, vec![mc(MetaFn::Int, vec![i(1)]), l])).unwrap();
+        let Some(Item::Stmt(Stmt::If { cond, then, els: None, .. })) = h.item(d) else { panic!("if bekleniyordu: {:?}", h.item(d)) };
+        assert!(
+            matches!(cond, Expr::Binary { op: BinOp::Eq, lhs, rhs, .. } if matches!(**lhs, Expr::Int(1, _)) && matches!(**rhs, Expr::Int(0, _))),
+            "koşul `e == 0` olmalı: {cond:?}"
+        );
+        assert!(matches!(&then[..], [Stmt::Goto { name, .. }] if name.starts_with('$')), "then = [goto $etiket] olmalı: {then:?}");
+    }
+
+    #[test]
+    fn new_label_cakismaz() {
+        let c = Cell::new(0);
+        let mut ad = Vec::new();
+        for _ in 0..2 {
+            let mut h = yeni(&c);
+            let l = kos(&mut h, &[], mc(MetaFn::NewLabel, vec![])).unwrap();
+            let Some(Item::Label(n)) = h.item(l) else { panic!("etiket bekleniyordu") };
+            ad.push(n.clone());
+        }
+        assert_ne!(ad[0], ad[1], "iki genişletmede etiketler farklı olmalı");
+        assert!(ad[0].contains('$') && ad[0].contains("deneme"), "etiket `$` ve kontrat adını içermeli: {}", ad[0]);
+        let mut h = yeni(&c);
+        let v = kos(&mut h, &[], mc(MetaFn::NewName, vec![])).unwrap();
+        assert!(matches!(h.item(v), Some(Item::Name(n, _)) if n.contains('$')), "new_name `$` içermeli: {:?}", h.item(v));
+    }
+
+    #[test]
+    fn liste_islemleri() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let l = kos(&mut h, &[], mc(MetaFn::List, vec![])).unwrap();
+        kos(&mut h, &[], mc(MetaFn::ListPush, vec![i(l), i(42)])).unwrap();
+        kos(&mut h, &[], mc(MetaFn::ListPush, vec![i(l), i(7)])).unwrap();
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::ListLen, vec![i(l)])).unwrap(), 2, "uzunluk iki olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::ListGet, vec![i(l), i(1)])).unwrap(), 7, "list_get(1) yedi olmalı");
+        let e = kos(&mut h, &[], mc(MetaFn::ListGet, vec![i(l), i(2)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "aralık dışı indeks E0045 olmalı: {}", e.message);
+    }
+
+    #[test]
+    fn hata_mesaji_kontrat_adiyla() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let e = kos(&mut h, &["gövde boş olamaz"], mc(MetaFn::Error, vec![mc(MetaFn::Int, vec![i(1)]), s(0)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "meta.error E0045 vermeli");
+        assert!(e.message.contains("deneme") && e.message.contains("gövde boş olamaz"), "mesaj kontratı ve metni taşımalı: {}", e.message);
+        assert_eq!(e.span, Some(AT), "konum tutamacın konumu olmalı");
+    }
+}
