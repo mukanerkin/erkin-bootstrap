@@ -1,7 +1,7 @@
 # Erkin dil tanımı (M1)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
-[tasarım belgesine](superpowers/specs/2026-12-11-uncle-design.md) bakın (§5 çekirdek dil, §6 uncle).
+[tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
 Burada olmayan her şey M1'de **teşhisle reddedilir**; sessizce yok sayılmaz.
 
 ## Kaynak ve proje
