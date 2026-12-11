@@ -6,6 +6,8 @@
 
 **Arayüzler:**
 - Tüketir: `erkin_core::ir::*`, `Asm`, `layout`, `write_elf`
+- Arka yüzden not: başlıklar 0xB0 bayt; `layout(text_len).text_vaddr` = `BASE + 0xB0`. `_start` metnin başında olduğundan `write_elf`'e `entry` olarak bu değer verilir. Rodata boş olsa da iki segment yazılır.
+- Ön yüzden not: parametreli `main` indirmede E0009 ile reddedilir (`_start` argüman geçirmez).
 - Üretir: `pub fn compile(module: &erkin_core::ir::Module) -> Vec<u8>`
 - **Çağrı biçimi** (tasarım §5, mühendis önerisi):
   - Argümanlar soldan sağa değerlendirilip push edilir. Çağıran, dönüşten sonra `add rsp, 8*n` ile temizler.
@@ -39,7 +41,7 @@
 #[test] fn merhaba_dunya_stdout()                // tasarım §5 programı → stdout "merhaba, dünya\n", çıkış 0
 #[test] fn parametre_sirasi()                    // fn f(a,b){return b} fn main(){return f(3,7)} → 7
 #[test] fn yerel_atama()                         // let x = 5 / x = 9 / return x → 9
-#[test] fn ic_ice_cagri_yigini_bozmaz()          // fn g(a){return a} fn f(a,b){return g(b)} fn main(){ f(1,2) return f(4,5) } → 5
+#[test] fn ic_ice_cagri_yigini_bozmaz()          // fn g(a){return a} fn f(a,b){return g(b)} ve main gövdesi İKİ SATIRDA: `f(1,2)` / `return f(4,5)` → 5 (deyimler satır sonuyla biter; aynı satırda iki deyim E0005)
 #[test] fn start_baytlari()                      // ELF'in giriş adresindeki ilk 1 bayt E8, ardından 48 89 C7 48 B8 3C…
 ```
 
