@@ -3,6 +3,7 @@
 //! Erkin'in İsviçre çakısı: derleyici, çalıştırıcı, test koşucusu ve proje
 //! oluşturucu tek ikilide.
 
+mod build;
 mod cli;
 mod new;
 
@@ -49,7 +50,13 @@ fn main() -> ExitCode {
                 Err(d) => report(d, &name),
             }
         }
-        Command::Compile(_) => not_yet("compile"),
+        Command::Compile(args) => match build::compile(&args) {
+            Ok(out) => {
+                println!("derlendi: {}", out.display());
+                ExitCode::SUCCESS
+            }
+            Err(()) => ExitCode::from(2),
+        },
         Command::Run(_) => not_yet("run"),
         Command::Test { .. } => not_yet("test"),
     }

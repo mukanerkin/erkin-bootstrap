@@ -114,6 +114,14 @@ pub fn config_bad_value(key: &str, value: &str, span: Span) -> Diagnostic {
     at("E0021", format!("`{key}` için geçersiz değer: `{value}`"), span)
 }
 
+pub fn with_bad_option(key: &str, value: &str) -> Diagnostic {
+    bare("E0021", format!("`with` için geçersiz seçenek: `-{key}:{value}` (M1'de yalnız `-layer:metal|sys|app|script`)"))
+}
+
+pub fn run_takes_no_to() -> Diagnostic {
+    bare("E0021", "`run` çıktı dizini almaz; `to` kullanılamaz".to_string())
+}
+
 pub fn contracts_not_yet(span: Span) -> Diagnostic {
     at("E0022", "kontrat motoru M3'te gelecek; `contracts` boş olmalı".to_string(), span)
 }
