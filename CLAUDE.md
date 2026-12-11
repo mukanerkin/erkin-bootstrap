@@ -5,7 +5,8 @@ Erkin, assembly seviyesinden başlayan ve kontratlarla genişleyen evrensel bir 
 Bootstrap dili Rust.
 
 ## Belgeler
-- Tasarım (onaylı): `docs/superpowers/specs/2026-12-11-uncle-design.md`
+- Tasarım (onaylı): `docs/superpowers/specs/uncle-design/`. `README.md` bölüm dizinidir;
+  yalnız işinin gerektirdiği bölüm dosyasını oku (`05-cekirdek-dil.md` gibi).
 - Uygulama planları: `docs/superpowers/plans/<aşama>/`. Önce `00-ortak.md`, sonra
   yalnız kendi `gorev-NN.md` dosyaların. Bir görev alan oturum **yalnız
   kendi görevlerini** uygular.

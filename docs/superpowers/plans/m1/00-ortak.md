@@ -14,7 +14,7 @@ Bağımlılık yönü tek yönlüdür: `uncle → erkin_x86_64 → erkin_core �
 
 **Teknoloji:** Rust 2021 (rustc 1.94), yalnız `std`, sıfır dış crate.
 
-**Tasarım belgesi:** [docs/superpowers/specs/2026-12-11-uncle-design.md](../../specs/2026-12-11-uncle-design.md). Bu plan oradan türetilir; uygulayıcı ikisini birlikte okur. Belgede §5 çekirdek dili, §6 uncle'ı, §8 yol haritasını anlatır.
+**Tasarım belgesi:** [docs/superpowers/specs/uncle-design/](../../specs/uncle-design/README.md). Bu plan oradan türetilir. § numaraları bölüm dosyalarına şöyle düşer: §1–3 `00-genel.md`, §4 `04-kontrat-modeli.md`, §5 `05-cekirdek-dil.md`, §6–7 `06-uncle.md`, §8–10 `08-yol-haritasi.md`. Yalnız gereken bölümü oku.
 
 ## Genel Kısıtlar
 

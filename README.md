@@ -13,4 +13,4 @@ cargo build --release
 ./target/release/uncle help
 ```
 
-Tasarım: [docs/superpowers/specs/2026-12-11-uncle-design.md](docs/superpowers/specs/2026-12-11-uncle-design.md)
+Tasarım: [docs/superpowers/specs/uncle-design/](docs/superpowers/specs/uncle-design/README.md)
