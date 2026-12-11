@@ -1,0 +1,5 @@
+//! Kontrat motoru: kontrat veri tipleri ve çekirdek IR'ı derleme anında
+//! yorumlayan meta-VM.
+
+pub mod contract;
+pub mod vm;

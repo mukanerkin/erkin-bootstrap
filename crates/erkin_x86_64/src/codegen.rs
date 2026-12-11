@@ -169,6 +169,7 @@ fn emit_function(
                 a.push(Reg::Rax);
             }
             Inst::Raw(bytes) => a.code.extend_from_slice(bytes),
+            Inst::Meta { .. } => unreachable!("Inst::Meta yalnız kontrat kodunda olur; uygulama kodunda `meta.` E0040 ile reddedilir"),
         }
     }
     // Gövde Return ile bitmediyse güvenlik ağı: 0 döndür.
@@ -627,8 +628,8 @@ mod tests {
     }
 
     #[test]
-    fn bss_yoksa_iki_segment() {
+    fn bss_ve_rodata_yoksa_tek_segment() {
         let elf = compile(&tek_main(vec![Inst::PushInt(0), Inst::Return], 0, 0));
-        assert_eq!(u16::from_le_bytes(elf[56..58].try_into().unwrap()), 2, "static yoksa program başlığı sayısı 2 kalmalı");
+        assert_eq!(u16::from_le_bytes(elf[56..58].try_into().unwrap()), 1, "static ve dize yoksa yalnız metin segmenti olmalı (sıfır boyutlu rodata yazılmaz)");
     }
 }
