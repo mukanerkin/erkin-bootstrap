@@ -34,6 +34,7 @@ name = "uncle"
 version = "0.1.0"
 dependencies = [
  "erkin_core",
+ "erkin_meta",
  "erkin_syntax",
  "erkin_x86_64",
 ]

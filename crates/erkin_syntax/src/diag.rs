@@ -205,6 +205,23 @@ pub fn base_hook_missing(contract: &str, hook: &str, span: Span) -> Diagnostic {
     at("E0047", format!("`{contract}` kontratında `base.{hook}` çağrılamaz: alttaki kontrat yok ya da `{hook}` kancası yok"), span)
 }
 
+/// Ad başvurusuyla bulunan dosyada başka bir kontrat adı bildirilmiş (`foo.erkin` içinde `contract bar`).
+pub fn contract_name_mismatch(file: &str, expected: &str, found: &str, span: Span) -> Diagnostic {
+    at("E0051", format!("`{file}` dosyası `{expected}` kontratı olarak aranırken içinde `{found}` bildirilmiş; ad dosya adıyla aynı olmalı"), span)
+}
+
+/// Bir kontratın açtığı koddaki çekirdek hatasının mesajına kaynağı belirten not ekler.
+pub fn in_contract_code(mut d: Diagnostic, contract: &str) -> Diagnostic {
+    d.message.push_str(&format!(" (`{contract}` kontratının açtığı kodda)"));
+    d
+}
+
+/// Konumu olmayan bir kontrat teşhisine hangi kontrat dosyasından geldiğini ekler.
+pub fn in_contract_file(mut d: Diagnostic, file: &str) -> Diagnostic {
+    d.message.push_str(&format!(" (kontrat dosyası: {file})"));
+    d
+}
+
 pub fn self_uses(name: &str, span: Span) -> Diagnostic {
     at("E0048", format!("`{name}` kontratı kendini `uses` ile kullanıyor"), span)
 }
@@ -252,6 +269,19 @@ pub fn contract_div_zero(contract: &str) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kontrat_dosyasi_notu_eklenir() {
+        let d = in_contract_file(contract_forbidden_op("k", "lower", "syscall"), "src/contracts/k.erkin");
+        assert!(d.message.ends_with("(kontrat dosyası: src/contracts/k.erkin)"), "{}", d.message);
+    }
+
+    #[test]
+    fn acilan_kodda_not_eklenir() {
+        let d = in_contract_code(unknown_name("x", Span { line: 2, col: 3 }), "while");
+        assert!(d.message.ends_with("(`while` kontratının açtığı kodda)"), "{}", d.message);
+        assert_eq!(d.code, "E0007", "kod değişmemeli");
+    }
 
     #[test]
     fn render_konumlu() {

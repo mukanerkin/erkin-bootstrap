@@ -1,0 +1,11 @@
+@metal
+
+// Projedeki while, kurulumdakini genişletir: her turda sayac artar.
+fn main() {
+    let sayac = 0
+    let n = 5
+    while n != 0 {
+        n = n - 1
+    }
+    return sayac
+}

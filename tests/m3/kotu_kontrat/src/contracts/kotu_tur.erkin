@@ -1,0 +1,10 @@
+@metal
+
+contract kotu_tur {
+    keywords [tur]
+    lower(form) {
+        let b = meta.block()
+        meta.block_push(meta.int(1), 0)
+        return b
+    }
+}

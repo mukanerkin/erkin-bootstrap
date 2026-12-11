@@ -1,0 +1,10 @@
+@metal
+
+// `repeat` kontratı kendi lower'ında `while` kullanır (uses); `while` config'te yok.
+fn main() {
+    let x = 0
+    repeat 3 {
+        x = x + 5
+    }
+    return x
+}

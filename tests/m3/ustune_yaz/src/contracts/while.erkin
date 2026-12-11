@@ -1,0 +1,8 @@
+@metal
+
+contract while {
+    keywords [while]
+    lower(form) {
+        return meta.list_get(form, 1)
+    }
+}

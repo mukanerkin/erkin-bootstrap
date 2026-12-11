@@ -1,0 +1,6 @@
+@metal
+
+// Sınav, her kötü kontratı sırayla config'e koyup bu dosyadaki kelimeyi değiştirir.
+fn main() {
+    return 0
+}

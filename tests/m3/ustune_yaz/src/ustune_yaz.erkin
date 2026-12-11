@@ -1,0 +1,11 @@
+@metal
+
+// Projedeki `while` (extends yok) kurulumdakini tamamen gölgeler: gövdeyi bir kez koşar.
+// Normal while ile sonuç 105, gölgeleyenle 7 olur.
+fn main() {
+    let x = 0
+    while x < 100 {
+        x = x + 7
+    }
+    return x
+}

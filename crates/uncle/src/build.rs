@@ -6,7 +6,11 @@ use erkin_core::config::{parse_config, Config, Layer};
 use erkin_core::ir::Module;
 use erkin_core::lower::lower;
 use erkin_syntax::diag::{self, Diagnostic};
-use erkin_syntax::parser::parse;
+use erkin_meta::contract::ContractSet;
+use erkin_meta::expand::{Expander, ExpanderFactory};
+use erkin_meta::load::{load_contracts, SearchPaths};
+use erkin_meta::vm::Vm;
+use erkin_syntax::parser::parse_with;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -30,14 +34,55 @@ pub fn resolve_project(source: &Path) -> Result<Project, Diagnostic> {
     Ok(Project { root, name })
 }
 
-/// Bir giriş dosyasını kod üretmeden indirir (ayrıştırma + `lower`). Teşhisle
-/// birlikte teşhisin ait olduğu dosyanın yolunu döndürür. `layer` verilirse
-/// config'teki katmanı ezer.
-pub fn front_end(
+/// Ön yüzün çözdüğü bir kontrat: ad ve `extends` zinciri (`[kendisi, alttaki, ...]`).
+pub struct ResolvedContract {
+    pub name: String,
+    pub chain: Vec<PathBuf>,
+}
+
+type Failure = (PathBuf, Diagnostic);
+
+/// Kontratların `layers`'ını config katmanına karşı denetler (kaynaktakilerle aynı kural).
+fn check_contract_layers(set: &ContractSet, cfg: &Config) -> Result<(), Failure> {
+    for c in &set.contracts {
+        for (name, span) in &c.layers {
+            let fail = |d| (c.chain[0].clone(), d);
+            let layer = Layer::parse(name).ok_or_else(|| fail(diag::unknown_layer(name, *span)))?;
+            if cfg.layer < layer {
+                return Err(fail(diag::layer_too_low(cfg.layer.name(), layer.name(), *span)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `Expander::new` hatası kontrat adı taşır ama yolu taşımaz; hangi kontratın
+/// yüklenemediğini bulup dosyasını döndürür.
+fn locate_load_failure(set: &ContractSet, root: &Path, d: Diagnostic) -> Failure {
+    let path = set
+        .contracts
+        .iter()
+        .find(|c| Vm::load(c.module.clone(), &c.name).is_err())
+        .map(|c| c.chain[0].clone())
+        .unwrap_or_default();
+    // Bu teşhislerin konumu yoktur; dosyayı mesaja yaz.
+    let d = if d.span.is_none() {
+        diag::in_contract_file(d, &path.strip_prefix(root).unwrap_or(&path).display().to_string())
+    } else {
+        d
+    };
+    (path, d)
+}
+
+/// Bir giriş dosyasını kod üretmeden indirir: config → kontratlar → ayrıştırma
+/// (kontrat genişletmesiyle) → katman kuralı → `lower`. Teşhisle birlikte teşhisin
+/// ait olduğu dosyanın yolunu döndürür. `layer` verilirse config'teki katmanı ezer.
+/// `config`, `<kök>/src/config.erkin` olmalıdır (kontrat arama kökü ondan çıkar).
+pub fn front_end_full(
     entry: &Path,
     config: &Path,
     layer: Option<Layer>,
-) -> Result<Module, (PathBuf, Diagnostic)> {
+) -> Result<(Module, Vec<(ResolvedContract, bool)>), Failure> {
     let read = |p: &Path| fs::read_to_string(p).map_err(|e| (p.to_path_buf(), diag::io(&p.display().to_string(), e)));
     let cfg_text = read(config)?;
     let mut cfg: Config = parse_config(&cfg_text).map_err(|d| (config.to_path_buf(), d))?;
@@ -45,8 +90,34 @@ pub fn front_end(
         cfg.layer = l;
     }
     let src = read(entry)?;
-    let prog = parse(&src).map_err(|d| (entry.to_path_buf(), d))?;
-    lower(&prog, &cfg).map_err(|d| (entry.to_path_buf(), d))
+
+    let project_src = config.parent().unwrap_or(Path::new("."));
+    let root = project_src.parent().unwrap_or(Path::new("."));
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let paths = SearchPaths::from_env(project_src, exe_dir.as_deref());
+    let set = load_contracts(&cfg.contracts, &paths, root, &mut ExpanderFactory::default())?;
+    let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
+    let prog = parse_with(&src, &expander).map_err(|d| (entry.to_path_buf(), d))?;
+    check_contract_layers(&set, &cfg)?;
+    let module = lower(&prog, &cfg).map_err(|d| {
+        let owner = prog.expansions.iter().find(|(s, _)| Some(*s) == d.span).map(|(_, c)| c.clone());
+        (entry.to_path_buf(), match owner {
+            Some(c) => diag::in_contract_code(d, &c),
+            None => d,
+        })
+    })?;
+    let resolved = set
+        .contracts
+        .iter()
+        .zip(&set.exposed)
+        .map(|(c, e)| (ResolvedContract { name: c.name.clone(), chain: c.chain.clone() }, *e))
+        .collect();
+    Ok((module, resolved))
+}
+
+/// `front_end_full` ama yalnız indirilmiş modülü verir.
+pub fn front_end(entry: &Path, config: &Path, layer: Option<Layer>) -> Result<Module, Failure> {
+    front_end_full(entry, config, layer).map(|(m, _)| m)
 }
 
 /// Bir giriş dosyasını derler (bkz. `front_end`) ve kod üretir.
@@ -92,7 +163,7 @@ fn print_diag(d: &Diagnostic, path: &Path) {
 
 /// Projeyi çözer ve ön yüzden (ayrıştırma + indirme) geçirir. `compile` ve
 /// `check` aynı yolu izler; teşhisi kendisi stderr'e basar.
-fn front_end_project(args: &BuildArgs) -> Result<(Project, Module), ()> {
+fn front_end_project(args: &BuildArgs) -> Result<(Project, Module, Vec<(ResolvedContract, bool)>), ()> {
     let fail = |d: &Diagnostic| print_diag(d, &args.source);
     let project = resolve_project(&args.source).map_err(|d| fail(&d))?;
     let layer = layer_override(&args.with).map_err(|d| fail(&d))?;
@@ -104,24 +175,37 @@ fn front_end_project(args: &BuildArgs) -> Result<(Project, Module), ()> {
         let d = diag::project_entry_missing(&shown(&entry).display().to_string());
         return Err(fail(&d));
     }
-    let module = front_end(&entry, &config, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
-    Ok((project, module))
+    let (module, contracts) = front_end_full(&entry, &config, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
+    Ok((project, module, contracts))
 }
 
 /// Çözümleme + derleme + yazım; `out_dir` yoksa `<root>/<default_dir>` kullanılır.
 pub fn compile_into(args: &BuildArgs, out_dir: Option<&Path>, default_dir: &str) -> Result<PathBuf, ()> {
-    let (project, module) = front_end_project(args)?;
+    let (project, module, _) = front_end_project(args)?;
     let bytes = erkin_x86_64::compile(&module);
     let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(|| project.root.join(default_dir));
     let name = args.as_name.as_deref().unwrap_or(&project.name);
     write_atomic(&dir, name, &bytes).map_err(|d| print_diag(&d, &args.source))
 }
 
+/// `uncle check` çıktısı: config'te listelenen her kontrat ve `extends` zinciri.
+/// Yollar proje köküne görelidir; kök dışındakiler mutlak yazılır.
+fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
+    let shown = |p: &Path| p.strip_prefix(&project.root).unwrap_or(p).display().to_string();
+    let listed: Vec<&ResolvedContract> = contracts.iter().filter(|(_, e)| *e).map(|(c, _)| c).collect();
+    let width = listed.iter().map(|c| c.name.chars().count()).max().unwrap_or(0);
+    for c in listed {
+        let chain: Vec<String> = c.chain.iter().map(|p| shown(p)).collect();
+        println!("kontrat {:<width$} → {}", c.name, chain.join(" ⟶ "));
+    }
+}
+
 /// `uncle check`: `compile` ile aynı ön yüz, ama kod üretmez ve hiçbir şey yazmaz.
 pub fn check(args: &BuildArgs) -> i32 {
     match front_end_project(args) {
-        Ok((project, _)) => {
+        Ok((project, _, contracts)) => {
             println!("sorun yok: {}", project.name);
+            print_contracts(&project, &contracts);
             0
         }
         Err(()) => 2,

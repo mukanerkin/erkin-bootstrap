@@ -1,0 +1,11 @@
+// beklenen-cikis: 45
+
+@metal
+
+fn main() {
+    let toplam = 0
+    for i in 0..10 {
+        toplam = toplam + i
+    }
+    return toplam
+}

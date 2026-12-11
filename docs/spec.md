@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M2)
+# Erkin dil tanımı (M3)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -7,7 +7,7 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 ## Kaynak ve proje
 
 - Proje: `src/<ad>.erkin` (giriş), `src/config.erkin`, `tests/*.erkin`.
-- `config.erkin`: `layer`, `target = x86_64-linux-elf`, `profile = none`, `contracts = []`.
+- `config.erkin`: `layer`, `target = x86_64-linux-elf`, `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
 - Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Config katmanı,
   kaynaktaki en yüksek katmandan küçük olamaz (E0011). `uncle compile ... with -layer:X` config'i ezer.
 - Yorum: `//` satır sonuna kadar. Deyimler satır sonuyla biter; aynı satırda iki deyim E0005.
@@ -31,8 +31,9 @@ raw [0x0f, 0x31] clobbers [rax, rdx]   // ham bayt; clobbers zorunlu
 ifade                      // ifade deyimi
 ```
 
-Döngü yapısı çekirdekte yoktur; döngüler `label`/`goto`/`if` ile kurulur (kontrat M3'te gelir).
-`while`, `for` vb. E0006 ile reddedilir.
+Döngü yapısı çekirdekte yoktur; döngüler `label`/`goto`/`if` ile ya da kurulumla gelen `while`/`for`
+kontratlarıyla (aşağıda) yazılır. Config'te listelenmemiş bir kontrat kelimesi (`while`, `for` vb.) E0006 ile
+reddedilir ve ipucu verir: *config.erkin'deki `contracts` listesine eklemeyi unuttun mu?*
 
 ### İfadeler ve öncelik
 
@@ -83,6 +84,86 @@ Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tan�
   bildirilir; bilinmeyen ya da `rsp`/`rbp` E0038 (çerçeve onlara dayanır).
 - `static ad[N]`: N sıfırdan büyük tamsayı literali (E0039); BSS'te sıfırlı.
 
+## Kontratlar (M3)
+
+Bir kontrat, **derleme anında koşan Erkin kodudur**: çekirdek dilin yeni kelimelerini tanımlar. Meta-VM, kontratı
+uygulama koduyla aynı yoldan geçen çekirdek IR'ı olarak yorumlar. Kontrat kodu ikiliye hiç girmez.
+
+### Kontrat dosyası
+
+```
+@metal
+contract for [extends ad | extends "yol.erkin"] {
+    keywords [for]               // sahiplenilen kelimeler (kalıtılır, eklenebilir)
+    uses [while]                 // kontrat kodunda kullanılacak başka kontratlar (isteğe bağlı)
+    parse(cur) { ... }           // isteğe bağlı; yoksa varsayılan biçim: `<kelime> <ifade> { <blok> }` → [ifade, blok]
+    lower(form) { ... }          // çekirdek deyim bloğu döndürür
+    fn yardimci(x) { ... }       // serbest yardımcılar (kalıtılmaz)
+}
+```
+
+- Gövdede sıra serbest; `parse` ve `lower` en fazla birer kez. Dosya tam bir `contract` içerir; dosya adı kontrat adıyla
+  aynı olmalıdır (ad başvurusunda; E0051).
+- `contract extends keywords uses meta. base.` yalnız kontrat dosyasında anlamlıdır; uygulamada E0040.
+- Kontrat kodu çekirdek dildir; `syscall raw argc argv` kullanamaz (E0041). Tek kanca çağrısı 10 000 000 adımla sınırlıdır (E0042).
+- Kelime tablosundaki adlar uygulamada değişken ya da fonksiyon adı olamaz (E0008). Çekirdek kelimesi sahiplenilemez
+  (E0043); bir kelimeyi iki kontrat sahiplenemez (E0044).
+- Kontratın `@katman`'ları kaynaktakilerle birlikte katman kuralına girer (E0011).
+
+### Arama sırası ve ortam değişkenleri
+
+`contracts = [while, for, "vendor/x.erkin"]`: çıplak ad aranır, tırnaklı değer proje köküne göreli tam yoldur.
+Ad için sıra (ilk bulunan kazanır; `uses` de aynı sırayla çözülür):
+
+1. `<proje>/src/contracts/<ad>.erkin`
+2. `$ERKIN_HOME/contracts/<ad>.erkin` (yoksa `~/.erkin/contracts/<ad>.erkin`)
+3. kurulum: `$UNCLE_CONTRACTS_DIR/<ad>.erkin` (yoksa `<uncle ikilisinin dizini>/contracts/<ad>.erkin`)
+
+Bulunamazsa E0046 aranan yolları listeler. `extends`/`uses` döngüsü E0049; kontratın kendini `uses` etmesi E0048.
+
+### `extends` ve `base`
+
+- `extends` yok + aynı ad → **üzerine yazma**: alttaki tamamen gölgelenir.
+- `extends X`, X kontratın kendi adıysa arama kendi kademesinin bir altından başlar (en çok üç halka); başka adsa normal
+  arama; tırnaklı yol tam o dosyadır (bulunamazsa E0047).
+- Yazılmayan kanca kalıtılır; yazılan yerini alır ve alttakini `base.parse(cur)` / `base.lower(form)` ile çağırabilir.
+  `keywords` kalıtılır ve eklenebilir; yardımcı `fn`'ler kalıtılmaz.
+
+### Meta API (v1)
+
+Tüm değerler kelimedir; AST parçaları **tutamaçtır** (`(1 << 62) | indeks`, 0 = boş). Ad ve etiket argümanları hem
+tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
+
+| Grup | Çağrı | Döndürür |
+|---|---|---|
+| okuma | `parse_expr(cur)` `parse_block(cur)` `parse_ident(cur)` | ifade · blok · ad |
+| | `expect_word(cur, "in")` `expect_symbol(cur, "..")` | 0 (uymazsa E0005, kullanıcının kaynağında) |
+| | `peek_word(cur, "else")` | 1/0, tüketmez |
+| bağlam | `declared(ad)` | 1/0: ad, açılmakta olan fonksiyonda daha önce parametre ya da `let` olarak (genişletmeden dönenler dahil) bildirildi mi |
+| kurma | `int(v)` `name(ad)` `binary("<", a, b)` `call("f", liste)` | ifade |
+| | `let(ad, e)` `assign(ad, e)` `expr_stmt(e)` `label(l)` `goto(l)` `if_not_goto(e, l)` `return(e)` | deyim |
+| | `block()` `block_push(blok, deyim_ya_da_blok)` | blok (iç bloklar düzleşir) |
+| adlar | `new_label()` `new_name()` | kullanıcının yazamayacağı `$` içeren etiket · ad |
+| liste | `list()` `list_push(l, x)` `list_get(l, i)` `list_len(l)` | — |
+| hata | `error(tutamaç, "mesaj")` | dönmez; E0045 |
+
+`binary` işleç dizesi çekirdeğin işleçleridir (`+ - * & | ^ << >> == != < <= > >=`).
+
+### Kurulumla gelen kontratlar
+
+- `contracts/while.erkin`: `while <koşul> { <gövde> }` (varsayılan biçim; etiket + `if_not_goto` + `goto`).
+- `contracts/for.erkin`: `for i in a..b { <gövde> }`; `a` dahil, `b` hariç; `b` döngü başında **bir kez** değerlendirilip
+  üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
+  yani art arda iki `for i` döngüsü yazılabilir.
+
+Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez (aynı program `contracts = []` ve `contracts = [while, for]`
+ile bayt bayt aynı ikiliyi üretir).
+
+### Açılan kodda hata
+
+Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kaynağında kelimenin konumunu gösterir ve mesajına
+*(`while` kontratının açtığı kodda)* eklenir. Konumu olmayan kontrat teşhislerine (E0041) kontrat dosyası mesajda yazılır.
+
 ## Üretilen kod (x86-64 Linux, ELF64)
 
 - Çağrı biçimi: argümanlar soldan sağa push edilir, çağıran `add rsp, 8*n` ile temizler, dönüş `rax`.
@@ -101,7 +182,8 @@ Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tan�
 - **ELF:** 64 baytlık başlık + her zaman 3 program başlığı yuvası (0xE8 bayt), metin giriş adresi `0x4000E8`
   (BSS yokken üçüncü yuva boştur: metnin adresi BSS'e bağlı olmasın diye). Metin `R|X`, rodata `R`
   sayfa sınırında. `static` ya da `argc`/`argv` varsa üçüncü segment **BSS** (`R|W`, dosyada yer tutmaz,
-  bellekte sıfırlı); rodatanın bittiği yerden sonraki 0x1000 sınırında başlar.
+  bellekte sıfırlı); rodatanın bittiği yerden sonraki 0x1000 sınırında başlar. **Rodata boşsa sıfır boyutlu
+  `PT_LOAD` yazılmaz** (program başlığı sayısı buna göre azalır; BSS adresi değişmez).
   **Hiçbir segment hem yazılabilir hem çalıştırılabilir değildir (W^X).** Section header yoktur.
 - **BSS düzeni:** `static`'ler tanım sırasıyla, her biri 8'e yukarı yuvarlanmış boyutla art arda;
   `argc`/`argv` kullanılıyorsa en sonda 8 baytlık `rsp` yuvası. Boyut `0x1000`'e yuvarlanmadan
@@ -114,7 +196,7 @@ Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tan�
 | `uncle new <ad>` | Proje iskeleti (merhaba dünya + test) |
 | `uncle compile <kaynak> [to d] [as ad] [with -layer:X]` | `target/<ad>` (ya da `to`) |
 | `uncle run <kaynak> [as ad] [with ...]` | `cache/<ad>`'a derler, çalıştırır; çıkış kodu programınki (sinyal: 128+sinyal) |
-| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>`, çıkış 0 |
+| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak); çıkış 0 |
 | `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …` |
 
 Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1. Teşhiste stdout boş kalır ve çıktı dosyası
@@ -142,7 +224,6 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0014 | syscall'a 6'dan fazla argüman |
 | E0020 | bilinmeyen config anahtarı |
 | E0021 | geçersiz config değeri / `with` seçeneği / `run`'a `to` |
-| E0022 | `contracts` boş olmalı (M3) |
 | E0030 | G/Ç hatası |
 | E0031 | giriş dosyası yok |
 | E0032 | geçersiz proje adı |
@@ -153,3 +234,17 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0037 | `raw` baytı 0..=255 olmalı |
 | E0038 | `clobbers`'ta bilinmeyen yazmaç ya da `rsp`/`rbp` |
 | E0039 | `static` boyutu sıfır olamaz |
+| E0040 | `meta.`/`base.`/`contract` kontrat dosyası dışında |
+| E0041 | kontrat derleme anında `syscall`/`raw`/`argc`/`argv` kullanamaz |
+| E0042 | kontrat adım sınırını aştı |
+| E0043 | çekirdek kelimesi sahiplenilemez |
+| E0044 | kelimeyi iki kontrat sahipleniyor |
+| E0045 | kontratın kendi hatası (`meta.error`, VM'de sıfıra bölme, geçersiz adres) |
+| E0046 | kontrat bulunamadı (aranan yollar listelenir) |
+| E0047 | `extends` hedefi ya da `base.` kancası yok |
+| E0048 | kontrat kendini `uses` ile kullanıyor |
+| E0049 | `uses`/`extends` döngüsü |
+| E0050 | meta çağrısında yanlış tutamaç türü |
+| E0051 | ad başvurusuyla bulunan dosyada başka bir kontrat adı bildirilmiş |
+
+E0022 (M2'deki "`contracts` boş olmalı") M3'te **kaldırıldı**.
