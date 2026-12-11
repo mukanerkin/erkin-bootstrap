@@ -15,7 +15,10 @@ pub struct LoadedContract {
     pub module: Module,
     /// `None` → varsayılan biçim: `<kelime> <ifade> { <blok> }`.
     pub parse_hook: Option<FuncId>,
-    pub lower_hook: FuncId,
+    /// `None` → kontratın `lower` kancası yok; kelimesi deyim olarak kullanılamaz (E0045).
+    pub lower_hook: Option<FuncId>,
+    /// `program(prog)` kancası; bütün dosya okunduktan sonra düğüm ağacında koşar.
+    pub program_hook: Option<FuncId>,
     pub keywords: Vec<String>,
     pub layers: Vec<(String, Span)>,
 }

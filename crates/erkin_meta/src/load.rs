@@ -197,7 +197,10 @@ impl Loader<'_> {
             chain: c.chain,
             module: c.ir.module,
             parse_hook: c.ir.parse_hook,
-            lower_hook: c.ir.lower_hook.expect("lower_contract başarıda lower kancasını garanti eder"),
+            // `lower_contract` bugün `lower` yoksa E0045 verir; Görev 3 bu kuralı gevşetene dek hep `Some`.
+            lower_hook: Some(c.ir.lower_hook.expect("lower_contract başarıda lower kancasını garanti eder")),
+            // Görev 3 `program` kancasını yükleyene dek boş.
+            program_hook: None,
             keywords: c.keywords.into_iter().map(|(k, _)| k).collect(),
             layers: c.layers,
         });
@@ -455,7 +458,7 @@ mod tests {
         d.yaz("proje", "while", "contract while extends while { lower(f) { return base.lower(f) } }");
         let c = &d.yukle(&[ad("while")]).unwrap().contracts[0];
         let bid = c.module.functions.iter().position(|f| f.name == "base$lower").unwrap();
-        assert!(c.module.functions[c.lower_hook].body.contains(&Inst::Call { func: bid, args: 1 }));
+        assert!(c.module.functions[c.lower_hook.unwrap()].body.contains(&Inst::Call { func: bid, args: 1 }));
     }
 
     #[test]

@@ -15,6 +15,8 @@ use erkin_syntax::diag::{self, Diagnostic};
 
 /// Tek bir kanca çağrısı başına izin verilen IR komutu sayısı.
 pub const STEP_LIMIT: u64 = 10_000_000;
+/// `program` kancası bütün programı dolaştığı için çağrı başına daha geniş sınır (tasarım §5).
+pub const PROGRAM_STEP_LIMIT: u64 = 200_000_000;
 /// İç içe çağrı derinliği sınırı; sonsuz özyineleme Rust yığınını değil, bunu aşar.
 const DEPTH_LIMIT: usize = 100_000;
 /// Bu adresin altı geçersizdir (0 = boş tutamaç / boş gösterici).
@@ -198,8 +200,13 @@ impl Vm {
     }
 
     /// `func`'u `args` ile çağırır (M1 çağrı biçimi: ilk argüman = parametre 0).
-    /// Adım sayacı her çağrıda sıfırlanır.
+    /// Adım sayacı her çağrıda sıfırlanır; sınır `STEP_LIMIT`'tir.
     pub fn call(&mut self, func: FuncId, args: &[u64], host: &mut dyn MetaHost) -> Result<u64, Diagnostic> {
+        self.call_limited(func, args, host, STEP_LIMIT)
+    }
+
+    /// `call` ile aynı, ama adım sınırı `limit`; aşılırsa E0042.
+    pub fn call_limited(&mut self, func: FuncId, args: &[u64], host: &mut dyn MetaHost, limit: u64) -> Result<u64, Diagnostic> {
         let Vm { contract, module, labels, str_addrs, static_addrs, mem, base_len } = self;
         let contract: &str = contract;
         mem.data.truncate(*base_len);
@@ -220,7 +227,7 @@ impl Vm {
                 ));
             }
             if frames.len() >= DEPTH_LIMIT {
-                return Err(diag::contract_step_limit(contract, STEP_LIMIT));
+                return Err(diag::contract_step_limit(contract, limit));
             }
             let mem_base = mem.data.len().div_ceil(16) * 16;
             let (locals, params) = (def.locals as usize, def.params as usize);
@@ -247,8 +254,8 @@ impl Vm {
             let implicit = fr.pc >= def.body.len();
             fr.pc += 1;
             steps += 1;
-            if steps > STEP_LIMIT {
-                return Err(diag::contract_step_limit(contract, STEP_LIMIT));
+            if steps > limit {
+                return Err(diag::contract_step_limit(contract, limit));
             }
             let local = |j: u32| fr.fp - 8 * (j as u64 + 1);
             let param = |i: u32| fr.fp + 16 + 8 * (def.params as u64 - 1 - i as u64);
@@ -561,6 +568,30 @@ mod tests {
         assert_eq!(e.code, "E0042", "sonsuz döngü E0042 vermeli");
         assert!(e.message.contains("deneme"), "teşhis kontrat adını taşımalı");
         assert!(t.elapsed().as_secs() < 5, "adım sınırı 5 saniyeden kısa sürmeli: {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn call_limited_siniri() {
+        let t = std::time::Instant::now();
+        let m = modul(vec![func("f", 0, 0, 1, vec![Inst::Label(0), Inst::Jump(0)])], vec![], vec![]);
+        let mut vm = Vm::load(m, "deneme").unwrap();
+        let e = vm.call_limited(0, &[], &mut FakeHost::default(), 1000).unwrap_err();
+        assert_eq!(e.code, "E0042", "limit aşılınca E0042 vermeli");
+        assert!(e.message.contains("1000") && !e.message.contains(&STEP_LIMIT.to_string()), "teşhis verilen limiti anmalı: {}", e.message);
+        assert!(t.elapsed().as_millis() < 500, "1000 adımlık sınır hızlı dolmalı: {:?}", t.elapsed());
+        // Sınır içinde kalan çağrı başarılı olur.
+        let m = modul(vec![func("f", 0, 0, 0, vec![Inst::PushInt(9), Inst::Return])], vec![], vec![]);
+        let mut vm = Vm::load(m, "deneme").unwrap();
+        assert_eq!(vm.call_limited(0, &[], &mut FakeHost::default(), 1000).unwrap(), 9, "kısa çağrı sonucu dönmeli");
+        assert!(PROGRAM_STEP_LIMIT > STEP_LIMIT, "program kancası sınırı daha geniş olmalı");
+        assert_eq!(PROGRAM_STEP_LIMIT, 200_000_000, "program kancası sınırı 200M olmalı");
+    }
+
+    #[test]
+    fn call_varsayilan_sinir() {
+        let e = tek(vec![Inst::Label(0), Inst::Jump(0)], 0, 0, 1, &[]).unwrap_err();
+        assert_eq!(e.code, "E0042", "call varsayılan sınırla E0042 vermeli");
+        assert!(e.message.contains(&STEP_LIMIT.to_string()), "call STEP_LIMIT'i kullanmalı: {}", e.message);
     }
 
     #[test]
