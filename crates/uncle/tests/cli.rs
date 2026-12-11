@@ -26,7 +26,12 @@ fn bilinmeyen_komut_cikis_iki() {
 
 /// Süreç kimliği ve etiketle benzersiz geçici dizin kurar.
 fn temp_dir(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("uncle-test-{}-{}", std::process::id(), tag));
+    // Sayaç, iki testin aynı etiketi seçmesi durumunda bile dizinlerin
+    // çakışmamasını garanti eder (paralel testlerde biri ötekinin dizinini
+    // siliyordu: `check_hata_konumlu` ile `compile` testi ikisi de "c-hata").
+    static SAYAC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SAYAC.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("uncle-test-{}-{}-{}", std::process::id(), n, tag));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -227,7 +232,7 @@ fn check_temiz_proje() {
 
 #[test]
 fn check_hata_konumlu() {
-    let (tmp, p) = yeni_proje("c-hata");
+    let (tmp, p) = yeni_proje("chk-hata");
     std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n    goto yok\n}\n").unwrap();
     let o = uncle_in(&tmp, &["check", "p"]);
     assert_eq!(o.status.code(), Some(2));
