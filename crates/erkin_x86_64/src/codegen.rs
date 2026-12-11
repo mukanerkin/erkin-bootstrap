@@ -5,27 +5,46 @@
 //! (n parametre) `[rbp + 16 + 8*(n-1-i)]`, yerel `j` `[rbp - 8*(j+1)]` adresindedir.
 
 use crate::elf::{layout, write_elf};
-use crate::encode::{Asm, Reg};
-use erkin_core::ir::{Function, Inst, Module};
+use crate::encode::{Asm, Cond, Reg};
+use erkin_core::ir::{BinOp, Function, Inst, Module};
 
 /// Syscall argüman yazmaçları (`a0..a5`).
 const ARG_REGS: [Reg; 6] = [Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::R10, Reg::R8, Reg::R9];
 
-/// `_start`: `call main; mov rdi, rax; mov rax, 60; syscall`. Boyu 20 bayttır.
-fn emit_start(a: &mut Asm) -> usize {
+/// `_start`: `call main; mov rdi, rax; mov rax, 60; syscall`.
+///
+/// `slot` verilirse (`uses_args`) başa `mov rax, rsp; lea rcx, [rip+slot]; mov [rcx], rax`
+/// eklenir. Döndürür: (`call` yama konumu, `lea` yama konumu).
+fn emit_start(a: &mut Asm, save_rsp: bool) -> (usize, Option<usize>) {
+    let slot = if save_rsp {
+        a.mov_rr(Reg::Rax, Reg::Rsp);
+        let at = a.lea_rip(Reg::Rcx);
+        a.mov_store_mem(Reg::Rcx, Reg::Rax);
+        Some(at)
+    } else {
+        None
+    };
     let at = a.call_rel32();
     a.mov_rr(Reg::Rdi, Reg::Rax);
     a.mov_imm64(Reg::Rax, 60);
     a.syscall();
-    at
+    (at, slot)
 }
 
-/// Bir fonksiyonu yayar. Çağrı ve dize yamaları (`calls`, `strs`) dışarıda çözülür.
+/// BSS yamaları: (disp32 konumu, BSS içi ofset).
+type BssPatches = Vec<(usize, u64)>;
+
+/// Bir fonksiyonu yayar. Çağrı, dize ve BSS yamaları dışarıda çözülür;
+/// etiket atlamaları fonksiyon sonunda burada yamalanır.
+#[allow(clippy::too_many_arguments)]
 fn emit_function(
     a: &mut Asm,
     f: &Function,
     calls: &mut Vec<(usize, usize)>,
     strs: &mut Vec<(usize, usize)>,
+    bss: &mut BssPatches,
+    static_offsets: &[u64],
+    args_slot: u64,
 ) {
     a.push(Reg::Rbp);
     a.mov_rr(Reg::Rbp, Reg::Rsp);
@@ -35,6 +54,8 @@ fn emit_function(
     }
     let param = |i: u32| 16 + 8 * (f.params as i32 - 1 - i as i32);
     let local = |j: u32| -8 * (j as i32 + 1);
+    let mut labels: Vec<Option<usize>> = vec![None; f.labels as usize];
+    let mut jumps: Vec<(usize, u32)> = Vec::new();
     for inst in &f.body {
         match inst {
             Inst::PushInt(v) => {
@@ -84,8 +105,70 @@ fn emit_function(
                 a.leave();
                 a.ret();
             }
-            // Dalga 2'de (Görev 6) gerçek koda dönüşür; `lower` bunları henüz üretmez.
-            other => unreachable!("M2: {other:?} için kod üretimi Görev 6'da"),
+            Inst::Bin(op) => {
+                a.pop(Reg::Rcx); // b
+                a.pop(Reg::Rax); // a
+                emit_bin(a, *op);
+                a.push(Reg::Rax);
+            }
+            Inst::Neg => {
+                a.pop(Reg::Rax);
+                a.neg(Reg::Rax);
+                a.push(Reg::Rax);
+            }
+            Inst::Not => {
+                a.pop(Reg::Rax);
+                a.not(Reg::Rax);
+                a.push(Reg::Rax);
+            }
+            Inst::Load(w) => {
+                a.pop(Reg::Rax);
+                a.load_rax(*w);
+                a.push(Reg::Rax);
+            }
+            Inst::Store(w) => {
+                a.pop(Reg::Rcx); // değer
+                a.pop(Reg::Rax); // adres
+                a.store_rax_rcx(*w);
+            }
+            Inst::AddrLocal(j) => {
+                a.lea_rbp(Reg::Rax, local(*j));
+                a.push(Reg::Rax);
+            }
+            Inst::AddrParam(i) => {
+                a.lea_rbp(Reg::Rax, param(*i));
+                a.push(Reg::Rax);
+            }
+            Inst::AddrStatic(s) => {
+                let at = a.lea_rip(Reg::Rax);
+                bss.push((at, static_offsets[*s]));
+                a.push(Reg::Rax);
+            }
+            Inst::Label(l) => labels[*l as usize] = Some(a.code.len()),
+            Inst::Jump(l) => {
+                let at = a.jmp_rel32();
+                jumps.push((at, *l));
+            }
+            Inst::JumpIfZero(l) => {
+                a.pop(Reg::Rax);
+                a.test_rr(Reg::Rax, Reg::Rax);
+                let at = a.jz_rel32();
+                jumps.push((at, *l));
+            }
+            Inst::Argc => {
+                load_saved_rsp(a, bss, args_slot);
+                a.mov_load_disp8(Reg::Rax, Reg::Rax, 0);
+                a.push(Reg::Rax);
+            }
+            Inst::Argv => {
+                a.pop(Reg::Rcx);
+                a.shl_imm8(Reg::Rcx, 3);
+                load_saved_rsp(a, bss, args_slot);
+                a.add_rr(Reg::Rax, Reg::Rcx);
+                a.mov_load_disp8(Reg::Rax, Reg::Rax, 8);
+                a.push(Reg::Rax);
+            }
+            Inst::Raw(bytes) => a.code.extend_from_slice(bytes),
         }
     }
     // Gövde Return ile bitmediyse güvenlik ağı: 0 döndür.
@@ -94,19 +177,88 @@ fn emit_function(
         a.leave();
         a.ret();
     }
+    for (at, l) in jumps {
+        let target = labels[l as usize].expect("tanımsız etiket: lower bunu önceden yakalamalı");
+        a.patch_rel32(at, target);
+    }
+}
+
+/// `rax = [saklanan_rsp]`: yuvanın adresini `lea` ile alır, içeriğini okur.
+fn load_saved_rsp(a: &mut Asm, bss: &mut BssPatches, args_slot: u64) {
+    let at = a.lea_rip(Reg::Rax);
+    bss.push((at, args_slot));
+    a.mov_load_disp8(Reg::Rax, Reg::Rax, 0);
+}
+
+/// `rax = rax op rcx` (karşılaştırmalar 0/1 üretir).
+fn emit_bin(a: &mut Asm, op: BinOp) {
+    let cmp = |a: &mut Asm, c: Cond| {
+        a.cmp_rr(Reg::Rax, Reg::Rcx);
+        a.setcc(c);
+        a.movzx_eax_al();
+    };
+    match op {
+        BinOp::Add => a.add_rr(Reg::Rax, Reg::Rcx),
+        BinOp::Sub => a.sub_rr(Reg::Rax, Reg::Rcx),
+        BinOp::Mul => a.imul_rr(Reg::Rax, Reg::Rcx),
+        BinOp::And => a.and_rr(Reg::Rax, Reg::Rcx),
+        BinOp::Or => a.or_rr(Reg::Rax, Reg::Rcx),
+        BinOp::Xor => a.xor_rr(Reg::Rax, Reg::Rcx),
+        BinOp::Shl => a.shl_cl(Reg::Rax),
+        BinOp::Shr => a.shr_cl(Reg::Rax),
+        BinOp::Sar => a.sar_cl(Reg::Rax),
+        BinOp::Eq => cmp(a, Cond::E),
+        BinOp::Ne => cmp(a, Cond::Ne),
+        BinOp::Ult => cmp(a, Cond::B),
+        BinOp::Ule => cmp(a, Cond::Be),
+        BinOp::Ugt => cmp(a, Cond::A),
+        BinOp::Uge => cmp(a, Cond::Ae),
+        BinOp::Slt => cmp(a, Cond::L),
+        BinOp::Sle => cmp(a, Cond::Le),
+        BinOp::Udiv | BinOp::Urem => {
+            a.xor_edx_edx();
+            a.div(Reg::Rcx);
+            if op == BinOp::Urem {
+                a.mov_rr(Reg::Rax, Reg::Rdx);
+            }
+        }
+        BinOp::Sdiv | BinOp::Srem => {
+            a.cqo();
+            a.idiv(Reg::Rcx);
+            if op == BinOp::Srem {
+                a.mov_rr(Reg::Rax, Reg::Rdx);
+            }
+        }
+    }
 }
 
 /// Modülü çalıştırılabilir ELF64 baytlarına çevirir.
 pub fn compile(module: &Module) -> Vec<u8> {
+    // BSS düzeni: static'ler sırayla, 8'e hizalı; `uses_args` ise en sonda 8 baytlık yuva.
+    let mut static_offsets = Vec::new();
+    let mut bss_len = 0u64;
+    for s in &module.statics {
+        static_offsets.push(bss_len);
+        bss_len += s.size.div_ceil(8) * 8;
+    }
+    let args_slot = bss_len;
+    if module.uses_args {
+        bss_len += 8;
+    }
+
     let mut a = Asm::new();
-    let start_call = emit_start(&mut a);
+    let (start_call, start_slot) = emit_start(&mut a, module.uses_args);
 
     let mut starts = Vec::new();
     let mut calls = Vec::new();
     let mut strs = Vec::new();
+    let mut bss = BssPatches::new();
+    if let Some(at) = start_slot {
+        bss.push((at, args_slot));
+    }
     for f in &module.functions {
         starts.push(a.code.len());
-        emit_function(&mut a, f, &mut calls, &mut strs);
+        emit_function(&mut a, f, &mut calls, &mut strs, &mut bss, &static_offsets, args_slot);
     }
     a.patch_rel32(start_call, starts[module.main]);
     for (at, func) in calls {
@@ -128,7 +280,13 @@ pub fn compile(module: &Module) -> Vec<u8> {
         let disp = (target as i64 - next as i64) as i32;
         a.code[at..at + 4].copy_from_slice(&disp.to_le_bytes());
     }
-    write_elf(&a.code, &rodata, 0, lay.text_vaddr)
+    for (at, off) in bss {
+        let target = lay.bss_vaddr + off;
+        let next = lay.text_vaddr + at as u64 + 4;
+        let disp = (target as i64 - next as i64) as i32;
+        a.code[at..at + 4].copy_from_slice(&disp.to_le_bytes());
+    }
+    write_elf(&a.code, &rodata, bss_len, lay.text_vaddr)
 }
 
 #[cfg(test)]
@@ -223,5 +381,254 @@ mod tests {
             &[0x48, 0x89, 0xC7, 0x48, 0xB8, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0x0F, 0x05],
             "_start'ın geri kalanı mov rdi,rax; mov rax,60; syscall olmalı"
         );
+    }
+
+    // ---- M2 Görev 6: elle kurulmuş IR ile testler (lower kullanılmaz) ----
+    use erkin_core::ir::{Static, Width};
+
+    fn modul(body: Vec<Inst>, locals: u32, labels: u32, statics: Vec<u64>, uses_args: bool) -> Module {
+        Module {
+            functions: vec![Function { name: "main".into(), params: 0, locals, labels, body }],
+            strings: vec![],
+            statics: statics.into_iter().enumerate().map(|(i, size)| Static { name: format!("s{i}"), size }).collect(),
+            main: 0,
+            uses_args,
+        }
+    }
+
+    fn tek_main(body: Vec<Inst>, locals: u32, labels: u32) -> Module {
+        modul(body, locals, labels, vec![], false)
+    }
+
+    fn ikili(a: u64, op: BinOp, b: u64) -> i32 {
+        let m = tek_main(vec![Inst::PushInt(a), Inst::PushInt(b), Inst::Bin(op), Inst::Return], 0, 0);
+        calistir(&compile(&m)).1
+    }
+
+    #[test]
+    fn toplama() {
+        assert_eq!(ikili(2, BinOp::Add, 3), 5, "2 + 3 = 5 olmalı");
+    }
+
+    #[test]
+    fn cikarma_sirasi() {
+        assert_eq!(ikili(10, BinOp::Sub, 3), 7, "a - b sırası korunmalı");
+    }
+
+    #[test]
+    fn mantik_ve_carpma() {
+        assert_eq!(ikili(6, BinOp::Mul, 7), 42, "6 * 7");
+        assert_eq!(ikili(0b1100, BinOp::And, 0b1010), 0b1000, "and");
+        assert_eq!(ikili(0b1100, BinOp::Or, 0b1010), 0b1110, "or");
+        assert_eq!(ikili(0b1100, BinOp::Xor, 0b1010), 0b0110, "xor");
+    }
+
+    #[test]
+    fn esitlik_karsilastirmasi() {
+        assert_eq!(ikili(4, BinOp::Eq, 4), 1, "4 == 4");
+        assert_eq!(ikili(4, BinOp::Eq, 5), 0, "4 == 5");
+        assert_eq!(ikili(4, BinOp::Ne, 5), 1, "4 != 5");
+    }
+
+    #[test]
+    fn isaretsiz_siralama() {
+        assert_eq!(ikili(3, BinOp::Ult, 5), 1, "3 < 5");
+        assert_eq!(ikili(5, BinOp::Ult, 5), 0, "5 < 5");
+        assert_eq!(ikili(5, BinOp::Ule, 5), 1, "5 <= 5");
+        assert_eq!(ikili(6, BinOp::Ugt, 5), 1, "6 > 5");
+        assert_eq!(ikili(5, BinOp::Ugt, 5), 0, "5 > 5");
+        assert_eq!(ikili(5, BinOp::Uge, 5), 1, "5 >= 5");
+    }
+
+    #[test]
+    fn isaretsiz_kucuk() {
+        assert_eq!(ikili(u64::MAX, BinOp::Ult, 1), 0, "işaretsiz: 2^64-1 < 1 yanlış olmalı");
+    }
+
+    #[test]
+    fn isaretli_kucuk() {
+        assert_eq!(ikili(u64::MAX, BinOp::Slt, 1), 1, "işaretli: -1 < 1 doğru olmalı");
+        assert_eq!(ikili(1, BinOp::Slt, u64::MAX), 0, "işaretli: 1 < -1 yanlış olmalı");
+        assert_eq!(ikili(u64::MAX, BinOp::Sle, u64::MAX), 1, "işaretli: -1 <= -1");
+    }
+
+    #[test]
+    fn bolme_ve_kalan() {
+        assert_eq!(ikili(17, BinOp::Udiv, 5), 3, "17 udiv 5");
+        assert_eq!(ikili(17, BinOp::Urem, 5), 2, "17 urem 5");
+        assert_eq!(ikili(-17i64 as u64, BinOp::Sdiv, 5), 253, "-17 sdiv 5 = -3 (çıkış 253)");
+        assert_eq!(ikili(-17i64 as u64, BinOp::Srem, 5), 254, "-17 srem 5 = -2 (çıkış 254)");
+    }
+
+    #[test]
+    fn sifira_bolme_sigfpe() {
+        let m = tek_main(vec![Inst::PushInt(1), Inst::PushInt(0), Inst::Bin(BinOp::Udiv), Inst::Return], 0, 0);
+        let yol = std::env::temp_dir().join(format!("erkin_sifir_{}", std::process::id()));
+        std::fs::write(&yol, compile(&m)).unwrap();
+        std::fs::set_permissions(&yol, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let durum = loop {
+            match Command::new(&yol).status() {
+                Ok(d) => break d,
+                Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(e) => panic!("çalıştırılamadı: {e}"),
+            }
+        };
+        let _ = std::fs::remove_file(&yol);
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(durum.signal(), Some(8), "sıfıra bölme SIGFPE olmalı");
+    }
+
+    #[test]
+    fn kaydirma_maske() {
+        assert_eq!(ikili(1, BinOp::Shl, 64), 1, "1 << 64 maskelenir: 1");
+        assert_eq!(ikili(1, BinOp::Shl, 3), 8, "1 << 3");
+        assert_eq!(ikili(16, BinOp::Shr, 2), 4, "16 >> 2");
+        assert_eq!(ikili(1u64 << 63, BinOp::Shr, 63), 1, "mantıksal kaydırma");
+        assert_eq!(ikili(-16i64 as u64, BinOp::Sar, 2), 252, "sar işareti korur: -4 (çıkış 252)");
+    }
+
+    #[test]
+    fn tekli_islemler() {
+        let m = tek_main(vec![Inst::PushInt(5), Inst::Neg, Inst::Return], 0, 0);
+        assert_eq!(calistir(&compile(&m)).1, 251, "-5 çıkışta 251");
+        let m = tek_main(vec![Inst::PushInt(0), Inst::Not, Inst::PushInt(255), Inst::Bin(BinOp::And), Inst::Return], 0, 0);
+        assert_eq!(calistir(&compile(&m)).1, 255, "!0 & 255 = 255");
+    }
+
+    #[test]
+    fn sayac_dongusu() {
+        // i = 0; L0: if (i < 10) == 0 goto L1; i = i + 1; goto L0; L1: return i
+        let body = vec![
+            Inst::PushInt(0),
+            Inst::StoreLocal(0),
+            Inst::Label(0),
+            Inst::LoadLocal(0),
+            Inst::PushInt(10),
+            Inst::Bin(BinOp::Ult),
+            Inst::JumpIfZero(1),
+            Inst::LoadLocal(0),
+            Inst::PushInt(1),
+            Inst::Bin(BinOp::Add),
+            Inst::StoreLocal(0),
+            Inst::Jump(0),
+            Inst::Label(1),
+            Inst::LoadLocal(0),
+            Inst::Return,
+        ];
+        assert_eq!(calistir(&compile(&tek_main(body, 1, 2))).1, 10, "döngü 10'a saymalı");
+    }
+
+    #[test]
+    fn ileri_atlama() {
+        let body = vec![Inst::Jump(0), Inst::PushInt(1), Inst::Return, Inst::Label(0), Inst::PushInt(7), Inst::Return];
+        assert_eq!(calistir(&compile(&tek_main(body, 0, 1))).1, 7, "ileri goto atlanan kodu çalıştırmamalı");
+    }
+
+    fn bss_modul(son: Vec<Inst>) -> Module {
+        let mut body = vec![
+            Inst::AddrStatic(0), Inst::PushInt(300), Inst::Store(Width::W64),
+            Inst::AddrStatic(0), Inst::PushInt(0xFF), Inst::Store(Width::W8),
+        ];
+        body.extend(son);
+        modul(body, 0, 0, vec![8], false)
+    }
+
+    #[test]
+    fn bss_yaz_oku() {
+        // 300 = 0x12C; ilk bayt 0xFF olunca 0x1FF = 511.
+        let m = bss_modul(vec![Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::PushInt(8), Inst::Bin(BinOp::Shr), Inst::Return]);
+        assert_eq!(calistir(&compile(&m)).1, 1, "load64 >> 8 = 1 (store8 yalnız ilk baytı yazar)");
+        let m = bss_modul(vec![Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::Return]);
+        assert_eq!(calistir(&compile(&m)).1, 255, "511 & 255 = 255");
+        let m = bss_modul(vec![Inst::AddrStatic(0), Inst::Load(Width::W8), Inst::Return]);
+        assert_eq!(calistir(&compile(&m)).1, 255, "load8 sıfırla genişletir: 255");
+    }
+
+    #[test]
+    fn iki_static_birbirini_ezmez() {
+        let body = vec![
+            Inst::AddrStatic(0), Inst::PushInt(3), Inst::Store(Width::W64),
+            Inst::AddrStatic(1), Inst::PushInt(4), Inst::Store(Width::W64),
+            Inst::AddrStatic(0), Inst::Load(Width::W64),
+            Inst::AddrStatic(1), Inst::Load(Width::W64),
+            Inst::Bin(BinOp::Add), Inst::Return,
+        ];
+        let m = modul(body, 0, 0, vec![1, 8], false);
+        assert_eq!(calistir(&compile(&m)).1, 7, "static'ler 8'e hizalı ayrı yerlerde olmalı");
+    }
+
+    #[test]
+    fn genislikler() {
+        let mut body = vec![Inst::AddrStatic(0), Inst::PushInt(u64::MAX), Inst::Store(Width::W64)];
+        body.extend([Inst::AddrStatic(0), Inst::PushInt(0), Inst::Store(Width::W16)]);
+        body.extend([Inst::AddrStatic(0), Inst::Load(Width::W32), Inst::PushInt(16), Inst::Bin(BinOp::Shr), Inst::Return]);
+        let m = modul(body, 0, 0, vec![8], false);
+        // load32: alt 16 bit sıfırlandı, üst 16 bit 0xFFFF → >>16 = 0xFFFF → çıkış 255.
+        assert_eq!(calistir(&compile(&m)).1, 255, "store16 yalnız 2 bayt yazar, load32 sıfırla genişletir");
+    }
+
+    #[test]
+    fn yerel_adresi_uzerinden_yazma() {
+        let body = vec![
+            Inst::AddrLocal(0), Inst::PushInt(9), Inst::Store(Width::W64),
+            Inst::LoadLocal(0), Inst::Return,
+        ];
+        assert_eq!(calistir(&compile(&tek_main(body, 1, 0))).1, 9, "&x üzerinden yazma yerele yansımalı");
+    }
+
+    #[test]
+    fn argc_bir() {
+        let m = modul(vec![Inst::Argc, Inst::Return], 0, 0, vec![], true);
+        assert_eq!(calistir(&compile(&m)).1, 1, "argüman verilmeden argc 1 olmalı");
+    }
+
+    #[test]
+    fn argv_sifir_ilk_bayt() {
+        let m = modul(vec![Inst::PushInt(0), Inst::Argv, Inst::Load(Width::W8), Inst::Return], 0, 0, vec![8], true);
+        assert_ne!(calistir(&compile(&m)).1, 0, "argv[0] yolunun ilk baytı sıfırdan farklı olmalı");
+    }
+
+    #[test]
+    fn argc_ve_static_birlikte() {
+        // saklanan_rsp yuvası static'lerden sonra gelir; ikisi çakışmamalı.
+        let body = vec![
+            Inst::AddrStatic(0), Inst::PushInt(77), Inst::Store(Width::W64),
+            Inst::Argc, Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::Bin(BinOp::Add), Inst::Return,
+        ];
+        let m = modul(body, 0, 0, vec![8], true);
+        assert_eq!(calistir(&compile(&m)).1, 78, "argc + static = 1 + 77");
+    }
+
+    #[test]
+    fn raw_nop() {
+        let body = vec![Inst::PushInt(5), Inst::Raw(vec![0x90]), Inst::Return];
+        assert_eq!(calistir(&compile(&tek_main(body, 0, 0))).1, 5, "araya nop girmesi davranışı değiştirmemeli");
+    }
+
+    #[test]
+    fn args_yoksa_start_m1_ile_ayni() {
+        let elf = compile(&tek_main(vec![Inst::PushInt(0), Inst::Return], 0, 0));
+        let at = 0xE8;
+        assert_eq!(elf[at], 0xE8, "ilk bayt call rel32 olmalı");
+        assert_eq!(
+            &elf[at + 5..at + 20],
+            &[0x48, 0x89, 0xC7, 0x48, 0xB8, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0x0F, 0x05],
+            "_start M1 ile bayt bayt aynı kalmalı"
+        );
+    }
+
+    #[test]
+    fn args_varsa_start_rsp_saklar() {
+        let elf = compile(&modul(vec![Inst::PushInt(0), Inst::Return], 0, 0, vec![], true));
+        let at = 0xE8;
+        assert_eq!(&elf[at..at + 3], &[0x48, 0x89, 0xE0], "ilk komut mov rax, rsp olmalı");
+        assert_eq!(&elf[at + 3..at + 5], &[0x48, 0x8D], "ikinci komut lea rcx, [rip+d] olmalı");
+        assert_eq!(&elf[at + 10..at + 13], &[0x48, 0x89, 0x01], "üçüncü komut mov [rcx], rax olmalı");
+    }
+
+    #[test]
+    fn bss_yoksa_iki_segment() {
+        let elf = compile(&tek_main(vec![Inst::PushInt(0), Inst::Return], 0, 0));
+        assert_eq!(u16::from_le_bytes(elf[56..58].try_into().unwrap()), 2, "static yoksa program başlığı sayısı 2 kalmalı");
     }
 }
