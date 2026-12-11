@@ -2,13 +2,13 @@
 
 use crate::config::{Config, Layer};
 use crate::ir::*;
-use erkin_syntax::ast::{self, Expr, FnDef, Program, Stmt, UnOp};
+use erkin_syntax::ast::{self, ContractFile, Expr, FnDef, Program, Stmt, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::span::Span;
 use std::collections::HashMap;
 
 /// Kullanıcı tarafından hiçbir biçimde (fonksiyon, static, değişken) tanımlanamayan yerleşikler.
-const BUILTINS: [&str; 19] = [
+pub const BUILTINS: [&str; 19] = [
     "syscall", "len", "load8", "load16", "load32", "load64", "store8", "store16", "store32", "store64",
     "udiv", "urem", "sdiv", "srem", "sar", "slt", "sle", "argc", "argv",
 ];
@@ -63,9 +63,78 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     let mut uses_args = false;
     let mut functions = Vec::new();
     for f in &prog.functions {
-        functions.push(lower_fn(f, &g, &mut strings, &mut uses_args)?);
+        functions.push(lower_fn(f, &g, &mut strings, &mut uses_args, None)?);
     }
     Ok(Module { functions, strings, statics, main, uses_args })
+}
+
+/// Bir kontratın IR'ı: kancalar ve yardımcılar tek modülde.
+#[derive(Debug, Clone)]
+pub struct ContractIr {
+    pub module: Module,
+    pub parse_hook: Option<FuncId>,
+    pub lower_hook: Option<FuncId>,
+}
+
+/// Kontrat dosyasını IR'a indirir. `base`: `extends` ile alttaki kontratın IR'ı.
+///
+/// Alttakinin fonksiyonları modülün **başına** `base$<ad>` adıyla kopyalanır; böylece
+/// `FuncId`'leri ve dize kimlikleri değişmeden kalır ve kalıtılan kancalar aynı kimlikle
+/// kullanılabilir.
+pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<ContractIr, Diagnostic> {
+    let c = &file.contract;
+    let (mut functions, mut strings) = match base {
+        Some(b) => {
+            let renamed = b
+                .module
+                .functions
+                .iter()
+                .map(|f| Function { name: format!("base${}", f.name), ..f.clone() })
+                .collect();
+            (renamed, b.module.strings.clone())
+        }
+        None => (Vec::new(), Vec::new()),
+    };
+    let offset = functions.len();
+
+    let own: Vec<&FnDef> = c.parse_hook.iter().chain(c.lower_hook.iter()).chain(c.helpers.iter()).collect();
+    let mut g = Globals { funcs: HashMap::new(), statics: HashMap::new() };
+    for (i, f) in own.iter().enumerate() {
+        if g.defined(&f.name) {
+            return Err(diag::duplicate_name(&f.name, f.span));
+        }
+        g.funcs.insert(&f.name, (offset + i, f.params.len()));
+    }
+    let cc = ContractCx {
+        name: &c.name,
+        base_parse: base.and_then(|b| b.parse_hook),
+        base_lower: base.and_then(|b| b.lower_hook),
+        has_base: base.is_some(),
+    };
+    let mut uses_args = base.map_or(false, |b| b.module.uses_args);
+    for f in &own {
+        functions.push(lower_fn(f, &g, &mut strings, &mut uses_args, Some(&cc))?);
+    }
+
+    let id_of = |name: &str| g.funcs.get(name).map(|&(id, _)| id);
+    let parse_hook = id_of("parse").filter(|_| c.parse_hook.is_some()).or(cc.base_parse);
+    let lower_hook = id_of("lower").filter(|_| c.lower_hook.is_some()).or(cc.base_lower);
+    if lower_hook.is_none() {
+        return Err(diag::contract_error(&c.name, "kontratın `lower` kancası yok", Some(c.span)));
+    }
+    Ok(ContractIr {
+        module: Module { functions, strings, statics: Vec::new(), main: 0, uses_args },
+        parse_hook,
+        lower_hook,
+    })
+}
+
+/// Kontrat indirilirken `base.` çağrılarının hedefleri.
+struct ContractCx<'a> {
+    name: &'a str,
+    has_base: bool,
+    base_parse: Option<FuncId>,
+    base_lower: Option<FuncId>,
 }
 
 /// `cfg.layer ≥ kaynaktaki en yüksek @katman` kuralı.
@@ -84,6 +153,8 @@ fn check_layers(prog: &Program, cfg: &Config) -> Result<(), Diagnostic> {
 }
 
 struct FnCx<'a> {
+    /// `Some` → kontrat dosyası indiriliyor (`meta.`/`base.` serbest).
+    contract: Option<&'a ContractCx<'a>>,
     g: &'a Globals<'a>,
     strings: &'a mut Vec<Vec<u8>>,
     uses_args: &'a mut bool,
@@ -100,6 +171,7 @@ fn lower_fn(
     g: &Globals,
     strings: &mut Vec<Vec<u8>>,
     uses_args: &mut bool,
+    contract: Option<&ContractCx>,
 ) -> Result<Function, Diagnostic> {
     let mut params = HashMap::new();
     for (i, p) in f.params.iter().enumerate() {
@@ -108,6 +180,7 @@ fn lower_fn(
         }
     }
     let mut cx = FnCx {
+        contract,
         g,
         strings,
         uses_args,
@@ -336,9 +409,10 @@ impl FnCx<'_> {
                 self.expr(rhs)?;
                 self.body.push(Inst::Bin(binop(*op)));
             }
-            // Kontrat çağrıları uygulama kodunda ayrıştırıcıda reddedilir; kontrat kodunu
-            // indirme M3 Görev 4'te gelir.
-            Expr::QualCall { ns, span, .. } => return Err(diag::outside_contract(&format!("{ns}."), *span)),
+            Expr::QualCall { ns, name, args, span } => match self.contract {
+                Some(cc) => self.qual_call(cc, ns, name, args, *span)?,
+                None => return Err(diag::outside_contract(&format!("{ns}."), *span)),
+            },
             Expr::AddrOf(name, span) => {
                 if self.g.statics.contains_key(name.as_str()) {
                     return Err(diag::static_is_address(name, *span));
@@ -360,6 +434,29 @@ impl FnCx<'_> {
             return Err(diag::arity(name, want, args.len(), span));
         }
         args.iter().try_for_each(|a| self.expr(a))
+    }
+
+    /// Kontrat dosyasında `meta.x(..)` ve `base.x(..)`.
+    fn qual_call(&mut self, cc: &ContractCx, ns: &str, name: &str, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
+        let full = format!("{ns}.{name}");
+        if ns == "meta" {
+            let f = MetaFn::from_name(name).ok_or_else(|| diag::unknown_name(&full, span))?;
+            self.args(&full, f.arity() as usize, args, span)?;
+            self.body.push(Inst::Meta { func: f, args: f.arity() });
+            return Ok(());
+        }
+        let hook = match name {
+            "parse" => cc.base_parse,
+            "lower" => cc.base_lower,
+            _ => return Err(diag::unknown_name(&full, span)),
+        };
+        let func = match hook {
+            Some(h) if cc.has_base => h,
+            _ => return Err(diag::base_hook_missing(cc.name, name, span)),
+        };
+        self.args(&full, 1, args, span)?;
+        self.body.push(Inst::Call { func, args: 1 });
+        Ok(())
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
@@ -881,5 +978,74 @@ fn main() { }"), "E0008");
             m.functions[1].body,
             vec![Inst::Call { func: 0, args: 0 }, Inst::Drop, Inst::PushInt(0), Inst::Return]
         );
+    }
+
+    // ---- Görev 4: kontrat indirme ----
+
+    use erkin_syntax::parser::{parse_contract, NoForms};
+
+    fn contract_ir(src: &str, base: Option<&ContractIr>) -> Result<ContractIr, Diagnostic> {
+        lower_contract(&parse_contract(src, &NoForms).unwrap(), base)
+    }
+
+    #[test]
+    fn meta_cagrisi_ir() {
+        let c = contract_ir("contract t { lower(f) { return meta.int(5) } }", None).unwrap();
+        let id = c.lower_hook.unwrap();
+        assert_eq!(
+            c.module.functions[id].body,
+            vec![Inst::PushInt(5), Inst::Meta { func: MetaFn::Int, args: 1 }, Inst::Return]
+        );
+    }
+
+    #[test]
+    fn bilinmeyen_meta() {
+        let e = contract_ir("contract t { lower(f) { return meta.yok() } }", None).unwrap_err();
+        assert_eq!(e.code, "E0007");
+    }
+
+    #[test]
+    fn meta_arity() {
+        let e = contract_ir("contract t { lower(f) { return meta.int(1, 2) } }", None).unwrap_err();
+        assert_eq!(e.code, "E0009");
+    }
+
+    #[test]
+    fn base_lower_cagrisi() {
+        let base = contract_ir("contract w { lower(f) { return f } }", None).unwrap();
+        let c = contract_ir("contract w extends w { lower(f) { return base.lower(f) } }", Some(&base)).unwrap();
+        let bid = c.module.functions.iter().position(|f| f.name == "base$lower").expect("base$lower modülde olmalı");
+        let own = &c.module.functions[c.lower_hook.unwrap()];
+        assert!(own.body.contains(&Inst::Call { func: bid, args: 1 }), "base.lower çağrısı base$lower'a gitmeli");
+    }
+
+    #[test]
+    fn base_yoksa_e0047() {
+        let e = contract_ir("contract w { lower(f) { return base.lower(f) } }", None).unwrap_err();
+        assert_eq!(e.code, "E0047");
+        let base = contract_ir("contract w { lower(f) { return f } }", None).unwrap();
+        let e = contract_ir("contract w extends w { lower(f) { return base.parse(f) } }", Some(&base)).unwrap_err();
+        assert_eq!(e.code, "E0047", "alttaki parse yazmamış");
+    }
+
+    #[test]
+    fn kanca_kalitilir() {
+        let base = contract_ir("contract w { parse(c) { return c } lower(f) { return f } }", None).unwrap();
+        let c = contract_ir("contract w extends w { lower(f) { return 1 } }", Some(&base)).unwrap();
+        assert!(c.parse_hook.is_some(), "parse alttakinden gelmeli");
+        let lower_only = contract_ir("contract w extends w { }", Some(&base)).unwrap();
+        assert!(lower_only.lower_hook.is_some());
+    }
+
+    #[test]
+    fn lower_hic_yok_e0045() {
+        let e = contract_ir("contract w { keywords [w] }", None).unwrap_err();
+        assert_eq!(e.code, "E0045");
+    }
+
+    #[test]
+    fn uygulama_kodunda_meta_hala_e0040() {
+        // Uygulama yolu (`lower`) kontrat çağrılarını indirmez.
+        assert!(parse("fn main() { return meta.int(1) }").is_err());
     }
 }
