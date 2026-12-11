@@ -1,0 +1,195 @@
+//! Teşhis kataloğu. Kullanıcıya gösterilen bütün teşhis metinleri yalnız
+//! bu modüldeki kurucularda durur; başka hiçbir yerde metin yazılmaz.
+
+use crate::lexer::Tok;
+use crate::span::Span;
+
+/// Tek bir teşhis: kod, Türkçe mesaj ve (varsa) kaynak konumu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub message: String,
+    pub span: Option<Span>,
+}
+
+impl Diagnostic {
+    /// `hata[KOD]: mesaj` ve konum varsa `  --> yol:satır:sütun` satırı.
+    pub fn render(&self, path: &str) -> String {
+        let mut out = format!("hata[{}]: {}\n", self.code, self.message);
+        if let Some(s) = self.span {
+            out.push_str(&format!("  --> {}:{}:{}\n", path, s.line, s.col));
+        }
+        out
+    }
+}
+
+/// Bir belirteci `expected` teşhislerinin "bulundu" kısmı için tarif eder.
+pub fn describe(tok: &Tok) -> String {
+    match tok {
+        Tok::Ident(n) => format!("`{n}`"),
+        Tok::Int(_) => "sayı".to_string(),
+        Tok::Str(_) => "dize".to_string(),
+        Tok::At => "`@`".to_string(),
+        Tok::LParen => "`(`".to_string(),
+        Tok::RParen => "`)`".to_string(),
+        Tok::LBrace => "`{`".to_string(),
+        Tok::RBrace => "`}`".to_string(),
+        Tok::Comma => "`,`".to_string(),
+        Tok::Eq => "`=`".to_string(),
+        Tok::Newline => "satır sonu".to_string(),
+        Tok::Other(c) => format!("`{c}`"),
+        Tok::Eof => "dosya sonu".to_string(),
+    }
+}
+
+fn at(code: &'static str, message: String, span: Span) -> Diagnostic {
+    Diagnostic { code, message, span: Some(span) }
+}
+
+fn bare(code: &'static str, message: String) -> Diagnostic {
+    Diagnostic { code, message, span: None }
+}
+
+pub fn unexpected_char(c: char, span: Span) -> Diagnostic {
+    at("E0001", format!("beklenmeyen karakter `{c}`"), span)
+}
+
+pub fn unterminated_string(span: Span) -> Diagnostic {
+    at("E0002", "kapanmamış dize".to_string(), span)
+}
+
+pub fn unknown_escape(c: char, span: Span) -> Diagnostic {
+    at("E0003", format!("bilinmeyen kaçış `\\{c}`"), span)
+}
+
+pub fn number_overflow(text: &str, span: Span) -> Diagnostic {
+    at("E0004", format!("sayı 64 bite sığmıyor: `{text}`"), span)
+}
+
+pub fn expected(what: &str, found: &str, span: Span) -> Diagnostic {
+    at("E0005", format!("{what} bekleniyordu, {found} bulundu"), span)
+}
+
+pub fn not_in_core_yet(word: &str, span: Span) -> Diagnostic {
+    at("E0006", format!("`{word}` çekirdekte yok; bir kontrat gerektirir"), span)
+}
+
+pub fn unknown_name(name: &str, span: Span) -> Diagnostic {
+    at("E0007", format!("tanımsız ad: `{name}`"), span)
+}
+
+pub fn duplicate_name(name: &str, span: Span) -> Diagnostic {
+    at("E0008", format!("ad zaten tanımlı: `{name}`"), span)
+}
+
+pub fn arity(name: &str, expected: usize, found: usize, span: Span) -> Diagnostic {
+    at("E0009", format!("`{name}` {expected} argüman bekliyor, {found} verildi"), span)
+}
+
+pub fn missing_main() -> Diagnostic {
+    bare("E0010", "`main` fonksiyonu yok".to_string())
+}
+
+pub fn layer_too_low(config: &str, found: &str, span: Span) -> Diagnostic {
+    at("E0011", format!("config katmanı `{config}`, kaynak ise `{found}` katmanını istiyor"), span)
+}
+
+pub fn unknown_layer(name: &str, span: Span) -> Diagnostic {
+    at("E0012", format!("tanınmayan katman: `{name}`"), span)
+}
+
+pub fn len_needs_string(span: Span) -> Diagnostic {
+    at("E0013", "`len` yalnız dize sabiti alır".to_string(), span)
+}
+
+pub fn too_many_syscall_args(n: usize, span: Span) -> Diagnostic {
+    at("E0014", format!("syscall en fazla 6 argüman alır, {n} verildi"), span)
+}
+
+pub fn config_unknown_key(key: &str, span: Span) -> Diagnostic {
+    at("E0020", format!("bilinmeyen config anahtarı: `{key}`"), span)
+}
+
+pub fn config_bad_value(key: &str, value: &str, span: Span) -> Diagnostic {
+    at("E0021", format!("`{key}` için geçersiz değer: `{value}`"), span)
+}
+
+pub fn contracts_not_yet(span: Span) -> Diagnostic {
+    at("E0022", "kontrat motoru M3'te gelecek; `contracts` boş olmalı".to_string(), span)
+}
+
+pub fn io(path: &str, err: impl std::fmt::Display) -> Diagnostic {
+    bare("E0030", format!("`{path}` okunamadı/yazılamadı: {err}"))
+}
+
+pub fn project_entry_missing(path: &str) -> Diagnostic {
+    bare("E0031", format!("giriş dosyası yok: `{path}`"))
+}
+
+pub fn invalid_project_name(name: &str) -> Diagnostic {
+    bare("E0032", format!("geçersiz proje adı: `{name}`; yalnız `a-z`, `0-9`, `_` ve `-` kullanılabilir"))
+}
+
+pub fn path_exists(path: &str) -> Diagnostic {
+    bare("E0033", format!("`{path}` zaten var; hiçbir şey ezilmedi"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_konumlu() {
+        let d = unknown_name("x", Span { line: 3, col: 7 });
+        assert_eq!(
+            d.render("src/a.erkin"),
+            "hata[E0007]: tanımsız ad: `x`\n  --> src/a.erkin:3:7\n",
+            "konumlu teşhis iki satır olmalı"
+        );
+    }
+
+    #[test]
+    fn render_konumsuz() {
+        let d = missing_main();
+        assert_eq!(d.render("a.erkin"), "hata[E0010]: `main` fonksiyonu yok\n");
+    }
+
+    #[test]
+    fn her_kurucu_kendi_kodunu_tasir() {
+        let s = Span { line: 1, col: 1 };
+        let kodlar = [
+            (unexpected_char('#', s).code, "E0001"),
+            (unterminated_string(s).code, "E0002"),
+            (unknown_escape('q', s).code, "E0003"),
+            (number_overflow("99", s).code, "E0004"),
+            (expected("`}`", "sonu", s).code, "E0005"),
+            (not_in_core_yet("while", s).code, "E0006"),
+            (unknown_name("x", s).code, "E0007"),
+            (duplicate_name("x", s).code, "E0008"),
+            (arity("f", 1, 2, s).code, "E0009"),
+            (missing_main().code, "E0010"),
+            (layer_too_low("metal", "sys", s).code, "E0011"),
+            (unknown_layer("kernel", s).code, "E0012"),
+            (len_needs_string(s).code, "E0013"),
+            (too_many_syscall_args(7, s).code, "E0014"),
+            (config_unknown_key("arch", s).code, "E0020"),
+            (config_bad_value("target", "arm64", s).code, "E0021"),
+            (contracts_not_yet(s).code, "E0022"),
+            (io("a", "yok").code, "E0030"),
+            (project_entry_missing("a/src/a.erkin").code, "E0031"),
+            (invalid_project_name("A b").code, "E0032"),
+            (path_exists("p").code, "E0033"),
+        ];
+        for (kod, beklenen) in kodlar {
+            assert_eq!(kod, beklenen, "kurucu yanlış kod döndürdü");
+        }
+    }
+
+    #[test]
+    fn mesajlar_degerleri_icerir() {
+        let s = Span { line: 1, col: 1 };
+        assert!(not_in_core_yet("while", s).message.contains("while"));
+        assert!(arity("f", 1, 2, s).message.contains('f'));
+        assert!(layer_too_low("metal", "sys", s).message.contains("sys"));
+    }
+}

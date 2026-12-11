@@ -4,6 +4,7 @@
 //! oluşturucu tek ikilide.
 
 mod cli;
+mod new;
 
 use cli::{parse_args, Command};
 use std::process::ExitCode;
@@ -35,7 +36,19 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         // Sessizlik yasağı: henüz yazılmamış komut adıyla reddedilir.
-        Command::New { .. } => not_yet("new"),
+        Command::New { name } => {
+            let cwd = match std::env::current_dir() {
+                Ok(d) => d,
+                Err(e) => return report(erkin_syntax::diag::io(".", e), "."),
+            };
+            match new::create_project(&cwd, &name) {
+                Ok(root) => {
+                    println!("proje oluşturuldu: {}", root.display());
+                    ExitCode::SUCCESS
+                }
+                Err(d) => report(d, &name),
+            }
+        }
         Command::Compile(_) => not_yet("compile"),
         Command::Run(_) => not_yet("run"),
         Command::Test { .. } => not_yet("test"),
@@ -44,6 +57,12 @@ fn main() -> ExitCode {
 
 fn fail(msg: &str) -> ExitCode {
     eprintln!("hata: {msg}");
+    ExitCode::from(2)
+}
+
+/// Teşhisi stderr'e basar, çıkış kodu 2.
+fn report(d: erkin_syntax::diag::Diagnostic, path: &str) -> ExitCode {
+    eprint!("{}", d.render(path));
     ExitCode::from(2)
 }
 
