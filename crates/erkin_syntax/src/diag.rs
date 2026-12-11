@@ -1,6 +1,7 @@
 //! Teşhis kataloğu. Kullanıcıya gösterilen bütün teşhis metinleri yalnız
 //! bu modüldeki kurucularda durur; başka hiçbir yerde metin yazılmaz.
 
+use crate::lexer::Tok;
 use crate::span::Span;
 
 /// Tek bir teşhis: kod, Türkçe mesaj ve (varsa) kaynak konumu.
@@ -19,6 +20,25 @@ impl Diagnostic {
             out.push_str(&format!("  --> {}:{}:{}\n", path, s.line, s.col));
         }
         out
+    }
+}
+
+/// Bir belirteci `expected` teşhislerinin "bulundu" kısmı için tarif eder.
+pub fn describe(tok: &Tok) -> String {
+    match tok {
+        Tok::Ident(n) => format!("`{n}`"),
+        Tok::Int(_) => "sayı".to_string(),
+        Tok::Str(_) => "dize".to_string(),
+        Tok::At => "`@`".to_string(),
+        Tok::LParen => "`(`".to_string(),
+        Tok::RParen => "`)`".to_string(),
+        Tok::LBrace => "`{`".to_string(),
+        Tok::RBrace => "`}`".to_string(),
+        Tok::Comma => "`,`".to_string(),
+        Tok::Eq => "`=`".to_string(),
+        Tok::Newline => "satır sonu".to_string(),
+        Tok::Other(c) => format!("`{c}`"),
+        Tok::Eof => "dosya sonu".to_string(),
     }
 }
 
