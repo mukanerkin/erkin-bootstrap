@@ -1,0 +1,327 @@
+//! Lexer: kaynak metni belirteçlere böler.
+//!
+//! M1'in tanımadığı noktalama (`+`, `<` gibi) reddedilmez, `Tok::Other` olur;
+//! parser onu adıyla reddeder. Böylece M2'de lexer değişmeden operatör eklenir.
+
+use crate::diag::{self, Diagnostic};
+use crate::span::Span;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tok {
+    Ident(String),
+    Int(u64),
+    /// Dize içeriği, kaçışlar çözülmüş UTF-8 baytları.
+    Str(Vec<u8>),
+    At,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    Comma,
+    Eq,
+    Newline,
+    Other(char),
+    Eof,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+/// Karakter imleci: satır ve sütunu (karakter sayarak) kendisi tutar.
+struct Cursor {
+    chars: Vec<char>,
+    pos: usize,
+    line: u32,
+    col: u32,
+}
+
+impl Cursor {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    fn span(&self) -> Span {
+        Span { line: self.line, col: self.col }
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += 1;
+        if c == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        Some(c)
+    }
+}
+
+pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
+    let mut cur = Cursor { chars: src.chars().collect(), pos: 0, line: 1, col: 1 };
+    let mut out: Vec<Token> = Vec::new();
+    while let Some(c) = cur.peek() {
+        let span = cur.span();
+        match c {
+            ' ' | '\t' | '\r' => {
+                cur.bump();
+            }
+            '\n' => {
+                cur.bump();
+                // Ardışık satır sonları teke iner; baştaki satır sonu hiç yazılmaz.
+                if !matches!(out.last(), None | Some(Token { tok: Tok::Newline, .. })) {
+                    out.push(Token { tok: Tok::Newline, span });
+                }
+            }
+            '/' if cur.chars.get(cur.pos + 1) == Some(&'/') => {
+                while !matches!(cur.peek(), None | Some('\n')) {
+                    cur.bump();
+                }
+            }
+            '"' => out.push(Token { tok: lex_string(&mut cur)?, span }),
+            '0'..='9' => out.push(Token { tok: lex_number(&mut cur)?, span }),
+            'A'..='Z' | 'a'..='z' | '_' => {
+                let mut name = String::new();
+                while let Some(c) = cur.peek() {
+                    if c.is_ascii_alphanumeric() || c == '_' {
+                        name.push(c);
+                        cur.bump();
+                    } else {
+                        break;
+                    }
+                }
+                // ASCII dışı harf tanımlayıcıya bitişikse (`dünya`) sessizce bölünmez.
+                if let Some(c) = cur.peek() {
+                    if !c.is_ascii() && c.is_alphanumeric() {
+                        return Err(diag::unexpected_char(c, cur.span()));
+                    }
+                }
+                out.push(Token { tok: Tok::Ident(name), span });
+            }
+            '@' | '(' | ')' | '{' | '}' | ',' | '=' => {
+                cur.bump();
+                let tok = match c {
+                    '@' => Tok::At,
+                    '(' => Tok::LParen,
+                    ')' => Tok::RParen,
+                    '{' => Tok::LBrace,
+                    '}' => Tok::RBrace,
+                    ',' => Tok::Comma,
+                    _ => Tok::Eq,
+                };
+                out.push(Token { tok, span });
+            }
+            c if c.is_ascii_graphic() => {
+                cur.bump();
+                out.push(Token { tok: Tok::Other(c), span });
+            }
+            // Denetim karakterleri ve ASCII dışı her şey (dize/yorum dışında).
+            c => return Err(diag::unexpected_char(c, span)),
+        }
+    }
+    out.push(Token { tok: Tok::Eof, span: cur.span() });
+    Ok(out)
+}
+
+fn lex_string(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
+    let open = cur.span();
+    cur.bump(); // açılış tırnağı
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match cur.peek() {
+            // Dize satır sonunda ya da dosya sonunda bitemez.
+            None | Some('\n') => return Err(diag::unterminated_string(open)),
+            Some('"') => {
+                cur.bump();
+                return Ok(Tok::Str(bytes));
+            }
+            Some('\\') => {
+                let at = cur.span();
+                cur.bump();
+                let esc = match cur.peek() {
+                    None | Some('\n') => return Err(diag::unterminated_string(open)),
+                    Some(e) => e,
+                };
+                cur.bump();
+                bytes.push(match esc {
+                    'n' => b'\n',
+                    't' => b'\t',
+                    '\\' => b'\\',
+                    '"' => b'"',
+                    '0' => 0,
+                    other => return Err(diag::unknown_escape(other, at)),
+                });
+            }
+            Some(c) => {
+                cur.bump();
+                let mut buf = [0u8; 4];
+                bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+}
+
+fn lex_number(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
+    let start = cur.span();
+    // Sayıya bitişik her harf/rakam sayının parçasıdır; geçersizse adıyla reddedilir.
+    let mut text = String::new();
+    let mut cols: Vec<Span> = Vec::new();
+    while let Some(c) = cur.peek() {
+        if c.is_alphanumeric() || c == '_' {
+            cols.push(cur.span());
+            text.push(c);
+            cur.bump();
+        } else {
+            break;
+        }
+    }
+    let (radix, digits, skip) = if let Some(r) = text.strip_prefix("0x") {
+        (16, r, 2)
+    } else if let Some(r) = text.strip_prefix("0b") {
+        (2, r, 2)
+    } else {
+        (10, text.as_str(), 0)
+    };
+    if digits.is_empty() {
+        return Err(diag::expected("sayı rakamı", &format!("`{text}`"), start));
+    }
+    let mut value: u64 = 0;
+    let mut overflow = false;
+    for (i, c) in digits.chars().enumerate() {
+        let Some(d) = c.to_digit(radix) else {
+            return Err(diag::unexpected_char(c, cols[i + skip]));
+        };
+        match value.checked_mul(radix as u64).and_then(|v| v.checked_add(d as u64)) {
+            Some(v) => value = v,
+            None => overflow = true,
+        }
+    }
+    if overflow {
+        return Err(diag::number_overflow(&text, start));
+    }
+    Ok(Tok::Int(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tek dize belirteci bekleyip baytlarını döndürür.
+    fn str_of(src: &str) -> Vec<u8> {
+        let toks = lex(src).unwrap();
+        match &toks[0].tok {
+            Tok::Str(b) => b.clone(),
+            diger => panic!("dize bekleniyordu, {diger:?} bulundu"),
+        }
+    }
+
+    fn toks(src: &str) -> Vec<Tok> {
+        lex(src).unwrap().into_iter().map(|t| t.tok).collect()
+    }
+
+    #[test]
+    fn utf8_dize_bayt_uzunlugu() {
+        assert_eq!(str_of(r#""merhaba, dünya\n""#).len(), 16, "uzunluk karakter değil bayt sayısı olmalı");
+    }
+
+    #[test]
+    fn kacislar() {
+        assert_eq!(str_of(r#""a\n\t\\\"\0""#), b"a\n\t\\\"\0".to_vec());
+    }
+
+    #[test]
+    fn bilinmeyen_kacis() {
+        assert_eq!(lex(r#""\q""#).unwrap_err().code, "E0003");
+    }
+
+    #[test]
+    fn kapanmamis_dize_konumlu() {
+        let e = lex("\n  \"abc").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0002", Some(Span { line: 2, col: 3 })));
+    }
+
+    #[test]
+    fn satir_sonunda_kapanmayan_dize() {
+        let e = lex("\"abc\ndef\"").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0002", Some(Span { line: 1, col: 1 })), "dize satır sonunda bitemez");
+    }
+
+    #[test]
+    fn sayilar() {
+        assert_eq!(
+            toks("42 0x2A 0b101010 0xFFFFFFFFFFFFFFFF"),
+            vec![Tok::Int(42), Tok::Int(42), Tok::Int(42), Tok::Int(u64::MAX), Tok::Eof]
+        );
+    }
+
+    #[test]
+    fn tasan_sayi() {
+        assert_eq!(lex("18446744073709551616").unwrap_err().code, "E0004");
+        assert_eq!(lex("0x10000000000000000").unwrap_err().code, "E0004");
+        assert_eq!(toks("18446744073709551615"), vec![Tok::Int(u64::MAX), Tok::Eof]);
+    }
+
+    #[test]
+    fn gecersiz_rakam_teshis_verir() {
+        assert_eq!(lex("0b102").unwrap_err().code, "E0001");
+        assert_eq!(lex("12abc").unwrap_err().code, "E0001");
+        assert_eq!(lex("0x").unwrap_err().code, "E0005");
+    }
+
+    #[test]
+    fn yorum_ve_satir_sonu() {
+        assert_eq!(
+            toks("a // x\n\n\nb"),
+            vec![Tok::Ident("a".into()), Tok::Newline, Tok::Ident("b".into()), Tok::Eof]
+        );
+    }
+
+    #[test]
+    fn bastaki_satir_sonlari_atlanir() {
+        assert_eq!(toks("\n\n// y\n\na"), vec![Tok::Ident("a".into()), Tok::Eof]);
+    }
+
+    #[test]
+    fn operator_other_olur() {
+        assert!(toks("a + b").contains(&Tok::Other('+')), "`+` Other olmalı");
+    }
+
+    #[test]
+    fn noktalama_belirtecleri() {
+        assert_eq!(
+            toks("@x(){},="),
+            vec![
+                Tok::At, Tok::Ident("x".into()), Tok::LParen, Tok::RParen,
+                Tok::LBrace, Tok::RBrace, Tok::Comma, Tok::Eq, Tok::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn ascii_disi_tanimlayici_reddedilir() {
+        let e = lex("let dünya = 1").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0001", Some(Span { line: 1, col: 6 })), "ü karakteri 6. sütunda");
+    }
+
+    #[test]
+    fn sutun_karakter_sayar() {
+        // Dizenin içindeki `ü` iki bayttır ama tek sütundur.
+        let t = lex("\"ü\" x").unwrap();
+        assert_eq!(t[1].span, Span { line: 1, col: 5 });
+    }
+
+    #[test]
+    fn konumlar_satir_ve_sutun() {
+        let t = lex("a\n  bb").unwrap();
+        assert_eq!(t[0].span, Span { line: 1, col: 1 });
+        assert_eq!(t[2].span, Span { line: 2, col: 3 });
+    }
+
+    #[test]
+    fn crlf_satir_sonu_olur() {
+        assert_eq!(toks("a\r\nb"), vec![Tok::Ident("a".into()), Tok::Newline, Tok::Ident("b".into()), Tok::Eof]);
+    }
+}
