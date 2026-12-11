@@ -140,10 +140,17 @@ Tasarım §5'teki `items(p)` ayrı fonksiyon olmadı: kökün (`program`) çocuk
 |---|---|---|---|---|---|
 | 1 | [gorev-01.md](gorev-01.md) | lexer, AST, parser, `program(p)` ayrıştırma, `lower`'ın kalanları reddetmesi, `let ad[N]` | `erkin_syntax`, `erkin_core/lower.rs` (uygulama yolu) | — | ✅ ana dalda |
 | 2 | [gorev-02.md](gorev-02.md) | `MetaFn` eklemeleri, `call_limited`, `LoadedContract` alanları, `map`/`load`/`store` | `erkin_core/ir.rs`, `erkin_meta/{vm,host,contract,expand,load}.rs` | — | ✅ ana dalda |
-| 3 | [gorev-03.md](gorev-03.md) | `lower_contract` ve yükleyicide `program` kancası, `as` çekirdek kelimesi | `erkin_core/lower.rs` (kontrat yolu), `erkin_meta/load.rs` | 1, 2 | 2 |
-| 4 | [gorev-04.md](gorev-04.md) | düğüm ağacı, `run_program_hooks`, program kancası meta fonksiyonları, `expand_decl`, `parse_type` | `erkin_meta/{program,host,expand}.rs` | 1, 2 | 2 |
+| 3 | [gorev-03.md](gorev-03.md) | `lower_contract` ve yükleyicide `program` kancası, `as` çekirdek kelimesi | `erkin_core/lower.rs` (kontrat yolu), `erkin_meta/load.rs` | 1, 2 | ✅ ana dalda |
+| 4 | [gorev-04.md](gorev-04.md) | düğüm ağacı, `run_program_hooks`, program kancası meta fonksiyonları, `expand_decl`, `parse_type` | `erkin_meta/{program,host,expand}.rs` | 1, 2 | ✅ ana dalda |
 | 5 | [gorev-05.md](gorev-05.md) | uncle entegrasyonu, e2e projeleri, `docs/spec.md` | `uncle`, `tests/m4/`, `docs` | 3, 4 | 3 |
 
 Dalga 1'de Görev 1 ve 2 farklı crate'lere dokunur; Görev 2 yalnız mevcut AST'i kullanır. Dalga 2'de Görev 3 ve 4 `erkin_meta`'da farklı dosyalardadır (`load.rs` ↔ `program.rs`/`host.rs`/`expand.rs`).
 
 **Dalga 1'den not (PM):** `Cursor::expect_symbol("=")` artık çalışır (`=` ayrı belirteç `Tok::Eq`'dur). Uygulama yolunun `lower` kuralları kontrat kodunda da geçerli (ortak `lower_fn`).
+
+**Dalga 2'den not (PM) — düğüm ağacı sözleşmesine eklenenler** (Görev 4'ün kararları; M4-2 bunlara dayanır):
+- Adı olan her düğüm (`let`, `param`, `fn`, `call`, `name`, `field` …) `name_eq`'te, ad bekleyen kurucularda ve `map_*` anahtarında adıyla kullanılır.
+- `is(0, ..)` 0 döner; düğüm olmayan tutamaç E0050.
+- `set_type(static, T)` boyutu kaldırır (`static`'te boyut ile türden tam biri olur).
+- Program kancasının `new_name`/`new_label` ürettiği adlar `$<kontrat>$p…` önekini alır.
+- Kurucuyla yapılan öğe geçici konumla doğar, `replace` edildiği düğümün konumunu alır; yerleştirilen düğüm her seferinde derin kopyalanır.
