@@ -26,6 +26,16 @@ impl Layer {
             _ => None,
         }
     }
+
+    /// `parse`'ın tersi: config ve teşhislerde görünen ad.
+    pub fn name(self) -> &'static str {
+        match self {
+            Layer::Metal => "metal",
+            Layer::Sys => "sys",
+            Layer::App => "app",
+            Layer::Script => "script",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

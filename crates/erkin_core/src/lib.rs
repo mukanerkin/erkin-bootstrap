@@ -2,3 +2,5 @@
 //! AST'den IR'a indirme.
 
 pub mod config;
+pub mod ir;
+pub mod lower;
