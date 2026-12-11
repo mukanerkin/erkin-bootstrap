@@ -77,6 +77,15 @@ pub fn not_in_core_yet(word: &str, span: Span) -> Diagnostic {
     at("E0006", format!("`{word}` çekirdekte yok; bir kontrat gerektirir"), span)
 }
 
+/// Sahipsiz kelime: çekirdekte yok ve hiçbir kontrat sahiplenmiyor.
+pub fn no_contract_for(word: &str, span: Span) -> Diagnostic {
+    at(
+        "E0006",
+        format!("`{word}` sözdizimini tanıyan bir kontrat yok; config.erkin'deki `contracts` listesine eklemeyi unuttun mu?"),
+        span,
+    )
+}
+
 pub fn unknown_name(name: &str, span: Span) -> Diagnostic {
     at("E0007", format!("tanımsız ad: `{name}`"), span)
 }
@@ -169,6 +178,50 @@ pub fn static_size_zero(name: &str, span: Span) -> Diagnostic {
     at("E0039", format!("`static {name}` boyutu sıfır olamaz"), span)
 }
 
+/// `what`: `meta.`, `base.` ya da `contract`.
+pub fn outside_contract(what: &str, span: Span) -> Diagnostic {
+    at("E0040", format!("`{what}` yalnız kontrat dosyasında anlamlıdır"), span)
+}
+
+pub fn core_word_owned(word: &str, span: Span) -> Diagnostic {
+    at("E0043", format!("`{word}` çekirdek kelimesidir; bir kontrat onu sahiplenemez"), span)
+}
+
+pub fn word_owned_twice(word: &str, first: &str, second: &str, span: Span) -> Diagnostic {
+    at("E0044", format!("`{word}` kelimesini iki kontrat sahipleniyor: `{first}` ve `{second}`"), span)
+}
+
+/// `searched`: aranan yolların tamamı, aranma sırasıyla.
+pub fn contract_not_found(name: &str, searched: &[String], span: Span) -> Diagnostic {
+    at("E0046", format!("kontrat bulunamadı: `{name}`; aranan yollar: {}", searched.join(", ")), span)
+}
+
+pub fn extends_not_found(contract: &str, target: &str, searched: &[String], span: Span) -> Diagnostic {
+    at(
+        "E0047",
+        format!("`{contract}` kontratının `extends` hedefi bulunamadı: `{target}`; aranan yollar: {}", searched.join(", ")),
+        span,
+    )
+}
+
+pub fn self_uses(name: &str, span: Span) -> Diagnostic {
+    at("E0048", format!("`{name}` kontratı kendini `uses` ile kullanıyor"), span)
+}
+
+/// `chain`: döngüyü oluşturan kontrat adları, ilk ad sonda tekrarlanmış (`a → b → a`).
+pub fn uses_cycle(chain: &[String], span: Span) -> Diagnostic {
+    at("E0049", format!("`uses` döngüsü: {}", chain.join(" → ")), span)
+}
+
+/// Meta çağrısına yanlış türde tutamaç geldi. Çağrı kaynağı bilinmiyorsa `span` boş olur.
+pub fn bad_handle(contract: &str, func: &str, expected: &str, span: Option<Span>) -> Diagnostic {
+    Diagnostic {
+        code: "E0050",
+        message: format!("`{contract}` kontratında `meta.{func}`: {expected} bekleniyordu"),
+        span,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +273,15 @@ mod tests {
             (raw_byte_range(300, s).code, "E0037"),
             (bad_clobber("rsp", s).code, "E0038"),
             (static_size_zero("buf", s).code, "E0039"),
+            (outside_contract("meta", s).code, "E0040"),
+            (core_word_owned("if", s).code, "E0043"),
+            (word_owned_twice("for", "a", "b", s).code, "E0044"),
+            (contract_not_found("for", &["a".to_string()], s).code, "E0046"),
+            (extends_not_found("for", "x", &["a".to_string()], s).code, "E0047"),
+            (self_uses("for", s).code, "E0048"),
+            (uses_cycle(&["a".to_string(), "b".to_string(), "a".to_string()], s).code, "E0049"),
+            (bad_handle("for", "parse_expr", "ifade", Some(s)).code, "E0050"),
+            (no_contract_for("while", s).code, "E0006"),
         ];
         for (kod, beklenen) in kodlar {
             assert_eq!(kod, beklenen, "kurucu yanlış kod döndürdü");
@@ -236,5 +298,10 @@ mod tests {
         assert!(unknown_label("top", s).message.contains("top"));
         assert!(raw_byte_range(300, s).message.contains("300"));
         assert!(bad_clobber("rsp", s).message.contains("rsp"));
+        assert!(no_contract_for("while", s).message.contains("contracts"), "ipucu `contracts` anmalı");
+        let yollar = ["src/contracts/x.erkin".to_string(), "~/.erkin/contracts/x.erkin".to_string()];
+        let m = contract_not_found("x", &yollar, s).message;
+        assert!(m.contains("src/contracts/x.erkin") && m.contains("~/.erkin/contracts/x.erkin"), "aranan yollar listelenmeli: {m}");
+        assert!(uses_cycle(&["a".to_string(), "b".to_string(), "a".to_string()], s).message.contains("a → b → a"));
     }
 }

@@ -8,6 +8,36 @@ pub struct Program {
     pub layers: Vec<(String, Span)>,
     pub statics: Vec<StaticDef>,
     pub functions: Vec<FnDef>,
+    /// Kontratlara devredilen biçimler: (kelimenin kaynak konumu, kontrat adı).
+    pub expansions: Vec<(Span, String)>,
+}
+
+/// Bir kontrat dosyası: `@katman` satırları ve tam bir `contract` bildirimi.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContractFile {
+    pub layers: Vec<(String, Span)>,
+    pub contract: ContractDef,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExtendsTarget {
+    Name(String),
+    Path(String),
+}
+
+/// `contract ad [extends ..] { keywords/uses/parse/lower/fn }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContractDef {
+    pub name: String,
+    pub extends: Option<(ExtendsTarget, Span)>,
+    pub keywords: Vec<(String, Span)>,
+    pub uses: Vec<(String, Span)>,
+    /// `FnDef.name == "parse"`, tek parametre.
+    pub parse_hook: Option<FnDef>,
+    /// `FnDef.name == "lower"`, tek parametre.
+    pub lower_hook: Option<FnDef>,
+    pub helpers: Vec<FnDef>,
+    pub span: Span,
 }
 
 /// `static ad[boyut]`: BSS'te `boyut` baytlık sıfırlı alan.
@@ -76,4 +106,6 @@ pub enum Expr {
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr>, span: Span },
     /// `&ad`
     AddrOf(String, Span),
+    /// `meta.ad(..)` / `base.ad(..)`; yalnız kontrat dosyasında. `ns`: "meta" | "base".
+    QualCall { ns: String, name: String, args: Vec<Expr>, span: Span },
 }

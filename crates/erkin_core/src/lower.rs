@@ -336,6 +336,9 @@ impl FnCx<'_> {
                 self.expr(rhs)?;
                 self.body.push(Inst::Bin(binop(*op)));
             }
+            // Kontrat çağrıları uygulama kodunda ayrıştırıcıda reddedilir; kontrat kodunu
+            // indirme M3 Görev 4'te gelir.
+            Expr::QualCall { ns, span, .. } => return Err(diag::outside_contract(&format!("{ns}."), *span)),
             Expr::AddrOf(name, span) => {
                 if self.g.statics.contains_key(name.as_str()) {
                     return Err(diag::static_is_address(name, *span));
