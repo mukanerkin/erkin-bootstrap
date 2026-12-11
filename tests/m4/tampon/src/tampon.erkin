@@ -1,0 +1,18 @@
+@metal
+
+// Her girişte tampon sıfırlı olmalı: ilk okuma 0 ise 21, değilse 100'ün katı eklenir.
+fn doldur() {
+    let b[32]
+    if b & 7 != 0 {
+        return 200
+    }
+    let ilk = load64(b) + load64(b + 8) + load64(b + 24)
+    store64(b, 5)
+    store8(b + 8, 7)
+    store64(b + 24, 9)
+    return ilk * 100 + load64(b) + load64(b + 8) + load64(b + 24)
+}
+
+fn main() {
+    return doldur() + doldur()
+}

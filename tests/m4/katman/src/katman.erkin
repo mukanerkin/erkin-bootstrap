@@ -1,0 +1,6 @@
+@sys
+
+// Config `app` (2) der; dosya `@sys` (1) olduğu için kanca 1 görmeli.
+fn main() {
+    return katman()
+}

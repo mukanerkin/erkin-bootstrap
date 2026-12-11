@@ -1,0 +1,12 @@
+@metal
+
+// `main`'in `return` ifadesini bir deyimle değiştirmeye çalışır (E0050).
+contract ifade_deyim {
+    program(p) {
+        let f = meta.child(p, 0)
+        let govde = meta.child(f, 1)
+        let ret = meta.child(govde, 0)
+        meta.replace(meta.child(ret, 0), meta.expr_stmt(meta.int(1)))
+        return 0
+    }
+}

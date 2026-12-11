@@ -1,0 +1,6 @@
+@metal
+
+// `/` ve `%` çekirdekte anlamsızdır; proje kontratı `div` onları udiv/urem yapar.
+fn main() {
+    return 100 / 7 + 100 % 7
+}

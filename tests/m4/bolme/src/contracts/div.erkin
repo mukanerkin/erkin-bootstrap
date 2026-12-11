@@ -1,0 +1,48 @@
+@metal
+
+// `a / b` → `udiv(a, b)`, `a % b` → `urem(a, b)`. Ağacı alttan üste gezer.
+contract div {
+    // Bağlam yığında 16 baytlık bir tamponda durur:
+    // [0] işleç → fonksiyon adı tablosu, [8] yapılan değişiklik sayısı.
+    program(p) {
+        let t[16]
+        let m = meta.map()
+        meta.map_set(m, "/", "udiv")
+        meta.map_set(m, "%", "urem")
+        store64(t, m)
+        store64(t + 8, 0)
+        walk(p, t)
+        return load64(t + 8)
+    }
+
+    // Önce çocuklar, sonra düğümün kendisi: iç içe bölmeler de çevrilir.
+    fn walk(h, t) {
+        let n = meta.child_count(h)
+        let i = 0
+        label top
+        if i < n {
+            walk(meta.child(h, i), t)
+            i = i + 1
+            goto top
+        }
+        // `replace`'ten sonra `h` yeni düğümü (call) gösterir; bu yüzden her çeviri döner.
+        if meta.is(h, "binary") {
+            if meta.op_eq(h, "/") {
+                return to_call(h, t, "/")
+            }
+            if meta.op_eq(h, "%") {
+                return to_call(h, t, "%")
+            }
+        }
+        return 0
+    }
+
+    fn to_call(h, t, op) {
+        let args = meta.list()
+        meta.list_push(args, meta.child(h, 0))
+        meta.list_push(args, meta.child(h, 1))
+        meta.replace(h, meta.call(meta.map_get(load64(t), op), args))
+        store64(t + 8, load64(t + 8) + 1)
+        return 0
+    }
+}

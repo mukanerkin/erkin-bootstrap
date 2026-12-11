@@ -142,7 +142,7 @@ Tasarım §5'teki `items(p)` ayrı fonksiyon olmadı: kökün (`program`) çocuk
 | 2 | [gorev-02.md](gorev-02.md) | `MetaFn` eklemeleri, `call_limited`, `LoadedContract` alanları, `map`/`load`/`store` | `erkin_core/ir.rs`, `erkin_meta/{vm,host,contract,expand,load}.rs` | — | ✅ ana dalda |
 | 3 | [gorev-03.md](gorev-03.md) | `lower_contract` ve yükleyicide `program` kancası, `as` çekirdek kelimesi | `erkin_core/lower.rs` (kontrat yolu), `erkin_meta/load.rs` | 1, 2 | ✅ ana dalda |
 | 4 | [gorev-04.md](gorev-04.md) | düğüm ağacı, `run_program_hooks`, program kancası meta fonksiyonları, `expand_decl`, `parse_type` | `erkin_meta/{program,host,expand}.rs` | 1, 2 | ✅ ana dalda |
-| 5 | [gorev-05.md](gorev-05.md) | uncle entegrasyonu, e2e projeleri, `docs/spec.md` | `uncle`, `tests/m4/`, `docs` | 3, 4 | 3 |
+| 5 | [gorev-05.md](gorev-05.md) | uncle entegrasyonu, e2e projeleri, `docs/spec.md` | `uncle`, `tests/m4/`, `docs` | 3, 4 | ✅ M4-1 tamam |
 
 Dalga 1'de Görev 1 ve 2 farklı crate'lere dokunur; Görev 2 yalnız mevcut AST'i kullanır. Dalga 2'de Görev 3 ve 4 `erkin_meta`'da farklı dosyalardadır (`load.rs` ↔ `program.rs`/`host.rs`/`expand.rs`).
 

@@ -1,0 +1,13 @@
+@metal
+
+// `meta.is` yalnız program kancasında vardır; deyim genişletmesinde E0045.
+contract genislet_is {
+    keywords [bak]
+
+    lower(form) {
+        if meta.is(meta.list_get(form, 0), "int") {
+            return meta.block()
+        }
+        return meta.block()
+    }
+}
