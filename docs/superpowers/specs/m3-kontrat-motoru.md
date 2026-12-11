@@ -1,6 +1,6 @@
 # M3 — Kontrat motoru — tasarım
 
-Tarih: 2026-12-11 · Durum: taslak, kullanıcı onayı bekliyor
+Tarih: 2026-12-11 · Durum: **kullanıcı tarafından onaylandı** (2026-12-11)
 
 Üst belge: [uncle-design/04-kontrat-modeli.md](uncle-design/04-kontrat-modeli.md) (§4).
 Bu belge §4'ü M3 için somutlaştırır; §4 ile çelişirse §4 kazanır, çelişki buraya
