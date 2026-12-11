@@ -38,15 +38,8 @@ impl Reg {
     }
 }
 
-/// İşlenen genişliği. Not: `erkin_core::ir::Width` (Görev 2) birleşince bu
-/// geçici tanım kaldırılıp tek tanıma inilecek.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Width {
-    W8,
-    W16,
-    W32,
-    W64,
-}
+/// İşlenen genişliği: tek tanım çekirdek IR'dadır.
+pub use erkin_core::ir::Width;
 
 /// `setcc` koşulları (düşük bayt: 0F 90+cc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
