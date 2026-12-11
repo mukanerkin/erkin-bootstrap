@@ -44,10 +44,59 @@ impl FormHost for NoForms {
     }
 }
 
-/// Ayrıştırıcının `FormHost` yöntemlerine açtığı imleç. Görev 2'de doldurulur.
+/// Ayrıştırıcının `FormHost::expand`'a açtığı imleç: kelimeden sonrasını okur.
 pub struct Cursor<'a> {
-    #[allow(dead_code)] // Görev 2'de kullanılır
     p: &'a mut Parser,
+}
+
+impl Cursor<'_> {
+    pub fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
+        self.p.expr()
+    }
+
+    /// `{ ... }`: iç biçimler aynı host ile açılır (iç içe genişletme).
+    pub fn parse_block(&mut self) -> Result<Vec<Stmt>, Diagnostic> {
+        self.p.block()
+    }
+
+    pub fn parse_ident(&mut self) -> Result<(String, Span), Diagnostic> {
+        self.p.name("ad")
+    }
+
+    pub fn expect_word(&mut self, w: &str) -> Result<(), Diagnostic> {
+        if matches!(self.p.peek(), Tok::Ident(n) if n == w) {
+            self.p.bump();
+            Ok(())
+        } else {
+            Err(self.p.expected_here(&format!("`{w}`")))
+        }
+    }
+
+    /// `Op(s)` bekler.
+    pub fn expect_symbol(&mut self, s: &str) -> Result<(), Diagnostic> {
+        if matches!(self.p.peek(), Tok::Op(o) if *o == s) {
+            self.p.bump();
+            Ok(())
+        } else {
+            Err(self.p.expected_here(&format!("`{s}`")))
+        }
+    }
+
+    /// Tüketmeden: sıradaki belirteç bu kelime mi?
+    pub fn peek_word(&self, w: &str) -> bool {
+        matches!(self.p.peek(), Tok::Ident(n) if n == w)
+    }
+
+    /// Bu ad, açılmakta olan fonksiyonda **şimdiye kadar** parametre ya da `let` olarak
+    /// bildirildi mi? Genişletmeden dönen `let`'ler de sayılır.
+    pub fn declared(&self, name: &str) -> bool {
+        self.p.declared.iter().any(|d| d == name)
+    }
+
+    /// Sıradaki belirtecin konumu.
+    pub fn span(&self) -> Span {
+        self.p.span()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -62,10 +111,9 @@ struct Parser {
     toks: Vec<Token>,
     pos: usize,
     mode: Mode,
-    /// Bu ayrıştırma boyunca ömrü süren host. `Cursor` üzerinden iç içe genişletme,
-    /// host'un kendi `expand` çağrısı sürerken yeniden çağrılmasını gerektirir; bu yüzden
-    /// ham gösterici tutulur (bkz. `Parser::host`).
-    #[allow(dead_code)] // Görev 2'de kullanılır
+    /// Bu ayrıştırma boyunca yaşayan host. `Cursor::parse_block` ile iç içe genişletme,
+    /// host'un kendi `expand` çağrısı sürerken yeniden `owns`/`expand` çağrılmasını
+    /// gerektirir; güvenli bir ödünçle ifade edilemediği için ham gösterici tutulur.
     host: *mut dyn FormHost,
     expansions: Vec<(Span, String)>,
     /// Açılmakta olan fonksiyonda şimdiye kadar bildirilen adlar.
@@ -139,6 +187,28 @@ impl Parser {
             // `meta.`/`base.` ve `expect_symbol("..")` içindir.
             Tok::Op(o @ ("." | "..")) => diag::not_in_core_yet(o, self.span()),
             t => diag::expected(what, &diag::describe(t), self.span()),
+        }
+    }
+
+    /// Her zaman `E0005` (yalnız çekirdek dışı noktalama adıyla `E0006`).
+    fn expected_here(&self, what: &str) -> Diagnostic {
+        match self.peek() {
+            Tok::Other(c) => diag::not_in_core_yet(&c.to_string(), self.span()),
+            t => diag::expected(what, &diag::describe(t), self.span()),
+        }
+    }
+
+    /// Kelime tablosundaki kelimeyi sahiplenen kontratın adı.
+    fn owner(&self, word: &str) -> Option<String> {
+        // SAFETY: `host` ayrıştırma boyunca geçerlidir; `owns` yalnız okur.
+        unsafe { (*self.host).owns(word) }
+    }
+
+    /// Kelime tablosundaki ad `let`/`fn`/`static` adı olamaz.
+    fn not_a_form(&self, name: &str, span: Span) -> Result<(), Diagnostic> {
+        match self.owner(name) {
+            Some(_) => Err(diag::duplicate_name(name, span)),
+            None => Ok(()),
         }
     }
 
@@ -301,7 +371,8 @@ impl Parser {
 
     fn function(&mut self) -> Result<FnDef, Diagnostic> {
         let span = self.bump().span; // `fn`
-        let (name, _) = self.name("fonksiyon adı")?;
+        let (name, name_span) = self.name("fonksiyon adı")?;
+        self.not_a_form(&name, name_span)?;
         self.function_rest(name, span)
     }
 
@@ -328,7 +399,8 @@ impl Parser {
     /// `static ad[boyut]`: boyut bir tamsayı literalidir; sıfır denetimi indirmede.
     fn static_def(&mut self) -> Result<StaticDef, Diagnostic> {
         let span = self.bump().span; // `static`
-        let (name, _) = self.name("static adı")?;
+        let (name, name_span) = self.name("static adı")?;
+        self.not_a_form(&name, name_span)?;
         self.expect(Tok::LBracket, "`[`")?;
         let size = match self.peek().clone() {
             Tok::Int(v) => {
@@ -354,7 +426,7 @@ impl Parser {
                 self.bump();
                 break;
             }
-            body.push(self.statement()?);
+            self.statement_into(&mut body)?;
             // Deyim satır sonu ya da `}` ile biter (`}` tüketilmez).
             match self.peek() {
                 Tok::Newline => {
@@ -365,6 +437,45 @@ impl Parser {
             }
         }
         Ok(body)
+    }
+
+    /// Bir deyim okur. Kelime tablosundaki bir kelimeyse ayrıştırma host'a devredilir ve
+    /// dönen deyimler yerinde eklenir.
+    fn statement_into(&mut self, out: &mut Vec<Stmt>) -> Result<(), Diagnostic> {
+        if let Tok::Ident(w) = self.peek().clone() {
+            if !KEYWORDS.contains(&w.as_str()) {
+                if let Some(owner) = self.owner(&w) {
+                    let at = self.bump().span;
+                    self.expansions.push((at, owner));
+                    // SAFETY: bkz. `Parser::host`. `expand` sürerken `Cursor` aracılığıyla
+                    // aynı host'a yeniden girilebilir (iç içe biçimler); host bunu
+                    // karşılamak zorundadır.
+                    let host = unsafe { &mut *self.host };
+                    let stmts = host.expand(&w, at, &mut Cursor { p: self })?;
+                    self.declare_all(&stmts);
+                    out.extend(stmts);
+                    return Ok(());
+                }
+            }
+        }
+        out.push(self.statement()?);
+        Ok(())
+    }
+
+    /// Genişletmeden dönen deyimlerdeki `let`'leri (iç bloklar dahil) bildirilmiş sayar.
+    fn declare_all(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            match s {
+                Stmt::Let { name, .. } => self.declared.push(name.clone()),
+                Stmt::If { then, els, .. } => {
+                    self.declare_all(then);
+                    if let Some(e) = els {
+                        self.declare_all(e);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// `if ifade { .. } [else { .. } | else if ..]`; `else` kapanan `}` ile aynı satırda.
@@ -433,9 +544,11 @@ impl Parser {
         match self.peek().clone() {
             Tok::Ident(w) if w == "let" => {
                 self.bump();
-                let (name, _) = self.name("ad")?;
+                let (name, name_span) = self.name("ad")?;
+                self.not_a_form(&name, name_span)?;
                 self.expect(Tok::Eq, "`=`")?;
                 let value = self.expr()?;
+                self.declared.push(name.clone());
                 Ok(Stmt::Let { name, value, span })
             }
             Tok::Ident(w) if w == "return" => {
@@ -463,8 +576,9 @@ impl Parser {
                 Tok::LParen | Tok::Op(_) | Tok::Newline | Tok::RBrace | Tok::Eof => Ok(Stmt::Expr(self.expr()?)),
                 // `while x {`, `if c {` gibi: ad bir ifadeye değil, bilinmeyen bir
                 // deyim kelimesine benziyor.
-                Tok::Other(c) => Err(diag::not_in_core_yet(&c.to_string(), self.toks[self.pos + 1].span)),
-                _ => Err(diag::not_in_core_yet(&w, span)),
+                // Kelimeyi sahiplenen kontrat yok: config'e eklenmemiş olabilir.
+                Tok::Other(_) => Err(diag::no_contract_for(&w, span)),
+                _ => Err(diag::no_contract_for(&w, span)),
             },
             _ => Ok(Stmt::Expr(self.expr()?)),
         }
@@ -979,5 +1093,159 @@ mod tests {
     fn kontrat_yabanci_nitelik() {
         let e = kontrat("contract a {\n lower(f) {\n  foo.bar(1)\n }\n}").unwrap_err();
         assert_eq!(e.code, "E0006");
+    }
+
+    // ---- M3 Görev 2: devretme, Cursor, declared ----
+
+    /// Sahte host: `while c { B }` → `if c { B }`; `probe x` → `declared(x)`'i kaydeder;
+    /// `mk` → `let i = 0` döndürür; `mkif` → `if 1 { let k = 0 }` döndürür;
+    /// `rng` → `a..b` aralığını okur.
+    #[derive(Default)]
+    struct SahteHost {
+        probe: Vec<bool>,
+    }
+
+    impl FormHost for SahteHost {
+        fn owns(&self, word: &str) -> Option<String> {
+            ["while", "probe", "mk", "mkif", "rng"].contains(&word).then(|| word.to_string())
+        }
+
+        fn expand(&mut self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+            let z = Expr::Int(0, at);
+            match word {
+                "while" => {
+                    let cond = cur.parse_expr()?;
+                    let then = cur.parse_block()?;
+                    Ok(vec![Stmt::If { cond, then, els: None, span: at }])
+                }
+                "probe" => {
+                    let (n, _) = cur.parse_ident()?;
+                    self.probe.push(cur.declared(&n));
+                    Ok(vec![])
+                }
+                "mk" => Ok(vec![Stmt::Let { name: "i".into(), value: z, span: at }]),
+                "mkif" => Ok(vec![Stmt::If {
+                    cond: Expr::Int(1, at),
+                    then: vec![Stmt::Let { name: "k".into(), value: z, span: at }],
+                    els: None,
+                    span: at,
+                }]),
+                "rng" => {
+                    cur.parse_expr()?;
+                    cur.expect_symbol("..")?;
+                    cur.parse_expr()?;
+                    Ok(vec![])
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn sahipsiz_while_ipuclu() {
+        let e = parse("fn main() {\n while 1 { }\n}").unwrap_err();
+        assert_eq!(e.code, "E0006");
+        assert!(e.message.contains("contracts"), "ipucu `contracts` anmalı: {}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(2));
+    }
+
+    #[test]
+    fn devretme_yerinde_acar() {
+        let p = parse_with("fn main() {\n let a = 1\n while a { a = 2 }\n return a\n}", &mut SahteHost::default()).unwrap();
+        let b = &p.functions[0].body;
+        assert_eq!(b.len(), 3, "let, if, return sırasını korumalı: {b:?}");
+        assert!(matches!(&b[0], Stmt::Let { .. }));
+        let Stmt::If { cond, then, .. } = &b[1] else { panic!("if bekleniyordu: {:?}", b[1]) };
+        assert_eq!(show(cond), "a");
+        assert!(matches!(&then[0], Stmt::Assign { name, .. } if name == "a"));
+        assert!(matches!(&b[2], Stmt::Return { .. }));
+    }
+
+    #[test]
+    fn ic_ice_devretme() {
+        let p = parse_with("fn main() {\n while a {\n  while b { return 1 }\n }\n}", &mut SahteHost::default()).unwrap();
+        let Stmt::If { then, .. } = &p.functions[0].body[0] else { panic!("dış if bekleniyordu") };
+        let Stmt::If { cond, then: ic, .. } = &then[0] else { panic!("iç if bekleniyordu: {:?}", then[0]) };
+        assert_eq!(show(cond), "b");
+        assert!(matches!(&ic[0], Stmt::Return { .. }));
+        assert_eq!(p.expansions.len(), 2, "iki genişletme kaydedilmeli");
+    }
+
+    #[test]
+    fn expansions_kaydi() {
+        let p = parse_with("fn main() {\n return 0\n}\nfn g() {\n  while 1 { }\n}", &mut SahteHost::default()).unwrap();
+        assert_eq!(p.expansions, vec![(Span { line: 5, col: 3 }, "while".to_string())]);
+    }
+
+    #[test]
+    fn declared_parametre_ve_let() {
+        let mut h = SahteHost::default();
+        parse_with("fn f(x) {\n probe x\n probe y\n let y = 1\n probe y\n}", &mut h).unwrap();
+        assert_eq!(h.probe, vec![true, false, true], "x parametre, y `let`ten sonra bildirilmiş olmalı");
+    }
+
+    #[test]
+    fn declared_baska_fonksiyonda_sifirlanir() {
+        let mut h = SahteHost::default();
+        parse_with("fn f() {\n let y = 1\n}\nfn g() {\n probe y\n}", &mut h).unwrap();
+        assert_eq!(h.probe, vec![false], "bildirimler fonksiyona özeldir");
+    }
+
+    #[test]
+    fn declared_genisletmeden_donen_let() {
+        let mut h = SahteHost::default();
+        parse_with("fn main() {\n probe i\n mk\n probe i\n probe k\n mkif\n probe k\n}", &mut h).unwrap();
+        assert_eq!(h.probe, vec![false, true, false, true], "genişletmeden dönen let (if gövdesindekiler dahil) görünmeli");
+    }
+
+    #[test]
+    fn kelime_tablosundaki_ad_let_olamaz() {
+        let e = parse_with("fn main() {\n let while = 1\n}", &mut SahteHost::default()).unwrap_err();
+        assert_eq!(e.code, "E0008");
+        assert_eq!(parse_with("fn while() { }", &mut SahteHost::default()).unwrap_err().code, "E0008");
+        assert_eq!(parse_with("static while[4]\nfn main() { }", &mut SahteHost::default()).unwrap_err().code, "E0008");
+        // Host sahiplenmiyorsa `while` sıradan bir addır.
+        assert!(parse("fn main() {\n let while = 1\n}").is_ok());
+    }
+
+    #[test]
+    fn expect_symbol_iki_nokta() {
+        parse_with("fn main() {\n rng 0..10\n}", &mut SahteHost::default()).unwrap();
+        let e = parse_with("fn main() {\n rng 0 10\n}", &mut SahteHost::default()).unwrap_err();
+        assert_eq!(e.code, "E0005");
+        assert!(e.message.contains(".."), "mesaj `..` içermeli: {}", e.message);
+    }
+
+    /// `cur` yöntemlerinin toplu denemesi: expect_word, peek_word, span.
+    struct KelimeHost;
+
+    impl FormHost for KelimeHost {
+        fn owns(&self, w: &str) -> Option<String> {
+            (w == "for").then(|| "for".to_string())
+        }
+
+        fn expand(&mut self, _w: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+            cur.parse_ident()?;
+            assert_eq!(cur.span(), Span { line: 2, col: 8 }, "span sıradaki belirteci göstermeli");
+            assert!(!cur.peek_word("zzz"), "peek_word tüketmemeli ve yanlış kelimede false vermeli");
+            cur.expect_word("in")?;
+            cur.parse_expr()?;
+            Ok(vec![Stmt::Expr(Expr::Int(7, at))])
+        }
+    }
+
+    #[test]
+    fn cursor_kelime_yontemleri() {
+        let p = parse_with("fn main() {\n for i in 3\n}", &mut KelimeHost).unwrap();
+        assert!(matches!(&p.functions[0].body[0], Stmt::Expr(Expr::Int(7, _))));
+        assert_eq!(parse_with("fn main() {\n for i out 3\n}", &mut KelimeHost).unwrap_err().code, "E0005");
+    }
+
+    #[test]
+    fn kontrat_dosyasinda_devretme() {
+        // `uses [while]`: kontrat gövdesinde `while` host ile açılır.
+        let f = parse_contract("contract a {\n lower(f) {\n  while 1 { return 0 }\n }\n}", &mut SahteHost::default()).unwrap();
+        let l = f.contract.lower_hook.unwrap();
+        assert!(matches!(&l.body[0], Stmt::If { .. }), "while açılmış olmalı: {:?}", l.body);
     }
 }

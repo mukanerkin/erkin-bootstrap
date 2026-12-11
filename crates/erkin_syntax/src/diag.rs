@@ -134,10 +134,6 @@ pub fn run_takes_no_to() -> Diagnostic {
     bare("E0021", "`run` çıktı dizini almaz; `to` kullanılamaz".to_string())
 }
 
-pub fn contracts_not_yet(span: Span) -> Diagnostic {
-    at("E0022", "kontrat motoru M3'te gelecek; `contracts` boş olmalı".to_string(), span)
-}
-
 pub fn io(path: &str, err: impl std::fmt::Display) -> Diagnostic {
     bare("E0030", format!("`{path}` okunamadı/yazılamadı: {err}"))
 }
@@ -262,7 +258,6 @@ mod tests {
             (too_many_syscall_args(7, s).code, "E0014"),
             (config_unknown_key("arch", s).code, "E0020"),
             (config_bad_value("target", "arm64", s).code, "E0021"),
-            (contracts_not_yet(s).code, "E0022"),
             (io("a", "yok").code, "E0030"),
             (project_entry_missing("a/src/a.erkin").code, "E0031"),
             (invalid_project_name("A b").code, "E0032"),
