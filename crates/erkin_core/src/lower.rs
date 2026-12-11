@@ -12,6 +12,10 @@ const BUILTINS: [&str; 2] = ["syscall", "len"];
 
 pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     check_layers(prog, cfg)?;
+    // Geçici (Görev 4'e kadar): `static` henüz indirilmez; sessizce yok sayılmaz.
+    if let Some(s) = prog.statics.first() {
+        return Err(diag::not_in_core_yet("static", s.span));
+    }
 
     // Önce bütün fonksiyon adlarını topla: çağrılar ileriye de bakabilir.
     let mut funcs: HashMap<&str, (FuncId, usize)> = HashMap::new();
@@ -31,7 +35,7 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     for f in &prog.functions {
         functions.push(lower_fn(f, &funcs, &mut strings)?);
     }
-    Ok(Module { functions, strings, main })
+    Ok(Module { functions, strings, statics: vec![], main, uses_args: false })
 }
 
 /// `cfg.layer ≥ kaynaktaki en yüksek @katman` kuralı.
@@ -80,6 +84,7 @@ fn lower_fn(
         name: f.name.clone(),
         params: f.params.len() as u32,
         locals: cx.locals.len() as u32,
+        labels: 0,
         body: cx.body,
     })
 }
@@ -115,6 +120,11 @@ impl FnCx<'_> {
                 self.expr(e)?;
                 self.body.push(Inst::Drop);
             }
+            // Geçici kollar (Görev 4'e kadar): sessizce yok sayılmaz.
+            Stmt::If { span, .. } => return Err(diag::not_in_core_yet("if", *span)),
+            Stmt::Label { span, .. } => return Err(diag::not_in_core_yet("label", *span)),
+            Stmt::Goto { span, .. } => return Err(diag::not_in_core_yet("goto", *span)),
+            Stmt::Raw { span, .. } => return Err(diag::not_in_core_yet("raw", *span)),
         }
         Ok(())
     }
@@ -136,6 +146,10 @@ impl FnCx<'_> {
                 }
             }
             Expr::Call { name, args, span } => self.call(name, args, *span)?,
+            // Geçici kollar (Görev 4'e kadar).
+            Expr::Unary { span, .. } => return Err(diag::not_in_core_yet("tekli işleç", *span)),
+            Expr::Binary { span, .. } => return Err(diag::not_in_core_yet("ikili işleç", *span)),
+            Expr::AddrOf(_, span) => return Err(diag::not_in_core_yet("&", *span)),
         }
         Ok(())
     }
@@ -221,6 +235,28 @@ mod tests {
                 Inst::Return,
             ]
         );
+    }
+
+    #[test]
+    fn if_henuz_indirilmez() {
+        let e = lower_src("fn main() { if 1 { } }").unwrap_err();
+        assert_eq!(e.code, "E0006");
+        assert!(e.message.contains("if"), "mesaj `if` içermeli: {}", e.message);
+    }
+
+    #[test]
+    fn yeni_yapilar_henuz_indirilmez() {
+        for src in [
+            "fn main() { return 1 + 2 }",
+            "fn main() { return -1 }",
+            "fn main() { let x = 1\n return &x }",
+            "fn main() {\nlabel a\n}",
+            "fn main() {\ngoto a\n}",
+            "fn main() { raw [0x90] clobbers [] }",
+            "static b[4]\nfn main() { }",
+        ] {
+            assert_eq!(code_of(src), "E0006", "{src}");
+        }
     }
 
     #[test]
