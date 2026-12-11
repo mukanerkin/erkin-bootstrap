@@ -1,8 +1,9 @@
 //! ELF64 yazıcı (W^X).
 //!
-//! Çıktı: ELF başlığı + iki program başlığı + metin (ilk sayfada), ardından
+//! Çıktı: ELF başlığı + 3 program başlığı yuvası + metin (ilk sayfada), ardından
 //! sayfa sınırına hizalı rodata. Section header yoktur. Metin segmenti `R|X`,
-//! rodata segmenti `R`; hiçbir segment yazılabilir değildir.
+//! rodata segmenti `R`; BSS varsa üçüncü segment `R|W` (dosyada yer tutmaz).
+//! Hiçbir segment hem yazılabilir hem çalıştırılabilir değildir (W^X).
 
 /// Programın yükleneceği taban sanal adres.
 pub const BASE: u64 = 0x400000;
@@ -10,18 +11,23 @@ pub const BASE: u64 = 0x400000;
 const PAGE: u64 = 0x1000;
 const EHDR_SIZE: u64 = 64;
 const PHDR_SIZE: u64 = 56;
-const PHNUM: u64 = 2;
-/// Başlıkların toplam boyutu; metin hemen ardından başlar.
-const HEADERS_SIZE: u64 = EHDR_SIZE + PHDR_SIZE * PHNUM;
+/// Program başlığı yuvası sayısı. Metnin başlangıç adresi BSS'e bağlı olmasın
+/// diye (`layout` BSS boyutunu bilmez) her zaman 3 yuva ayrılır; BSS yoksa
+/// üçüncü yuva sıfır dolgudur ve `e_phnum` 2 olur.
+const PHSLOTS: u64 = 3;
+/// Başlıkların toplam boyutu (0xE8); metin hemen ardından başlar.
+const HEADERS_SIZE: u64 = EHDR_SIZE + PHDR_SIZE * PHSLOTS;
 
 const PT_LOAD: u32 = 1;
 const PF_X: u32 = 1;
+const PF_W: u32 = 2;
 const PF_R: u32 = 4;
 
-/// Metin ve rodata'nın sanal adresleri.
+/// Metin, rodata ve BSS'in sanal adresleri.
 pub struct Layout {
     pub text_vaddr: u64,
     pub rodata_vaddr: u64,
+    pub bss_vaddr: u64,
 }
 
 /// Rodata'nın dosyadaki (= BASE'e göre bellekteki) ofseti.
@@ -31,27 +37,37 @@ fn rodata_offset(text_len: usize) -> u64 {
 
 /// Metin başlıklarla birlikte ilk sayfada başlar; rodata metnin bittiği
 /// yerden sonraki 0x1000 sınırına hizalanır (dosyada ve bellekte aynı ofset).
-pub fn layout(text_len: usize) -> Layout {
+/// BSS, rodatanın bittiği yerden sonraki 0x1000 sınırına yerleşir.
+pub fn layout(text_len: usize, rodata_len: usize) -> Layout {
+    let ro = rodata_offset(text_len);
     Layout {
         text_vaddr: BASE + HEADERS_SIZE,
-        rodata_vaddr: BASE + rodata_offset(text_len),
+        rodata_vaddr: BASE + ro,
+        bss_vaddr: BASE + bss_offset(ro, rodata_len),
     }
 }
 
-fn phdr(out: &mut Vec<u8>, flags: u32, offset: u64, size: u64) {
+fn bss_offset(ro_off: u64, rodata_len: usize) -> u64 {
+    (ro_off + rodata_len as u64).div_ceil(PAGE) * PAGE
+}
+
+/// Program başlığı; `filesz` dosyadaki, `memsz` bellekteki boyuttur.
+fn phdr(out: &mut Vec<u8>, flags: u32, offset: u64, filesz: u64, memsz: u64) {
     out.extend_from_slice(&PT_LOAD.to_le_bytes());
     out.extend_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(&offset.to_le_bytes());
     out.extend_from_slice(&(BASE + offset).to_le_bytes()); // p_vaddr
     out.extend_from_slice(&(BASE + offset).to_le_bytes()); // p_paddr
-    out.extend_from_slice(&size.to_le_bytes()); // p_filesz
-    out.extend_from_slice(&size.to_le_bytes()); // p_memsz
+    out.extend_from_slice(&filesz.to_le_bytes()); // p_filesz
+    out.extend_from_slice(&memsz.to_le_bytes()); // p_memsz
     out.extend_from_slice(&PAGE.to_le_bytes()); // p_align
 }
 
 /// Çalıştırılabilir ELF64 imgesini üretir. `entry` sanal giriş adresidir.
-pub fn write_elf(text: &[u8], rodata: &[u8], entry: u64) -> Vec<u8> {
+/// `bss_len > 0` ise dosyada yer tutmayan, sıfırlı `R|W` bir segment eklenir.
+pub fn write_elf(text: &[u8], rodata: &[u8], bss_len: u64, entry: u64) -> Vec<u8> {
     let ro_off = rodata_offset(text.len());
+    let phnum: u64 = if bss_len > 0 { 3 } else { 2 };
     let mut out = Vec::with_capacity(ro_off as usize + rodata.len());
 
     // ELF başlığı
@@ -66,14 +82,21 @@ pub fn write_elf(text: &[u8], rodata: &[u8], entry: u64) -> Vec<u8> {
     out.extend_from_slice(&0u32.to_le_bytes()); // e_flags
     out.extend_from_slice(&(EHDR_SIZE as u16).to_le_bytes()); // e_ehsize
     out.extend_from_slice(&(PHDR_SIZE as u16).to_le_bytes()); // e_phentsize
-    out.extend_from_slice(&(PHNUM as u16).to_le_bytes()); // e_phnum
+    out.extend_from_slice(&(phnum as u16).to_le_bytes()); // e_phnum
     out.extend_from_slice(&0u16.to_le_bytes()); // e_shentsize
     out.extend_from_slice(&0u16.to_le_bytes()); // e_shnum
     out.extend_from_slice(&0u16.to_le_bytes()); // e_shstrndx
 
     // Program başlıkları: metin (R|X, başlıkları da kapsar), rodata (R).
-    phdr(&mut out, PF_R | PF_X, 0, HEADERS_SIZE + text.len() as u64);
-    phdr(&mut out, PF_R, ro_off, rodata.len() as u64);
+    let text_size = HEADERS_SIZE + text.len() as u64;
+    phdr(&mut out, PF_R | PF_X, 0, text_size, text_size);
+    phdr(&mut out, PF_R, ro_off, rodata.len() as u64, rodata.len() as u64);
+    if bss_len > 0 {
+        // BSS: dosyada bayt yok (filesz 0), bellekte sıfırlı. p_offset, p_vaddr
+        // ile sayfa içinde uyumlu olsun diye vaddr − BASE alınır.
+        phdr(&mut out, PF_R | PF_W, bss_offset(ro_off, rodata.len()), 0, bss_len);
+    }
+    out.resize(HEADERS_SIZE as usize, 0); // kullanılmayan program başlığı yuvaları
 
     out.extend_from_slice(text);
     out.resize(ro_off as usize, 0); // rodata'ya kadar sıfır dolgu
@@ -107,7 +130,7 @@ mod tests {
 
     #[test]
     fn elf_kimligi() {
-        let e = write_elf(&[0xC3], &[], BASE + 0xB0);
+        let e = write_elf(&[0xC3], &[], 0, BASE + 0xE8);
         assert_eq!(&e[0..4], [0x7F, 0x45, 0x4C, 0x46], "ELF sihirli baytları yanlış");
         assert_eq!(e[4], 2, "EI_CLASS 64 bit (2) olmalı");
         assert_eq!(e[5], 1, "EI_DATA küçük-uçlu (1) olmalı");
@@ -119,7 +142,7 @@ mod tests {
 
     #[test]
     fn iki_segment_wx_yok() {
-        let e = write_elf(&[0xC3; 10], b"abc\0", BASE + 0xB0);
+        let e = write_elf(&[0xC3; 10], b"abc\0", 0, BASE + 0xE8);
         assert_eq!(u16_at(&e, 56), 2, "tam iki program başlığı olmalı");
         let flags: Vec<u32> = (0..2).map(|i| u32_at(&e, phdr(&e, i) + 4)).collect();
         assert_eq!(flags, [5, 4], "bayraklar [R|X, R] olmalı");
@@ -133,7 +156,7 @@ mod tests {
     #[test]
     fn rodata_hizali() {
         let text = vec![0x90u8; 5000]; // ilk sayfayı aşan metin
-        let e = write_elf(&text, b"merhaba\0", BASE + 0xB0);
+        let e = write_elf(&text, b"merhaba\0", 0, BASE + 0xE8);
         let ph = phdr(&e, 1);
         let off = u64_at(&e, ph + 8);
         let vaddr = u64_at(&e, ph + 16);
@@ -147,27 +170,27 @@ mod tests {
 
     #[test]
     fn metin_basliklarla_ilk_sayfada() {
-        let e = write_elf(&[0xC3; 3], &[], BASE + 0xB0);
+        let e = write_elf(&[0xC3; 3], &[], 0, BASE + 0xE8);
         let ph = phdr(&e, 0);
         assert_eq!(u64_at(&e, ph + 8), 0, "metin segmenti dosya başından başlamalı");
         assert_eq!(u64_at(&e, ph + 16), BASE, "metin segmenti BASE'te başlamalı");
-        assert_eq!(u64_at(&e, ph + 32), 0xB0 + 3, "metin segmenti başlıkları da kapsamalı");
-        assert_eq!(&e[0xB0..0xB3], [0xC3; 3], "metin 0xB0 ofsetinde olmalı (64 + 2*56)");
+        assert_eq!(u64_at(&e, ph + 32), 0xE8 + 3, "metin segmenti başlıkları da kapsamalı");
+        assert_eq!(&e[0xE8..0xEB], [0xC3; 3], "metin 0xE8 ofsetinde olmalı (64 + 3*56)");
     }
 
     #[test]
     fn layout_adresleri() {
-        let l = layout(3);
-        assert_eq!(l.text_vaddr, BASE + 0xB0, "metin başlıklardan hemen sonra başlamalı");
+        let l = layout(3, 0);
+        assert_eq!(l.text_vaddr, BASE + 0xE8, "metin başlıklardan hemen sonra başlamalı");
         assert_eq!(l.rodata_vaddr, BASE + 0x1000, "küçük metinde rodata ikinci sayfada olmalı");
         // Tam sınır: başlık+metin = 0x1000 → rodata aynı sınırda, çakışma yok.
-        assert_eq!(layout(0x1000 - 0xB0).rodata_vaddr, BASE + 0x1000, "tam sınırda rodata 0x1000'de olmalı");
-        assert_eq!(layout(0x1000 - 0xB0 + 1).rodata_vaddr, BASE + 0x2000, "sınırı bir bayt aşınca sonraki sayfaya geçmeli");
+        assert_eq!(layout(0x1000 - 0xE8, 0).rodata_vaddr, BASE + 0x1000, "tam sınırda rodata 0x1000'de olmalı");
+        assert_eq!(layout(0x1000 - 0xE8 + 1, 0).rodata_vaddr, BASE + 0x2000, "sınırı bir bayt aşınca sonraki sayfaya geçmeli");
     }
 
     #[test]
     fn giris_adresi() {
-        let e = write_elf(&[0xC3], &[], 0x400123);
+        let e = write_elf(&[0xC3], &[], 0, 0x400123);
         assert_eq!(u64_at(&e, 24), 0x400123, "e_entry verilen giriş adresi olmalı");
     }
 
@@ -179,8 +202,8 @@ mod tests {
             0x48, 0xBF, 42, 0, 0, 0, 0, 0, 0, 0, // mov rdi, 42
             0x0F, 0x05, // syscall
         ];
-        let l = layout(text.len());
-        let elf = write_elf(&text, &[], l.text_vaddr);
+        let l = layout(text.len(), 0);
+        let elf = write_elf(&text, &[], 0, l.text_vaddr);
         let dir = std::env::temp_dir().join(format!("erkin_elf_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let yol = dir.join("exit42");
@@ -200,5 +223,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let durum = sonuc.expect("üretilen ELF çalıştırılamadı");
         assert_eq!(durum.code(), Some(42), "çıkış kodu 42 olmalı");
+    }
+
+    // ---- M2 Görev 3: BSS ----
+
+    #[test]
+    fn bss_yoksa_iki_segment() {
+        let e = write_elf(&[0xC3; 10], b"abc\0", 0, BASE + 0xE8);
+        assert_eq!(u16_at(&e, 56), 2, "bss_len == 0 iken tam iki program başlığı olmalı");
+    }
+
+    #[test]
+    fn bss_ucuncu_segment_rw() {
+        let e = write_elf(&[0xC3; 10], b"abc\0", 64, BASE + 0xE8);
+        assert_eq!(u16_at(&e, 56), 3, "bss_len > 0 iken üç program başlığı olmalı");
+        let ph = phdr(&e, 2);
+        assert_eq!(u32_at(&e, ph), 1, "BSS segmenti PT_LOAD olmalı");
+        assert_eq!(u32_at(&e, ph + 4), 6, "BSS bayrakları R|W (6) olmalı");
+        assert_eq!(u64_at(&e, ph + 32), 0, "BSS p_filesz 0 olmalı");
+        assert_eq!(u64_at(&e, ph + 40), 64, "BSS p_memsz 64 olmalı");
+        assert_eq!(u64_at(&e, ph + 16) % 0x1000, 0, "BSS p_vaddr sayfa hizalı olmalı");
+        assert_eq!(u64_at(&e, ph + 16), layout(10, 4).bss_vaddr, "BSS p_vaddr layout ile aynı olmalı");
+    }
+
+    #[test]
+    fn bss_rodatadan_sonra_sayfa_sinirinda() {
+        // Metin ilk sayfada, rodata ikinci sayfada (0x1000..0x1004) → BSS 0x2000'de.
+        let l = layout(10, 4);
+        assert_eq!(l.rodata_vaddr, BASE + 0x1000, "rodata ikinci sayfada olmalı");
+        assert_eq!(l.bss_vaddr, BASE + 0x2000, "BSS rodatanın bittiği yerden sonraki sayfa sınırında olmalı");
+        // Rodata tam sayfa sınırında biterse BSS orada başlar.
+        assert_eq!(layout(10, 0x1000).bss_vaddr, BASE + 0x2000, "tam sınırda BSS aynı sınırda olmalı");
+        assert_eq!(layout(10, 0x1001).bss_vaddr, BASE + 0x3000, "sınırı aşınca sonraki sayfaya geçmeli");
+    }
+
+    #[test]
+    fn hicbir_segment_wx_degil() {
+        let e = write_elf(&[0xC3; 10], b"abc\0", 64, BASE + 0xE8);
+        for i in 0..3 {
+            let f = u32_at(&e, phdr(&e, i) + 4);
+            assert!(!(f & 2 != 0 && f & 1 != 0), "segment {i} hem yazılabilir hem çalıştırılabilir (W^X ihlali)");
+        }
+    }
+
+    #[test]
+    fn bss_yazilabilir_calisir() {
+        // lea rax,[rip→bss] · mov rcx,7 · mov [rax],rcx · mov rax,[rax] · mov rdi,rax · mov rax,60 · syscall
+        // Kodlama Asm ile yapılır, BSS adresi yamalanır; çıkış kodu 7 olmalı.
+        use crate::encode::{Asm, Reg, Width};
+        let mut a = Asm::new();
+        let disp_at = a.lea_rip(Reg::Rax);
+        a.mov_imm64(Reg::Rcx, 7);
+        a.store_rax_rcx(Width::W64);
+        a.load_rax(Width::W64);
+        a.mov_rr(Reg::Rdi, Reg::Rax);
+        a.mov_imm64(Reg::Rax, 60);
+        a.syscall();
+        let l = layout(a.code.len(), 0);
+        let rip_sonrasi = l.text_vaddr + (disp_at as u64 + 4);
+        let disp = (l.bss_vaddr as i64 - rip_sonrasi as i64) as i32;
+        a.code[disp_at..disp_at + 4].copy_from_slice(&disp.to_le_bytes());
+        let elf = write_elf(&a.code, &[], 8, l.text_vaddr);
+        assert_eq!(calistir(&elf, "bss7"), Some(7), "BSS'e yazılan 7 geri okunup çıkış kodu olmalı");
+    }
+
+    /// ELF'i geçici dizine yazıp çalıştırır, çıkış kodunu döndürür.
+    fn calistir(elf: &[u8], ad: &str) -> Option<i32> {
+        let dir = std::env::temp_dir().join(format!("erkin_elf_bss_{}_{}", std::process::id(), ad));
+        std::fs::create_dir_all(&dir).unwrap();
+        let yol = dir.join(ad);
+        std::fs::write(&yol, elf).unwrap();
+        std::fs::set_permissions(&yol, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut sonuc = Command::new(&yol).status();
+        for _ in 0..20 {
+            match &sonuc {
+                Err(e) if e.raw_os_error() == Some(26) => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    sonuc = Command::new(&yol).status();
+                }
+                _ => break,
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        sonuc.expect("üretilen ELF çalıştırılamadı").code()
     }
 }

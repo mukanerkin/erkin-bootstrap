@@ -119,14 +119,14 @@ pub fn compile(module: &Module) -> Vec<u8> {
         rodata.extend_from_slice(s);
         rodata.push(0);
     }
-    let lay = layout(a.code.len());
+    let lay = layout(a.code.len(), rodata.len());
     for (at, id) in strs {
         let target = lay.rodata_vaddr + offsets[id] as u64;
         let next = lay.text_vaddr + at as u64 + 4;
         let disp = (target as i64 - next as i64) as i32;
         a.code[at..at + 4].copy_from_slice(&disp.to_le_bytes());
     }
-    write_elf(&a.code, &rodata, lay.text_vaddr)
+    write_elf(&a.code, &rodata, 0, lay.text_vaddr)
 }
 
 #[cfg(test)]
@@ -213,7 +213,7 @@ mod tests {
     fn start_baytlari() {
         let elf = derle("@metal\nfn main() {\n    return 0\n}\n");
         let giris = u64::from_le_bytes(elf[24..32].try_into().unwrap());
-        assert_eq!(giris, 0x400000 + 0xB0, "giriş adresi başlıklardan hemen sonra olmalı");
+        assert_eq!(giris, 0x400000 + 0xE8, "giriş adresi başlıklardan hemen sonra olmalı");
         let at = (giris - 0x400000) as usize;
         assert_eq!(elf[at], 0xE8, "ilk bayt call rel32 olmalı");
         assert_eq!(
