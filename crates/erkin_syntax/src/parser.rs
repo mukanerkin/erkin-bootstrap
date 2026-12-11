@@ -87,7 +87,13 @@ impl Cursor<'_, '_> {
 
     /// `Op(s)` bekler.
     pub fn expect_symbol(&mut self, s: &str) -> Result<(), Diagnostic> {
-        if matches!(self.p.peek(), Tok::Op(o) if *o == s) {
+        // `=` işleç değil, kendi belirteci (`Tok::Eq`); kontratlar için aynı yoldan okunur.
+        let ok = match self.p.peek() {
+            Tok::Op(o) => *o == s,
+            Tok::Eq => s == "=",
+            _ => false,
+        };
+        if ok {
             self.p.bump();
             Ok(())
         } else {
@@ -1289,7 +1295,7 @@ mod tests {
 
     impl FormHost for SahteHost {
         fn owns(&self, word: &str) -> Option<String> {
-            ["while", "probe", "mk", "mkif", "rng", "sabit"].contains(&word).then(|| word.to_string())
+            ["while", "probe", "mk", "mkif", "rng", "sabit", "ata"].contains(&word).then(|| word.to_string())
         }
 
         /// `sabit ad: T e` → `Form::List([Name, Type, Expr])`.
@@ -1323,6 +1329,12 @@ mod tests {
                     els: None,
                     span: at,
                 }]),
+                "ata" => {
+                    let (n, _) = cur.parse_ident()?;
+                    cur.expect_symbol("=")?;
+                    let e = cur.parse_expr()?;
+                    Ok(vec![Stmt::Let { name: n, ty: None, value: Some(e), span: at }])
+                }
                 "rng" => {
                     cur.parse_expr()?;
                     cur.expect_symbol("..")?;
@@ -1407,6 +1419,15 @@ mod tests {
         let e = parse_with("fn main() {\n rng 0 10\n}", &mut SahteHost::default()).unwrap_err();
         assert_eq!(e.code, "E0005");
         assert!(e.message.contains(".."), "mesaj `..` içermeli: {}", e.message);
+    }
+
+    #[test]
+    fn expect_symbol_esittir() {
+        let p = parse_with("fn main() {\n ata x = 5\n}", &mut SahteHost::default()).unwrap();
+        assert!(
+            matches!(&p.functions[0].body[0], Stmt::Let { name, value: Some(Expr::Int(5, _)), .. } if name == "x"),
+            "`=` sembolü expect_symbol ile okunabilmeli"
+        );
     }
 
     /// `cur` yöntemlerinin toplu denemesi: expect_word, peek_word, span.
