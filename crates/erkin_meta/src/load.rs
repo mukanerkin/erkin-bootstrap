@@ -516,10 +516,12 @@ mod tests {
             let (yol, e) = hata(d.yukle(&[ad("b")]));
             assert_eq!((e.code, yol), ("E0043", p), "{w}");
         }
-        // `if` gibi ayrılmış sözcükleri parser kontrat dosyasında ad olarak zaten kabul etmez
-        // (E0005); sessizce geçmez, yükleyiciye ulaşmaz. `is_core_word` yine de ikisini de kapsar.
-        d.yaz("proje", "a", &duz("a", "if"));
-        assert_eq!(hata(d.yukle(&[ad("a")])).1.code, "E0005");
+        // Çekirdek anahtar kelimeleri de `keywords` listesinde okunur ve E0043 alır.
+        for w in ["if", "let", "fn", "clobbers"] {
+            let p = d.yaz("proje", "a", &duz("a", w));
+            let (yol, e) = hata(d.yukle(&[ad("a")]));
+            assert_eq!((e.code, yol), ("E0043", p), "{w}");
+        }
         assert!(is_core_word("if") && is_core_word("clobbers") && is_core_word("slt"));
         assert!(!is_core_word("while"));
     }

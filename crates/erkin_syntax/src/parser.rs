@@ -315,11 +315,11 @@ impl<'h> Parser<'h> {
                 }
                 Tok::Ident(w) if w == "keywords" => {
                     self.bump();
-                    def.keywords.extend(self.word_list()?);
+                    def.keywords.extend(self.word_list(true)?);
                 }
                 Tok::Ident(w) if w == "uses" => {
                     self.bump();
-                    def.uses.extend(self.word_list()?);
+                    def.uses.extend(self.word_list(false)?);
                 }
                 Tok::Ident(w) if w == "parse" || w == "lower" => {
                     self.bump();
@@ -351,12 +351,20 @@ impl<'h> Parser<'h> {
     }
 
     /// `[a, b]`: ad listesi.
-    fn word_list(&mut self) -> Result<Vec<(String, Span)>, Diagnostic> {
+    /// `allow_core`: çekirdek anahtar kelimeleri de ad sayılır (`keywords` listesi; yükleyici
+    /// onları E0043 ile adıyla reddeder, "beklenmeyen token" değil).
+    fn word_list(&mut self, allow_core: bool) -> Result<Vec<(String, Span)>, Diagnostic> {
         self.expect(Tok::LBracket, "`[`")?;
         let mut out = Vec::new();
         if *self.peek() != Tok::RBracket {
             loop {
-                out.push(self.name("ad")?);
+                match self.peek().clone() {
+                    Tok::Ident(w) if allow_core => {
+                        let span = self.bump().span;
+                        out.push((w, span));
+                    }
+                    _ => out.push(self.name("ad")?),
+                }
                 if *self.peek() == Tok::Comma {
                     self.bump();
                 } else {
