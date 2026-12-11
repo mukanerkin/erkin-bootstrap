@@ -1,6 +1,6 @@
-//! Özyinelemeli iniş ayrıştırıcı (M1 çekirdek alt kümesi).
+//! Özyinelemeli iniş ayrıştırıcı (çekirdek).
 //!
-//! Üst seviyede yalnız `@katman` ve `fn` vardır. Çekirdeğin tanımadığı her
+//! Üst seviyede yalnız `@katman`, `static` ve `fn` vardır. Çekirdeğin tanımadığı her
 //! kelime ya da noktalama `E0006` ile adıyla reddedilir; hiçbiri yok sayılmaz.
 
 use crate::ast::*;
@@ -8,8 +8,20 @@ use crate::diag::{self, Diagnostic};
 use crate::lexer::{lex, Tok, Token};
 use crate::span::Span;
 
-/// M1'in tek anahtar kelimeleri; ad olarak kullanılamaz.
-const KEYWORDS: [&str; 3] = ["let", "return", "fn"];
+/// Anahtar kelimeler; ad olarak kullanılamaz.
+const KEYWORDS: [&str; 10] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers"];
+
+/// İkili işleç öncelik merdiveni, gevşekten sıkıya. 0. seviye karşılaştırmadır
+/// ve zincirlenmez; ötekiler sola bağlıdır.
+const LEVELS: [&[(&str, BinOp)]; 7] = [
+    &[("==", BinOp::Eq), ("!=", BinOp::Ne), ("<", BinOp::Lt), ("<=", BinOp::Le), (">", BinOp::Gt), (">=", BinOp::Ge)],
+    &[("|", BinOp::Or)],
+    &[("^", BinOp::Xor)],
+    &[("&", BinOp::And)],
+    &[("<<", BinOp::Shl), (">>", BinOp::Shr)],
+    &[("+", BinOp::Add), ("-", BinOp::Sub)],
+    &[("*", BinOp::Mul)],
+];
 
 struct Parser {
     toks: Vec<Token>,
@@ -80,6 +92,7 @@ impl Parser {
 
     fn program(&mut self) -> Result<Program, Diagnostic> {
         let mut layers = Vec::new();
+        let mut statics = Vec::new();
         let mut functions = Vec::new();
         loop {
             self.skip_newlines();
@@ -94,12 +107,13 @@ impl Parser {
                         return Err(self.unexpected("satır sonu"));
                     }
                 }
+                Tok::Ident(w) if w == "static" => statics.push(self.static_def()?),
                 Tok::Ident(w) if w == "fn" => functions.push(self.function()?),
                 Tok::Ident(w) => return Err(diag::not_in_core_yet(&w, span)),
                 _ => return Err(self.unexpected("`fn` ya da `@katman`")),
             }
         }
-        Ok(Program { layers, functions })
+        Ok(Program { layers, statics, functions })
     }
 
     fn function(&mut self) -> Result<FnDef, Diagnostic> {
@@ -118,6 +132,31 @@ impl Parser {
             }
         }
         self.expect(Tok::RParen, "`)`")?;
+        let body = self.block()?;
+        Ok(FnDef { name, params, body, span })
+    }
+
+    /// `static ad[boyut]`: boyut bir tamsayı literalidir; sıfır denetimi indirmede.
+    fn static_def(&mut self) -> Result<StaticDef, Diagnostic> {
+        let span = self.bump().span; // `static`
+        let (name, _) = self.name("static adı")?;
+        self.expect(Tok::LBracket, "`[`")?;
+        let size = match self.peek().clone() {
+            Tok::Int(v) => {
+                self.bump();
+                v
+            }
+            _ => return Err(self.unexpected("boyut (tamsayı)")),
+        };
+        self.expect(Tok::RBracket, "`]`")?;
+        if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
+            return Err(self.unexpected("satır sonu"));
+        }
+        Ok(StaticDef { name, size, span })
+    }
+
+    /// `{ deyimler }`: kapanan `}` tüketilir.
+    fn block(&mut self) -> Result<Vec<Stmt>, Diagnostic> {
         self.expect(Tok::LBrace, "`{`")?;
         let mut body = Vec::new();
         loop {
@@ -136,7 +175,68 @@ impl Parser {
                 _ => return Err(self.unexpected("satır sonu ya da `}`")),
             }
         }
-        Ok(FnDef { name, params, body, span })
+        Ok(body)
+    }
+
+    /// `if ifade { .. } [else { .. } | else if ..]`; `else` kapanan `}` ile aynı satırda.
+    fn if_stmt(&mut self) -> Result<Stmt, Diagnostic> {
+        let span = self.bump().span; // `if`
+        let cond = self.expr()?;
+        let then = self.block()?;
+        let els = if matches!(self.peek(), Tok::Ident(w) if w == "else") {
+            self.bump();
+            if matches!(self.peek(), Tok::Ident(w) if w == "if") {
+                Some(vec![self.if_stmt()?])
+            } else {
+                Some(self.block()?)
+            }
+        } else {
+            None
+        };
+        Ok(Stmt::If { cond, then, els, span })
+    }
+
+    /// `raw [bayt, ...] clobbers [yazmaç, ...]`
+    fn raw_stmt(&mut self) -> Result<Stmt, Diagnostic> {
+        let span = self.bump().span; // `raw`
+        self.expect(Tok::LBracket, "`[`")?;
+        let mut bytes = Vec::new();
+        if *self.peek() != Tok::RBracket {
+            loop {
+                let at = self.span();
+                match self.peek().clone() {
+                    Tok::Int(v) => {
+                        self.bump();
+                        bytes.push((v, at));
+                    }
+                    _ => return Err(self.unexpected("bayt (tamsayı)")),
+                }
+                if *self.peek() == Tok::Comma {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(Tok::RBracket, "`]` ya da `,`")?;
+        if !matches!(self.peek(), Tok::Ident(w) if w == "clobbers") {
+            return Err(self.unexpected("`clobbers`"));
+        }
+        self.bump();
+        self.expect(Tok::LBracket, "`[`")?;
+        let mut clobbers = Vec::new();
+        if *self.peek() != Tok::RBracket {
+            loop {
+                clobbers.push(self.name("yazmaç adı")?);
+                if *self.peek() == Tok::Comma {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(Tok::RBracket, "`]` ya da `,`")?;
+        Ok(Stmt::Raw { bytes, clobbers, span })
     }
 
     fn statement(&mut self) -> Result<Stmt, Diagnostic> {
@@ -154,7 +254,16 @@ impl Parser {
                 let value = self.expr()?;
                 Ok(Stmt::Return { value, span })
             }
-            Tok::Ident(w) if w == "fn" => Err(self.unexpected("deyim")),
+            Tok::Ident(w) if w == "if" => self.if_stmt(),
+            Tok::Ident(w) if w == "label" || w == "goto" => {
+                self.bump();
+                let (name, _) = self.name("etiket adı")?;
+                Ok(if w == "label" { Stmt::Label { name, span } } else { Stmt::Goto { name, span } })
+            }
+            Tok::Ident(w) if w == "raw" => self.raw_stmt(),
+            // `static` yalnız üst seviyede; gövdede çekirdek dışıdır.
+            Tok::Ident(w) if w == "static" => Err(diag::not_in_core_yet(&w, span)),
+            Tok::Ident(w) if w == "fn" || w == "else" || w == "clobbers" => Err(self.unexpected("deyim")),
             Tok::Ident(w) => match self.peek_at(1).clone() {
                 Tok::Eq => {
                     self.bump();
@@ -162,7 +271,7 @@ impl Parser {
                     let value = self.expr()?;
                     Ok(Stmt::Assign { name: w, value, span })
                 }
-                Tok::LParen | Tok::Newline | Tok::RBrace | Tok::Eof => Ok(Stmt::Expr(self.expr()?)),
+                Tok::LParen | Tok::Op(_) | Tok::Newline | Tok::RBrace | Tok::Eof => Ok(Stmt::Expr(self.expr()?)),
                 // `while x {`, `if c {` gibi: ad bir ifadeye değil, bilinmeyen bir
                 // deyim kelimesine benziyor.
                 Tok::Other(c) => Err(diag::not_in_core_yet(&c.to_string(), self.toks[self.pos + 1].span)),
@@ -173,6 +282,57 @@ impl Parser {
     }
 
     fn expr(&mut self) -> Result<Expr, Diagnostic> {
+        self.binary(0)
+    }
+
+    /// Bu seviyedeki işleç mi? Öyleyse işleci döndürür (tüketmez).
+    fn level_op(&self, level: usize) -> Option<BinOp> {
+        match self.peek() {
+            Tok::Op(o) => LEVELS[level].iter().find(|(s, _)| s == o).map(|(_, op)| *op),
+            _ => None,
+        }
+    }
+
+    fn binary(&mut self, level: usize) -> Result<Expr, Diagnostic> {
+        if level == LEVELS.len() {
+            return self.unary();
+        }
+        let span = self.span();
+        let mut lhs = self.binary(level + 1)?;
+        while let Some(op) = self.level_op(level) {
+            self.bump();
+            let rhs = self.binary(level + 1)?;
+            lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), span };
+            if level == 0 {
+                // Karşılaştırma zincirlenmez: `a < b < c` belirsizdir.
+                if self.level_op(0).is_some() {
+                    return Err(self.unexpected("satır sonu ya da `)` (karşılaştırmalar zincirlenmez)"));
+                }
+                break;
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn unary(&mut self) -> Result<Expr, Diagnostic> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Op("-") | Tok::Op("~") => {
+                let op = if *self.peek() == Tok::Op("-") { UnOp::Neg } else { UnOp::Not };
+                self.bump();
+                let expr = Box::new(self.unary()?);
+                Ok(Expr::Unary { op, expr, span })
+            }
+            Tok::Op("&") => {
+                self.bump();
+                let (name, _) = self.name("ad (`&` yalnız ad alır)")?;
+                Ok(Expr::AddrOf(name, span))
+            }
+            _ => self.primary(),
+        }
+    }
+
+    fn primary(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.span();
         match self.peek().clone() {
             Tok::Int(v) => {
@@ -182,6 +342,12 @@ impl Parser {
             Tok::Str(b) => {
                 self.bump();
                 Ok(Expr::Str(b, span))
+            }
+            Tok::LParen => {
+                self.bump();
+                let e = self.expr()?;
+                self.expect(Tok::RParen, "`)`")?;
+                Ok(e)
             }
             Tok::Ident(_) => {
                 let (name, _) = self.name("ifade")?;
@@ -279,20 +445,172 @@ mod tests {
     }
 
     #[test]
-    fn if_ve_struct_kontrat_ister() {
-        assert_eq!(parse("fn main() { if x { } }").unwrap_err().code, "E0006");
+    fn struct_kontrat_ister() {
         let e = parse("struct P { }").unwrap_err();
         assert_eq!(e.code, "E0006");
         assert!(e.message.contains("struct"));
     }
 
     #[test]
-    fn operator_kontrat_ister() {
-        let e = parse("fn main() { return 1 + 2 }").unwrap_err();
+    fn bolme_kontrat_ister() {
+        let e = parse("fn main() { return 4 / 2 }").unwrap_err();
         assert_eq!(e.code, "E0006");
-        assert!(e.message.contains('+'), "mesaj `+` içermeli: {}", e.message);
-        assert_eq!(parse("fn main() {\n x + 1\n}").unwrap_err().code, "E0006");
-        assert_eq!(parse("fn main() { return -1 }").unwrap_err().code, "E0006");
+        assert!(e.message.contains('/'), "mesaj `/` içermeli: {}", e.message);
+        assert_eq!(parse("fn main() {\n x % 1\n}").unwrap_err().code, "E0006");
+        assert_eq!(parse("fn main() { return !1 }").unwrap_err().code, "E0006");
+    }
+
+    /// Tek deyimli gövdeden ifadeyi çıkarır (`return <ifade>`).
+    fn ret(src: &str) -> Expr {
+        let p = parse(&format!("fn main() {{ return {src} }}")).unwrap();
+        match p.functions[0].body[0].clone() {
+            Stmt::Return { value, .. } => value,
+            diger => panic!("return bekleniyordu: {diger:?}"),
+        }
+    }
+
+    /// Konumu yok sayıp yapıyı karşılaştırmak için ifadeyi kısa bir dizeye döker.
+    fn show(e: &Expr) -> String {
+        match e {
+            Expr::Int(v, _) => v.to_string(),
+            Expr::Str(..) => "str".into(),
+            Expr::Name(n, _) => n.clone(),
+            Expr::AddrOf(n, _) => format!("&{n}"),
+            Expr::Call { name, args, .. } => {
+                format!("{name}({})", args.iter().map(show).collect::<Vec<_>>().join(","))
+            }
+            Expr::Unary { op, expr, .. } => format!("({op:?} {})", show(expr)),
+            Expr::Binary { op, lhs, rhs, .. } => format!("({op:?} {} {})", show(lhs), show(rhs)),
+        }
+    }
+
+    #[test]
+    fn oncelik_carpma_toplamadan_once() {
+        assert_eq!(show(&ret("1 + 2 * 3")), "(Add 1 (Mul 2 3))");
+        assert_eq!(show(&ret("1 * 2 + 3")), "(Add (Mul 1 2) 3)");
+    }
+
+    #[test]
+    fn oncelik_kaydirma_ve_and() {
+        assert_eq!(show(&ret("a & b << 1")), "(And a (Shl b 1))");
+        assert_eq!(show(&ret("a | b ^ c & d")), "(Or a (Xor b (And c d)))");
+        assert_eq!(show(&ret("a << 1 + 2")), "(Shl a (Add 1 2))");
+    }
+
+    #[test]
+    fn sola_baglanma_ve_parantez() {
+        assert_eq!(show(&ret("a - b - c")), "(Sub (Sub a b) c)");
+        assert_eq!(show(&ret("a - (b - c)")), "(Sub a (Sub b c))");
+        assert_eq!(show(&ret("a + b < c * 2")), "(Lt (Add a b) (Mul c 2))");
+    }
+
+    #[test]
+    fn karsilastirma_zincirlenmez() {
+        assert_eq!(parse("fn main() { return a < b < c }").unwrap_err().code, "E0005");
+        assert_eq!(parse("fn main() { return a == b != c }").unwrap_err().code, "E0005");
+        assert_eq!(show(&ret("(a < b) == c")), "(Eq (Lt a b) c)");
+    }
+
+    #[test]
+    fn tekli_eksi_ve_not() {
+        assert_eq!(show(&ret("-~x")), "(Neg (Not x))");
+        assert_eq!(show(&ret("-x * 2")), "(Mul (Neg x) 2)");
+    }
+
+    #[test]
+    fn adres_alma() {
+        assert!(matches!(ret("&x"), Expr::AddrOf(n, _) if n == "x"));
+        assert_eq!(show(&ret("a & &b")), "(And a &b)");
+        assert_eq!(parse("fn main() { return &1 }").unwrap_err().code, "E0005");
+    }
+
+    #[test]
+    fn ifade_deyimi_operatorle_baslar() {
+        let p = parse("fn main() {\n x + 1\n}").unwrap();
+        assert!(matches!(&p.functions[0].body[0], Stmt::Expr(Expr::Binary { op: BinOp::Add, .. })));
+    }
+
+    #[test]
+    fn if_else_if_else() {
+        let p = parse("fn main() {\n if a { x = 1 } else if b { x = 2 } else { x = 3 }\n}").unwrap();
+        let Stmt::If { cond, then, els, .. } = &p.functions[0].body[0] else { panic!("if bekleniyordu") };
+        assert_eq!(show(cond), "a");
+        assert_eq!(then.len(), 1);
+        let els = els.as_ref().expect("else olmalı");
+        assert_eq!(els.len(), 1);
+        let Stmt::If { els: inner, then: t2, .. } = &els[0] else { panic!("else if bekleniyordu") };
+        assert_eq!(t2.len(), 1);
+        assert_eq!(inner.as_ref().expect("son else olmalı").len(), 1);
+    }
+
+    #[test]
+    fn if_else_olmadan_ve_cok_satirli() {
+        let p = parse("fn main() {\n if a < 1 {\n  return 1\n }\n return 0\n}").unwrap();
+        assert!(matches!(&p.functions[0].body[0], Stmt::If { els: None, .. }));
+        assert_eq!(p.functions[0].body.len(), 2);
+    }
+
+    #[test]
+    fn else_ayni_satirda_olmali() {
+        assert_eq!(parse("fn main() {\n if a { }\n else { }\n}").unwrap_err().code, "E0005");
+    }
+
+    #[test]
+    fn label_goto() {
+        let p = parse("fn main() {\nlabel top\ngoto top\n}").unwrap();
+        assert!(matches!(&p.functions[0].body[0], Stmt::Label { name, .. } if name == "top"));
+        assert!(matches!(&p.functions[0].body[1], Stmt::Goto { name, .. } if name == "top"));
+    }
+
+    #[test]
+    fn static_ust_seviyede() {
+        let p = parse("static buf[256]\nfn main(){}").unwrap();
+        assert_eq!(p.statics.len(), 1);
+        assert_eq!((p.statics[0].name.as_str(), p.statics[0].size), ("buf", 256));
+        assert_eq!(p.statics[0].span, crate::span::Span { line: 1, col: 1 });
+    }
+
+    #[test]
+    fn static_hatali_biciimler() {
+        assert_eq!(parse("static buf\nfn main(){}").unwrap_err().code, "E0005");
+        assert_eq!(parse("static buf[x]\nfn main(){}").unwrap_err().code, "E0005");
+        assert_eq!(parse("static let[4]\nfn main(){}").unwrap_err().code, "E0005");
+    }
+
+    #[test]
+    fn static_govdede_reddedilir() {
+        assert_eq!(parse("fn main() {\n static buf[4]\n}").unwrap_err().code, "E0006");
+    }
+
+    #[test]
+    fn raw_clobbers_zorunlu() {
+        let e = parse("fn main() { raw [0x90] }").unwrap_err();
+        assert_eq!(e.code, "E0005");
+        assert!(e.message.contains("clobbers"), "mesaj `clobbers` içermeli: {}", e.message);
+    }
+
+    #[test]
+    fn raw_ayristirilir() {
+        let p = parse("fn main() { raw [0x0f, 0x31] clobbers [rax, rdx] }").unwrap();
+        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("raw bekleniyordu") };
+        assert_eq!(bytes.iter().map(|b| b.0).collect::<Vec<_>>(), vec![15, 49]);
+        assert_eq!(clobbers.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), vec!["rax", "rdx"]);
+    }
+
+    #[test]
+    fn raw_bos_clobbers_ve_buyuk_bayt_ayristirilir() {
+        // Aralık denetimi (E0037) indirmede yapılır; parser 300'ü kabul eder.
+        let p = parse("fn main() { raw [300] clobbers [] }").unwrap();
+        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("raw bekleniyordu") };
+        assert_eq!(bytes[0].0, 300);
+        assert!(clobbers.is_empty());
+    }
+
+    #[test]
+    fn yeni_anahtar_kelimeler_ad_olamaz() {
+        for kw in ["if", "else", "label", "goto", "static", "raw", "clobbers"] {
+            assert_eq!(parse(&format!("fn {kw}() {{ }}")).unwrap_err().code, "E0005", "{kw} ad olamaz");
+        }
     }
 
     #[test]

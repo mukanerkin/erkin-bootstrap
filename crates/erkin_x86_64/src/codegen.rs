@@ -84,6 +84,8 @@ fn emit_function(
                 a.leave();
                 a.ret();
             }
+            // Dalga 2'de (Görev 6) gerçek koda dönüşür; `lower` bunları henüz üretmez.
+            other => unreachable!("M2: {other:?} için kod üretimi Görev 6'da"),
         }
     }
     // Gövde Return ile bitmediyse güvenlik ağı: 0 döndür.
