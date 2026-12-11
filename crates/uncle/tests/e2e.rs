@@ -26,7 +26,7 @@ fn e2e_projesi_gecer() {
     let o = test_et(&kok);
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "e2e projesi geçmeli: {out}{}", String::from_utf8_lossy(&o.stderr));
-    assert!(out.contains("5/5 geçti"), "özet `5/5 geçti` olmalı: {out}");
+    assert!(out.contains("12/12 geçti"), "özet `12/12 geçti` olmalı: {out}");
     // cache/ git'e girmemeli; üretilen dosyaları temizle.
     let _ = std::fs::remove_dir_all(kok.join("cache"));
 }
