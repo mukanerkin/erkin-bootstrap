@@ -8,6 +8,8 @@ pub struct Program {
     pub layers: Vec<(String, Span)>,
     pub statics: Vec<StaticDef>,
     pub functions: Vec<FnDef>,
+    /// Üst seviye kontrat biçimleri; yalnız `program` kancaları görür.
+    pub decls: Vec<Decl>,
     /// Kontratlara devredilen biçimler: (kelimenin kaynak konumu, kontrat adı).
     pub expansions: Vec<(Span, String)>,
 }
@@ -36,15 +38,19 @@ pub struct ContractDef {
     pub parse_hook: Option<FnDef>,
     /// `FnDef.name == "lower"`, tek parametre.
     pub lower_hook: Option<FnDef>,
+    /// `FnDef.name == "program"`, tek parametre.
+    pub program_hook: Option<FnDef>,
     pub helpers: Vec<FnDef>,
     pub span: Span,
 }
 
-/// `static ad[boyut]`: BSS'te `boyut` baytlık sıfırlı alan.
+/// `static ad[boyut]`: BSS'te `boyut` baytlık sıfırlı alan; `static ad: T`: türlü
+/// (anlamı bir kontrattan gelir). `size` ile `ty`'den tam biri `Some`'dır.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticDef {
     pub name: String,
-    pub size: u64,
+    pub size: Option<u64>,
+    pub ty: Option<TypeExpr>,
     pub span: Span,
 }
 
@@ -52,8 +58,49 @@ pub struct StaticDef {
 pub struct FnDef {
     pub name: String,
     pub params: Vec<String>,
+    /// `params` ile aynı uzunlukta; işaretsiz parametre `None`.
+    pub param_types: Vec<Option<TypeExpr>>,
+    /// `-> T`
+    pub ret: Option<TypeExpr>,
     pub body: Vec<Stmt>,
     pub span: Span,
+}
+
+/// Tür ifadesi: `ad` · `*T` · `[T; N]`. Çekirdek okur, anlamlandırmaz.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeExpr {
+    Name(String, Span),
+    Ptr(Box<TypeExpr>, Span),
+    Array(Box<TypeExpr>, u64, Span),
+}
+
+impl TypeExpr {
+    pub fn span(&self) -> Span {
+        match self {
+            TypeExpr::Name(_, s) | TypeExpr::Ptr(_, s) | TypeExpr::Array(_, _, s) => *s,
+        }
+    }
+}
+
+/// Üst seviye kontrat biçimi (`struct P { .. }` gibi): kelime, sahibi kontrat ve
+/// kontratın `parse` kancasının okuduğu biçim.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decl {
+    pub keyword: String,
+    pub contract: String,
+    pub form: Form,
+    pub span: Span,
+}
+
+/// Bir bildirimin ayrıştırılmış biçimi.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Form {
+    Int(u64, Span),
+    Name(String, Span),
+    Expr(Expr),
+    Type(TypeExpr),
+    List(Vec<Form>, Span),
+    Block(Vec<Stmt>, Span),
 }
 
 /// Tekli işleçler: `-x`, `~x`.
@@ -69,6 +116,8 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    Div,
+    Rem,
     And,
     Or,
     Xor,
@@ -84,8 +133,13 @@ pub enum BinOp {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    Let { name: String, value: Expr, span: Span },
+    /// `let ad [: T] [= e]`; `value` `None` ise `ty` `Some`'dır.
+    Let { name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: Span },
+    /// `let ad[N]`: yığında N baytlık sıfırlı tampon; `ad` adresidir.
+    LetBuf { name: String, size: u64, span: Span },
     Assign { name: String, value: Expr, span: Span },
+    /// `yer = e`; `place` bir `Field` ya da `Index`'tir.
+    Set { place: Expr, value: Expr, span: Span },
     Return { value: Expr, span: Span },
     Expr(Expr),
     /// `else if` → `els = Some(vec![Stmt::If { .. }])`.
@@ -108,4 +162,10 @@ pub enum Expr {
     AddrOf(String, Span),
     /// `meta.ad(..)` / `base.ad(..)`; yalnız kontrat dosyasında. `ns`: "meta" | "base".
     QualCall { ns: String, name: String, args: Vec<Expr>, span: Span },
+    /// `e.ad`
+    Field { base: Box<Expr>, name: String, span: Span },
+    /// `e[i]`
+    Index { base: Box<Expr>, index: Box<Expr>, span: Span },
+    /// `e as T`
+    Cast { expr: Box<Expr>, ty: TypeExpr, span: Span },
 }

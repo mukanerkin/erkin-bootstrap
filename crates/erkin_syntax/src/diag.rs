@@ -159,7 +159,7 @@ pub fn unknown_label(name: &str, span: Span) -> Diagnostic {
 }
 
 pub fn static_is_address(name: &str, span: Span) -> Diagnostic {
-    at("E0036", format!("`{name}` bir `static`; adı zaten adrestir: atanamaz ve `&` alınamaz"), span)
+    at("E0036", format!("`{name}` bir `static` ya da tampon; adı zaten adrestir: atanamaz ve `&` alınamaz"), span)
 }
 
 pub fn raw_byte_range(value: u64, span: Span) -> Diagnostic {
@@ -172,6 +172,44 @@ pub fn bad_clobber(name: &str, span: Span) -> Diagnostic {
 
 pub fn static_size_zero(name: &str, span: Span) -> Diagnostic {
     at("E0039", format!("`static {name}` boyutu sıfır olamaz"), span)
+}
+
+/// `let ad[N]`: N sıfırdan büyük bir tamsayı literali olmalı (E0039'un yerel eşi).
+pub fn let_buf_size(name: &str, span: Span) -> Diagnostic {
+    at("E0039", format!("`let {name}[..]` boyutu sıfırdan büyük bir tamsayı literali olmalı"), span)
+}
+
+/// `/` ve `%`: çekirdek okur, anlamını bir tür kontratı verir.
+pub fn op_without_contract(op: &str, span: Span) -> Diagnostic {
+    at(
+        "E0006",
+        format!("`{op}` işlecini anlamlandıran bir kontrat yok; config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?"),
+        span,
+    )
+}
+
+/// `program` kancalarından sonra hâlâ duran tür işareti (`: T`, `-> T`).
+pub fn type_without_contract(span: Span) -> Diagnostic {
+    at(
+        "E0052",
+        "tür işaretini anlamlandıran bir kontrat yok; config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?".to_string(),
+        span,
+    )
+}
+
+/// `program` kancalarından sonra hâlâ duran biçim: `kind` ∈ {"`.` alan erişimi",
+/// "`[]` indeks", "`as` dönüşümü"}.
+pub fn form_without_contract(kind: &str, span: Span) -> Diagnostic {
+    at(
+        "E0053",
+        format!("{kind} biçimini anlamlandıran bir kontrat yok; config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?"),
+        span,
+    )
+}
+
+/// Üst seviye bildirim hiçbir `program` kancasınca işlenmedi.
+pub fn decl_without_program(keyword: &str, contract: &str, span: Span) -> Diagnostic {
+    at("E0054", format!("`{keyword}` bildirimi `{contract}` kontratının `program` kancası tarafından işlenmedi"), span)
 }
 
 /// `what`: `meta.`, `base.` ya da `contract`.
@@ -338,6 +376,11 @@ mod tests {
             (uses_cycle(&["a".to_string(), "b".to_string(), "a".to_string()], s).code, "E0049"),
             (bad_handle("for", "parse_expr", "ifade", Some(s)).code, "E0050"),
             (no_contract_for("while", s).code, "E0006"),
+            (let_buf_size("b", s).code, "E0039"),
+            (op_without_contract("/", s).code, "E0006"),
+            (type_without_contract(s).code, "E0052"),
+            (form_without_contract("`[]` indeks", s).code, "E0053"),
+            (decl_without_program("struct", "types", s).code, "E0054"),
         ];
         for (kod, beklenen) in kodlar {
             assert_eq!(kod, beklenen, "kurucu yanlış kod döndürdü");
@@ -369,6 +412,12 @@ mod tests {
         let yollar = ["src/contracts/x.erkin".to_string(), "~/.erkin/contracts/x.erkin".to_string()];
         let m = contract_not_found("x", &yollar, s).message;
         assert!(m.contains("src/contracts/x.erkin") && m.contains("~/.erkin/contracts/x.erkin"), "aranan yollar listelenmeli: {m}");
+        assert!(type_without_contract(s).message.contains("types"), "E0052 ipucu `types` anmalı");
+        assert!(form_without_contract("`as` dönüşümü", s).message.contains("`as` dönüşümü"));
+        assert!(op_without_contract("%", s).message.contains('%') && op_without_contract("%", s).message.contains("types"));
+        let m = decl_without_program("struct", "types", s).message;
+        assert!(m.contains("struct") && m.contains("types") && m.contains("program"), "kelime ve kontrat anılmalı: {m}");
+        assert!(static_is_address("b", s).message.contains("tampon"), "E0036 tamponu da anmalı");
         assert!(uses_cycle(&["a".to_string(), "b".to_string(), "a".to_string()], s).message.contains("a → b → a"));
     }
 }

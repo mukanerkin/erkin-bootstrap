@@ -632,4 +632,14 @@ mod tests {
         let elf = compile(&tek_main(vec![Inst::PushInt(0), Inst::Return], 0, 0));
         assert_eq!(u16::from_le_bytes(elf[56..58].try_into().unwrap()), 1, "static ve dize yoksa yalnız metin segmenti olmalı (sıfır boyutlu rodata yazılmaz)");
     }
+
+
+    #[test]
+    fn let_tampon_calisir() {
+        // b+15'e 7 yazılır, geri okunur; dokunulmayan ilk 8 bayt sıfırdır.
+        let src = "fn main() {\n let x = 3\n let b[16]\n store8(b + 15, 7)\n if load64(b) != 0 { return 1 }\n if x != 3 { return 2 }\n return load8(b + 15)\n}";
+        assert_eq!(kod_of(src), 7, "tampon okuma/yazma ve komşu yerel bozulmamalı");
+        // Hizalama: adres 8'in katı.
+        assert_eq!(kod_of("fn main() {\n let a = 1\n let b[3]\n return b & 7\n}"), 0, "tampon adresi 8'e hizalı olmalı");
+    }
 }

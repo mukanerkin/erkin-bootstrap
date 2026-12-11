@@ -51,7 +51,10 @@ fn expr_span(e: &Expr) -> Span {
         | Expr::Call { span: s, .. }
         | Expr::Unary { span: s, .. }
         | Expr::Binary { span: s, .. }
-        | Expr::QualCall { span: s, .. } => *s,
+        | Expr::QualCall { span: s, .. }
+        | Expr::Field { span: s, .. }
+        | Expr::Index { span: s, .. }
+        | Expr::Cast { span: s, .. } => *s,
     }
 }
 
@@ -269,7 +272,7 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::Let => {
                 let name = self.name_arg(f, a[0], mem)?;
                 let value = self.expr(f, a[1])?;
-                Ok(self.alloc(Item::Stmt(Stmt::Let { name, value, span: at })))
+                Ok(self.alloc(Item::Stmt(Stmt::Let { name, ty: None, value: Some(value), span: at })))
             }
             MetaFn::Assign => {
                 let name = self.name_arg(f, a[0], mem)?;

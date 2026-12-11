@@ -1,7 +1,7 @@
 //! Lexer: kaynak metni belirteçlere böler.
 //!
 //! Çekirdeğin operatörleri `Tok::Op` olur. Çekirdekte olmayan noktalama
-//! (`/ % !` gibi) reddedilmez, `Tok::Other` olur; parser onu adıyla reddeder.
+//! (`!` gibi) reddedilmez, `Tok::Other` olur; parser onu adıyla reddeder.
 
 use crate::diag::{self, Diagnostic};
 use crate::span::Span;
@@ -19,8 +19,8 @@ pub enum Tok {
     RBrace,
     LBracket,
     RBracket,
-    /// Çekirdek operatörü: `== != <= >= << >> + - * & | ^ ~ < >`; ayrıca `.` ve `..`
-    /// (yalnız kontrat dosyasında anlamlı).
+    /// Çekirdek operatörü: `== != <= >= << >> + - * / % & | ^ ~ < >`; `.` (alan),
+    /// `..` (yalnız kontrat dosyasında), `:` `->` `;` (tür işaretleri).
     Op(&'static str),
     Comma,
     Eq,
@@ -107,7 +107,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 out.push(Token { tok: Tok::Ident(name), span });
             }
             // Operatörler: en uzun eşleşme önce (`<=`, `<<` ... sonra tekli).
-            '=' | '!' | '<' | '>' | '+' | '-' | '*' | '&' | '|' | '^' | '~' => {
+            '=' | '!' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '~' | ':' | ';' => {
                 let next = cur.chars.get(cur.pos + 1).copied();
                 let two = match (c, next) {
                     ('=', Some('=')) => Some("=="),
@@ -116,6 +116,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                     ('>', Some('=')) => Some(">="),
                     ('<', Some('<')) => Some("<<"),
                     ('>', Some('>')) => Some(">>"),
+                    ('-', Some('>')) => Some("->"),
                     _ => None,
                 };
                 let tok = if let Some(op) = two {
@@ -132,6 +133,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                         '+' => Tok::Op("+"),
                         '-' => Tok::Op("-"),
                         '*' => Tok::Op("*"),
+                        '/' => Tok::Op("/"),
+                        '%' => Tok::Op("%"),
+                        ':' => Tok::Op(":"),
+                        ';' => Tok::Op(";"),
                         '&' => Tok::Op("&"),
                         '|' => Tok::Op("|"),
                         '^' => Tok::Op("^"),
@@ -335,10 +340,25 @@ mod tests {
     }
 
     #[test]
-    fn bolme_yuzde_unlem_other_kalir() {
-        assert!(toks("a / b").contains(&Tok::Other('/')), "`/` Other olmalı");
-        assert!(toks("a % b").contains(&Tok::Other('%')), "`%` Other olmalı");
+    fn bolme_yuzde_op_unlem_other_kalir() {
+        assert!(toks("a / b").contains(&Tok::Op("/")), "`/` Op olmalı");
+        assert!(toks("a % b").contains(&Tok::Op("%")), "`%` Op olmalı");
         assert!(toks("!a").contains(&Tok::Other('!')), "`!` Other olmalı");
+    }
+
+    #[test]
+    fn yeni_belirtecler() {
+        assert_eq!(
+            toks(": ; -> / %"),
+            vec![Tok::Op(":"), Tok::Op(";"), Tok::Op("->"), Tok::Op("/"), Tok::Op("%"), Tok::Eof]
+        );
+        assert_eq!(
+            toks("a-b"),
+            vec![Tok::Ident("a".into()), Tok::Op("-"), Tok::Ident("b".into()), Tok::Eof],
+            "`-` tek başına hâlâ eksi olmalı"
+        );
+        assert_eq!(toks("a//b"), vec![Tok::Ident("a".into()), Tok::Eof], "`//` hâlâ yorum olmalı");
+        assert_eq!(toks("- >"), vec![Tok::Op("-"), Tok::Op(">"), Tok::Eof], "boşluklu `- >` ok değildir");
     }
 
     #[test]

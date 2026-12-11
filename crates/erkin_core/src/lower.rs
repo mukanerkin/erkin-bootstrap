@@ -2,7 +2,7 @@
 
 use crate::config::{Config, Layer};
 use crate::ir::*;
-use erkin_syntax::ast::{self, ContractFile, Expr, FnDef, Program, Stmt, UnOp};
+use erkin_syntax::ast::{self, ContractFile, Expr, FnDef, Program, Stmt, TypeExpr, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::span::Span;
 use std::collections::HashMap;
@@ -30,22 +30,29 @@ impl Globals<'_> {
     }
 }
 
+/// Kancalardan sonra kalan çekirdek dışı biçimler gezinme sırasında, ilk rastlanan
+/// kendi konumuyla reddedilir (E0052–E0054, `/` `%` için E0006).
 pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     check_layers(prog, cfg)?;
+    if let Some(d) = prog.decls.first() {
+        return Err(diag::decl_without_program(&d.keyword, &d.contract, d.span));
+    }
 
     // Tek ad alanı: yerleşikler, static'ler ve fonksiyonlar. Önce hepsini topla;
     // çağrılar ve static okumaları ileriye de bakabilir.
     let mut g = Globals { funcs: HashMap::new(), statics: HashMap::new() };
     let mut statics = Vec::new();
     for s in &prog.statics {
-        if s.size == 0 {
+        no_type(&s.ty)?;
+        let size = s.size.unwrap_or(0);
+        if size == 0 {
             return Err(diag::static_size_zero(&s.name, s.span));
         }
         if g.defined(&s.name) {
             return Err(diag::duplicate_name(&s.name, s.span));
         }
         g.statics.insert(&s.name, statics.len());
-        statics.push(Static { name: s.name.clone(), size: s.size });
+        statics.push(Static { name: s.name.clone(), size });
     }
     for (id, f) in prog.functions.iter().enumerate() {
         if g.defined(&f.name) {
@@ -137,6 +144,24 @@ struct ContractCx<'a> {
     base_lower: Option<FuncId>,
 }
 
+/// Tür işaretini anlamlandıran kontrat yoksa (işaret kaldıysa) E0052.
+fn no_type(ty: &Option<TypeExpr>) -> Result<(), Diagnostic> {
+    match ty {
+        Some(t) => Err(diag::type_without_contract(t.span())),
+        None => Ok(()),
+    }
+}
+
+/// `Field`/`Index`/`Cast` için E0053; ötekiler için `None`.
+fn foreign_form(e: &Expr) -> Option<Diagnostic> {
+    match e {
+        Expr::Field { span, .. } => Some(diag::form_without_contract("`.` alan erişimi", *span)),
+        Expr::Index { span, .. } => Some(diag::form_without_contract("`[]` indeks", *span)),
+        Expr::Cast { span, .. } => Some(diag::form_without_contract("`as` dönüşümü", *span)),
+        _ => None,
+    }
+}
+
 /// `cfg.layer ≥ kaynaktaki en yüksek @katman` kuralı.
 fn check_layers(prog: &Program, cfg: &Config) -> Result<(), Diagnostic> {
     let mut highest: Option<(Layer, Span)> = None;
@@ -160,6 +185,10 @@ struct FnCx<'a> {
     uses_args: &'a mut bool,
     params: HashMap<String, u32>,
     locals: HashMap<String, u32>,
+    /// `let ad[N]` tamponları: ad → en düşük adresli yuva (adın değeri `AddrLocal`).
+    bufs: HashMap<String, u32>,
+    /// Ayrılan yerel yuva sayısı; tamponlar birden çok yuva alır.
+    slots: u32,
     /// Kullanıcı etiketleri (ayrı ad alanı, fonksiyon kapsamlı).
     labels: HashMap<String, LabelId>,
     next_label: LabelId,
@@ -173,6 +202,10 @@ fn lower_fn(
     uses_args: &mut bool,
     contract: Option<&ContractCx>,
 ) -> Result<Function, Diagnostic> {
+    for t in &f.param_types {
+        no_type(t)?;
+    }
+    no_type(&f.ret)?;
     let mut params = HashMap::new();
     for (i, p) in f.params.iter().enumerate() {
         if g.defined(p) || params.insert(p.clone(), i as u32).is_some() {
@@ -186,6 +219,8 @@ fn lower_fn(
         uses_args,
         params,
         locals: HashMap::new(),
+        bufs: HashMap::new(),
+        slots: 0,
         labels: HashMap::new(),
         next_label: 0,
         body: Vec::new(),
@@ -202,18 +237,21 @@ fn lower_fn(
     Ok(Function {
         name: f.name.clone(),
         params: f.params.len() as u32,
-        locals: cx.locals.len() as u32,
+        locals: cx.slots,
         labels: cx.next_label,
         body: cx.body,
     })
 }
 
-fn binop(op: ast::BinOp) -> BinOp {
+/// Çekirdek işleci; `/` ve `%` çekirdekte anlamsızdır (`None`): anlamlarını
+/// (işaretli/işaretsiz) bir tür kontratı verir.
+fn binop(op: ast::BinOp) -> Option<BinOp> {
     use ast::BinOp as A;
-    match op {
+    Some(match op {
         A::Add => BinOp::Add,
         A::Sub => BinOp::Sub,
         A::Mul => BinOp::Mul,
+        A::Div | A::Rem => return None,
         A::And => BinOp::And,
         A::Or => BinOp::Or,
         A::Xor => BinOp::Xor,
@@ -225,7 +263,7 @@ fn binop(op: ast::BinOp) -> BinOp {
         A::Le => BinOp::Ule,
         A::Gt => BinOp::Ugt,
         A::Ge => BinOp::Uge,
-    }
+    })
 }
 
 fn width_of(name: &str) -> Option<Width> {
@@ -252,6 +290,14 @@ fn named_binop(name: &str) -> Option<BinOp> {
 }
 
 impl FnCx<'_> {
+    /// Yeni yerel ad (`let`, `let ad[N]`): yerleşik, global, parametre ya da yerel olamaz.
+    fn fresh(&self, name: &str, span: Span) -> Result<(), Diagnostic> {
+        if self.g.defined(name) || self.params.contains_key(name) || self.locals.contains_key(name) || self.bufs.contains_key(name) {
+            return Err(diag::duplicate_name(name, span));
+        }
+        Ok(())
+    }
+
     fn new_label(&mut self) -> LabelId {
         self.next_label += 1;
         self.next_label - 1
@@ -284,18 +330,37 @@ impl FnCx<'_> {
 
     fn stmt(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
         match s {
-            Stmt::Let { name, value, span } => {
-                if self.g.defined(name) || self.params.contains_key(name) || self.locals.contains_key(name) {
-                    return Err(diag::duplicate_name(name, *span));
-                }
+            Stmt::Let { name, ty, value, span } => {
+                no_type(ty)?;
+                self.fresh(name, *span)?;
+                // `ty` yoksa ayrıştırıcı değeri zorunlu kılar; yine de sessizce geçilmez.
+                let value = value.as_ref().ok_or_else(|| diag::expected("`=`", "satır sonu", *span))?;
                 // Değer önce indirilir: `let x = x` yeni `x`'i görmemeli.
                 self.expr(value)?;
-                let slot = self.locals.len() as u32;
+                let slot = self.slots;
+                self.slots += 1;
                 self.locals.insert(name.clone(), slot);
                 self.body.push(Inst::StoreLocal(slot));
             }
+            Stmt::LetBuf { name, size, span } => {
+                self.fresh(name, *span)?;
+                // ⌈N/8⌉ ardışık yuva; yuvalar yığında aşağı doğru dizildiği için en
+                // düşük adres son yuvadır. Bildirim noktasında hepsi sıfırlanır (döngüde
+                // her geçişte yeniden).
+                let k = size.div_ceil(8) as u32;
+                for j in self.slots..self.slots + k {
+                    self.body.push(Inst::PushInt(0));
+                    self.body.push(Inst::StoreLocal(j));
+                }
+                self.bufs.insert(name.clone(), self.slots + k - 1);
+                self.slots += k;
+            }
+            Stmt::Set { place, span, .. } => {
+                // Yer ayrıştırıcıda hep `Field`/`Index`'tir; başka bir şey de adıyla reddedilir.
+                return Err(foreign_form(place).unwrap_or_else(|| diag::expected("alan ya da indeks", "ifade", *span)));
+            }
             Stmt::Assign { name, value, span } => {
-                if self.g.statics.contains_key(name.as_str()) {
+                if self.g.statics.contains_key(name.as_str()) || self.bufs.contains_key(name) {
                     return Err(diag::static_is_address(name, *span));
                 }
                 self.expr(value)?;
@@ -390,6 +455,8 @@ impl FnCx<'_> {
                     self.body.push(Inst::LoadParam(i));
                 } else if let Some(&i) = self.locals.get(name) {
                     self.body.push(Inst::LoadLocal(i));
+                } else if let Some(&i) = self.bufs.get(name) {
+                    self.body.push(Inst::AddrLocal(i));
                 } else if let Some(&i) = self.g.statics.get(name.as_str()) {
                     self.body.push(Inst::AddrStatic(i));
                 } else {
@@ -404,17 +471,23 @@ impl FnCx<'_> {
                     UnOp::Not => Inst::Not,
                 });
             }
-            Expr::Binary { op, lhs, rhs, .. } => {
+            Expr::Binary { op, lhs, rhs, span } => {
+                let op = binop(*op).ok_or_else(|| {
+                    diag::op_without_contract(if *op == ast::BinOp::Div { "/" } else { "%" }, *span)
+                })?;
                 self.expr(lhs)?;
                 self.expr(rhs)?;
-                self.body.push(Inst::Bin(binop(*op)));
+                self.body.push(Inst::Bin(op));
             }
             Expr::QualCall { ns, name, args, span } => match self.contract {
                 Some(cc) => self.qual_call(cc, ns, name, args, *span)?,
                 None => return Err(diag::outside_contract(&format!("{ns}."), *span)),
             },
+            Expr::Field { .. } | Expr::Index { .. } | Expr::Cast { .. } => {
+                return Err(foreign_form(e).expect("üç biçim de E0053"));
+            }
             Expr::AddrOf(name, span) => {
-                if self.g.statics.contains_key(name.as_str()) {
+                if self.g.statics.contains_key(name.as_str()) || self.bufs.contains_key(name) {
                     return Err(diag::static_is_address(name, *span));
                 }
                 if let Some(&i) = self.params.get(name) {
@@ -1047,5 +1120,91 @@ fn main() { }"), "E0008");
     fn uygulama_kodunda_meta_hala_e0040() {
         // Uygulama yolu (`lower`) kontrat çağrılarını indirmez.
         assert!(parse("fn main() { return meta.int(1) }").is_err());
+    }
+
+
+    // ---- M4 Görev 1: çekirdek dışı kalanlar ve tampon ----
+
+    fn hata(src: &str) -> Diagnostic {
+        lower_src(src).unwrap_err()
+    }
+
+    #[test]
+    fn tur_isareti_e0052() {
+        for (src, line, col) in [
+            ("fn main() {\n let x: u32 = 1\n}", 2, 9),
+            ("fn f(a: u32) { }\nfn main() { }", 1, 9),
+            ("fn f() -> u64 { }\nfn main() { }", 1, 11),
+            ("static s: u32\nfn main() { }", 1, 11),
+            ("fn main() {\n let h: Header\n}", 2, 9),
+        ] {
+            let e = hata(src);
+            assert_eq!((e.code, e.span), ("E0052", Some(Span { line, col })), "{src}");
+            assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn alan_indeks_as_e0053() {
+        for (src, tur, col) in [
+            ("fn main() { return h.n }", "`.` alan erişimi", 20),
+            ("fn main() { return x[1] }", "`[]` indeks", 20),
+            ("fn main() { return 1 as u8 }", "`as` dönüşümü", 20),
+            ("fn main() { h.n = 1 }", "`.` alan erişimi", 13),
+            ("fn main() { x[0] = 1 }", "`[]` indeks", 13),
+        ] {
+            let e = hata(src);
+            assert_eq!(e.code, "E0053", "{src}");
+            assert!(e.message.contains(tur), "mesaj `{tur}` içermeli: {}", e.message);
+            assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
+            assert_eq!(e.span.map(|s| s.col), Some(col), "{src}");
+        }
+    }
+
+    #[test]
+    fn bolme_e0006_ipuclu() {
+        for (src, op) in [("fn main() { return 4 / 2 }", '/'), ("fn main() { return 4 % 2 }", '%')] {
+            let e = hata(src);
+            assert_eq!(e.code, "E0006");
+            assert!(e.message.contains(op) && e.message.contains("types"), "mesaj işleci ve `types`'ı anmalı: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn bildirim_e0054() {
+        let mut p = parse("fn main() { }").unwrap();
+        let at = Span { line: 3, col: 1 };
+        p.decls.push(ast::Decl { keyword: "struct".into(), contract: "types".into(), form: ast::Form::Int(0, at), span: at });
+        let e = lower(&p, &Config::default()).unwrap_err();
+        assert_eq!((e.code, e.span), ("E0054", Some(at)));
+        assert!(e.message.contains("struct") && e.message.contains("types"), "kelime ve kontrat anılmalı: {}", e.message);
+    }
+
+    #[test]
+    fn tampon_indirme() {
+        let m = lower_src("fn main() {\n let a = 1\n let b[12]\n return b\n}").unwrap();
+        let f = &m.functions[0];
+        assert_eq!(f.locals, 3, "a için 1, b[12] için ⌈12/8⌉ = 2 yuva");
+        assert_eq!(
+            f.body,
+            vec![
+                Inst::PushInt(1), Inst::StoreLocal(0),
+                Inst::PushInt(0), Inst::StoreLocal(1),
+                Inst::PushInt(0), Inst::StoreLocal(2),
+                Inst::AddrLocal(2), Inst::Return,
+            ],
+            "tampon sıfırlanmalı; adı en düşük adres (son yuva) olmalı"
+        );
+        // Tampondan sonra gelen let yeni yuva alır.
+        let m = lower_src("fn main() {\n let b[8]\n let c = 2\n return c\n}").unwrap();
+        assert_eq!(m.functions[0].locals, 2);
+        assert_eq!(m.functions[0].body[2..4], [Inst::PushInt(2), Inst::StoreLocal(1)]);
+        assert_eq!(code_of("fn main() {\n let b[8]\n let b = 1\n}"), "E0008");
+    }
+
+    #[test]
+    fn tampon_atanamaz() {
+        assert_eq!(code_of("fn main() {\n let b[8]\n b = 1\n}"), "E0036");
+        assert_eq!(code_of("fn main() {\n let b[8]\n return &b\n}"), "E0036");
     }
 }
