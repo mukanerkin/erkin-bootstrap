@@ -146,6 +146,13 @@ pub fn invalid_project_name(name: &str) -> Diagnostic {
     bare("E0032", format!("geçersiz proje adı: `{name}`; yalnız `a-z`, `0-9`, `_` ve `-` kullanılabilir"))
 }
 
+/// `uncle new`: ad bir tanımlayıcı değil (giriş dosyasının modül adı olur). `suggestion`:
+/// `-` yerine `_` ile geçerli olan ad.
+pub fn invalid_new_name(name: &str, suggestion: Option<&str>) -> Diagnostic {
+    let hint = suggestion.map(|s| format!("; öneri: `{s}`")).unwrap_or_default();
+    bare("E0032", format!("geçersiz proje adı: `{name}`; ad küçük harf ya da `_` ile başlar, yalnız `a-z`, `0-9` ve `_` içerir (giriş dosyası `src/<ad>.erkin` bir modüldür){hint}"))
+}
+
 pub fn path_exists(path: &str) -> Diagnostic {
     bare("E0033", format!("`{path}` zaten var; hiçbir şey ezilmedi"))
 }
@@ -221,7 +228,17 @@ pub fn decl_without_program(keyword: &str, contract: &str, span: Span) -> Diagno
 
 /// `use` satırında dosya adı yerine başka bir şey (boş liste, sonda virgül, anahtar kelime).
 pub fn use_syntax(found: &str, span: Span) -> Diagnostic {
-    at("E0055", format!("`use` satırında dosya adı bekleniyordu, {found} bulundu (biçim: `use a, b`)"), span)
+    at("E0055", format!("`use` satırında dosya adı bekleniyordu, {found} bulundu (biçim: `use a, b/c`)"), span)
+}
+
+/// `use a//b`: yolda boş parça (iki `/` arasında ad yok).
+pub fn use_empty_part(span: Span) -> Diagnostic {
+    at("E0055", "`use` yolunda boş parça: iki `/` arasında dosya ya da dizin adı olmalı (biçim: `use a/b`)".to_string(), span)
+}
+
+/// `use a / b`: yol parçaları arasında boşluk.
+pub fn use_path_gap(span: Span) -> Diagnostic {
+    at("E0055", "`use` yolunda `/` parçalara bitişik yazılır (biçim: `use a/b`, boşluksuz)".to_string(), span)
 }
 
 /// `use` dosyanın başında değil ya da ikinci kez yazılmış.
@@ -229,9 +246,10 @@ pub fn use_misplaced(span: Span) -> Diagnostic {
     at("E0055", "`use` yalnız dosyanın başında, `@katman` satırlarından sonra ve en fazla bir kez yazılır".to_string(), span)
 }
 
-/// `searched`: aranan dosyanın yolu.
-pub fn use_missing_file(module: &str, searched: &str, span: Span) -> Diagnostic {
-    at("E0056", format!("`use {module}`: dosya bulunamadı (aranan: `{searched}`)"), span)
+/// `searched`: aranan bütün yollar, arama sırasıyla (proje `src/`, sonra `lib` kademeleri).
+pub fn use_missing_file(module: &str, searched: &[String], span: Span) -> Diagnostic {
+    let list: Vec<String> = searched.iter().map(|p| format!("`{p}`")).collect();
+    at("E0056", format!("`use {module}`: dosya bulunamadı (aranan: {})", list.join(", ")), span)
 }
 
 pub fn use_self(module: &str, span: Span) -> Diagnostic {
@@ -267,9 +285,12 @@ pub fn pub_main(span: Span) -> Diagnostic {
     at("E0062", "`main` `pub` olamaz; giriş fonksiyonu başka dosyaya açılmaz".to_string(), span)
 }
 
-/// `src/` altında `.erkin` olmayan dosya ya da `contracts/` dışında alt dizin.
+/// `src/` altında `.erkin` olmayan dosya ya da adı tanımlayıcı olmayan dosya/dizin.
 pub fn unknown_src_entry(path: &str) -> Diagnostic {
-    bare("E0063", format!("`src/` altında tanınmayan dosya ya da dizin: `{path}` (yalnız `.erkin` dosyaları, `contracts/` ve `config.erkin` olur)"))
+    bare(
+        "E0063",
+        format!("`src/` altında tanınmayan dosya ya da dizin: `{path}` (yalnız adı tanımlayıcı olan `.erkin` dosyaları ve dizinler, `contracts/` ve `config.erkin` olur)"),
+    )
 }
 
 pub fn static_init_byte(name: &str, value: u64, span: Span) -> Diagnostic {
@@ -649,6 +670,7 @@ mod tests {
             (io("a", "yok").code, "E0030"),
             (project_entry_missing("a/src/a.erkin").code, "E0031"),
             (invalid_project_name("A b").code, "E0032"),
+            (invalid_new_name("a-b", Some("a_b")).code, "E0032"),
             (path_exists("p").code, "E0033"),
             (no_value("store8", s).code, "E0034"),
             (unknown_label("top", s).code, "E0035"),
@@ -682,7 +704,7 @@ mod tests {
         let durumlar = [
             (use_syntax("`fn`", s), "E0055", "fn"),
             (use_misplaced(s), "E0055", "use"),
-            (use_missing_file("ozet", "src/ozet.erkin", s), "E0056", "src/ozet.erkin"),
+            (use_missing_file("ozet", &["src/ozet.erkin".into(), "/ev/.erkin/lib/ozet.erkin".into()], s), "E0056", "`src/ozet.erkin`, `/ev/.erkin/lib/ozet.erkin`"),
             (use_self("nesne", s), "E0057", "nesne"),
             (name_not_used("yaz", "nesne", s), "E0058", "use nesne"),
             (name_private("yardimci", "nesne", s), "E0059", "`yardimci` `nesne` dosyasına özel"),

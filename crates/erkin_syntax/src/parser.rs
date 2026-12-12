@@ -162,6 +162,8 @@ struct Parser<'h> {
     expansions: Vec<(Span, String)>,
     /// Açılmakta olan fonksiyonda şimdiye kadar bildirilen adlar.
     declared: Vec<String>,
+    /// Kaynak satırları: lexer yorumları atar; `use a//b`'deki boş parçayı görmek için.
+    lines: Vec<Vec<char>>,
 }
 
 pub fn parse(src: &str) -> Result<Program, Diagnostic> {
@@ -196,7 +198,8 @@ impl<'h> Parser<'h> {
         for t in &mut toks {
             t.span.file = file;
         }
-        Ok(Parser { toks, pos: 0, mode, host, expansions: Vec::new(), declared: Vec::new() })
+        let lines = src.lines().map(|l| l.chars().collect()).collect();
+        Ok(Parser { toks, pos: 0, mode, host, expansions: Vec::new(), declared: Vec::new(), lines })
     }
 
     fn peek(&self) -> &Tok {
@@ -351,17 +354,11 @@ impl<'h> Parser<'h> {
         })
     }
 
-    /// `use` tüketildi: `a, b` ve satır sonu. Her sözdizimi hatası `E0055`.
+    /// `use` tüketildi: `a, b/c` ve satır sonu. Her sözdizimi hatası `E0055`.
     fn use_list(&mut self) -> Result<Vec<(String, Span)>, Diagnostic> {
         let mut out = Vec::new();
         loop {
-            match self.peek().clone() {
-                Tok::Ident(n) if !KEYWORDS.contains(&n.as_str()) => {
-                    let at = self.bump().span;
-                    out.push((n, at));
-                }
-                t => return Err(diag::use_syntax(&diag::describe(&t), self.span())),
-            }
+            out.push(self.use_path()?);
             match self.peek().clone() {
                 Tok::Comma => {
                     self.bump();
@@ -370,6 +367,42 @@ impl<'h> Parser<'h> {
                 t => return Err(diag::use_syntax(&diag::describe(&t), self.span())),
             }
         }
+    }
+
+    /// Bir `use` öğesi: `ad ('/' ad)*`, araları boşluksuz. Konum ilk parçanın başıdır.
+    /// `..`, boş parça, baştaki ya da sondaki `/` E0055.
+    fn use_path(&mut self) -> Result<(String, Span), Diagnostic> {
+        let at = self.span();
+        let mut path = String::new();
+        loop {
+            let part = self.span();
+            let name = match self.peek().clone() {
+                Tok::Ident(n) if !KEYWORDS.contains(&n.as_str()) => n,
+                t => return Err(diag::use_syntax(&diag::describe(&t), part)),
+            };
+            self.bump();
+            path.push_str(&name);
+            // Tanımlayıcılar ASCII'dir; sütun karakter sayar.
+            let end = Span { col: part.col + name.len() as u32, ..part };
+            if self.comment_at(end) {
+                return Err(diag::use_empty_part(end));
+            }
+            match self.peek() {
+                Tok::Op("/") if self.span() == end => {
+                    self.bump();
+                    path.push('/');
+                }
+                Tok::Op("/") => return Err(diag::use_path_gap(self.span())),
+                _ => return Ok((path, at)),
+            }
+        }
+    }
+
+    /// `s` konumunda `//` (lexer'ın attığı bir yorum) başlıyor mu.
+    fn comment_at(&self, s: Span) -> bool {
+        let Some(line) = self.lines.get(s.line as usize - 1) else { return false };
+        let i = s.col as usize - 1;
+        line.get(i) == Some(&'/') && line.get(i + 1) == Some(&'/')
     }
 
     /// Üst seviye kontrat kelimesi: ayrıştırma sahibi kontratın `expand_decl`'ine devredilir.
@@ -1986,6 +2019,38 @@ mod tests {
         assert!(parse("use a\n\nfn f() {}").unwrap().files.is_empty(), "tek dosyada dosya tablosu boş olmalı");
         // `@katman` olmadan da dosyanın ilk satırı olabilir.
         assert_eq!(parse("use a\nfn f() {}").unwrap().uses.len(), 1);
+    }
+
+    #[test]
+    fn use_yolu_ayristirilir() {
+        let p = parse("use a/b/c, d\nfn f() {}").unwrap();
+        let adlar: Vec<&str> = p.uses.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(adlar, vec!["a/b/c", "d"], "dizinli yol tek öğe olmalı");
+        assert_eq!(p.uses[0].1, Span::new(1, 5), "yolun konumu ilk parçanın başı olmalı");
+        assert_eq!(p.uses[1].1, Span::new(1, 12), "ikinci öğenin konumu kendi yeri olmalı");
+        // Yoldan sonra yorum serbesttir (boşlukla ayrılmışsa).
+        let p = parse("use third_party/foo // açıklama\nfn f() {}").unwrap();
+        assert_eq!(p.uses[0].0, "third_party/foo");
+    }
+
+    #[test]
+    fn use_yolu_hatalari() {
+        let durumlar = [
+            ("use a/../b\n", Span::new(1, 7), "`..` parçası"),
+            ("use /a\n", Span::new(1, 5), "baştaki `/`"),
+            ("use a/\n", Span::new(1, 7), "sondaki `/`"),
+            ("use a//b\n", Span::new(1, 6), "boş parça"),
+            ("use a/, b\n", Span::new(1, 7), "virgülden önce `/`"),
+            ("use a / b\n", Span::new(1, 7), "parçalar arasında boşluk"),
+            ("use a/fn\n", Span::new(1, 7), "anahtar kelime parça olamaz"),
+            ("use a/3\n", Span::new(1, 7), "sayı parça olamaz"),
+        ];
+        for (src, yer, neden) in durumlar {
+            let e = parse(src).unwrap_err();
+            assert_eq!(e.code, "E0055", "{neden}: {src:?} → {}", e.message);
+            assert_eq!(e.span, Some(yer), "{neden}: konum");
+        }
+        assert!(parse("use a//b\n").unwrap_err().message.contains("boş"), "boş parça adıyla anılmalı");
     }
 
     #[test]

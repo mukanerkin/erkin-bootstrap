@@ -1,0 +1,13 @@
+// NUL ile biten dizeyi stdout'a yazar, uzunluğunu döner.
+@metal
+
+pub fn yaz(s) {
+    let n = 0
+    label don
+    if load8(s + n) != 0 {
+        n = n + 1
+        goto don
+    }
+    syscall(1, 1, s, n)
+    return n
+}

@@ -2,7 +2,7 @@
 //! çıktının atomik yazımı.
 
 use crate::cli::BuildArgs;
-use crate::sources::{hide_prefixes, load_project_sources};
+use crate::sources::{hide_prefixes, load_project_sources, LibPaths, Sources};
 use erkin_core::config::{parse_config, Config, ContractRef, Layer};
 use erkin_core::ir::Module;
 use erkin_core::lower::lower;
@@ -101,6 +101,8 @@ pub struct Frontend {
     pub contracts: Vec<(ResolvedContract, bool)>,
     pub target: String,
     pub locator: Locator,
+    /// `use` çözümleri (bkz. `Sources::modules`).
+    pub modules: Vec<(String, PathBuf)>,
 }
 
 /// Birleşik programın dosyaları ve kontrat genişletmeleri: bir teşhisin `span.file`'ından yolu
@@ -157,7 +159,8 @@ pub fn front_end_full(
         (p, d)
     })?;
     let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
-    let (prog, files) = load_project_sources(root, entry_module, test_file, &expander)?;
+    let lib = LibPaths::from_env(exe_dir.as_deref());
+    let Sources { program: prog, paths: files, modules } = load_project_sources(root, entry_module, test_file, &lib, &expander)?;
     let mut locator = Locator { files, info: prog.files.clone(), expansions: Vec::new() };
     // Kancalar config sırasıyla, katman numarasıyla koşar: 0 @metal … 3 @script.
     let layer = hook_layer(&prog, &cfg).map_err(|d| locator.place(d))?;
@@ -173,7 +176,7 @@ pub fn front_end_full(
         .zip(&set.exposed)
         .map(|(c, e)| (ResolvedContract { name: c.name.clone(), chain: c.chain.clone() }, *e))
         .collect();
-    Ok(Frontend { module, contracts, target: cfg.target, locator })
+    Ok(Frontend { module, contracts, target: cfg.target, locator, modules })
 }
 
 /// Modülü meta-VM'de koşturur (`target = vm`). `Ok(çıkış kodu)` ya da VM teşhisi, dosyasıyla.
@@ -314,12 +317,21 @@ fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
     }
 }
 
+/// `uncle check` çıktısı: kütüphaneden gelen ya da kütüphanedekini ezen her modül ve seçilen
+/// dosya (proje dosyası köke göreli, kütüphane dosyası mutlak).
+fn print_modules(project: &Project, modules: &[(String, PathBuf)]) {
+    for (m, p) in modules {
+        println!("modül {m} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
+    }
+}
+
 /// `uncle check`: `compile` ile aynı ön yüz, ama kod üretmez ve hiçbir şey yazmaz.
 pub fn check(args: &BuildArgs) -> i32 {
     match front_end_project(args) {
         Ok((project, fe)) => {
             println!("sorun yok: {}", project.name);
             print_contracts(&project, &fe.contracts);
+            print_modules(&project, &fe.modules);
             0
         }
         Err(()) => 2,

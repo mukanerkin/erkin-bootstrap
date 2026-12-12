@@ -83,6 +83,26 @@ fn new_gecersiz_ad_reddedilir() {
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "reddedilen adla hiçbir şey oluşmamalı");
 }
 
+#[test]
+fn new_tanimlayici_olmayan_ad_reddedilir() {
+    // B1: proje adı giriş dosyasının modül adıdır; `uncle new` kendi `check`'inden geçmeyen
+    // proje kurmaz (M5'ten kalan tutarsızlık).
+    let tmp = temp_dir("new-tanimlayici");
+    for (ad, oneri) in [("ornek-selam", Some("ornek_selam")), ("1abc", None), ("a-", Some("a_"))] {
+        let o = uncle_in(&tmp, &["new", ad]);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(2), "`{ad}` reddedilmeli: {err}");
+        assert!(o.stdout.is_empty(), "`{ad}`: stdout boş olmalı");
+        assert!(err.starts_with("hata[E0032]"), "`{ad}`: E0032 bekleniyordu: {err}");
+        match oneri {
+            Some(o) => assert!(err.contains(&format!("`{o}`")), "`{ad}`: öneri `{o}` bekleniyordu: {err}"),
+            None => assert!(!err.contains("öneri"), "`{ad}`: öneri beklenmiyordu: {err}"),
+        }
+    }
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "reddedilen adla hiçbir şey oluşmamalı");
+    assert!(uncle_in(&tmp, &["new", "ornek_selam"]).status.success(), "alt çizgili ad kabul edilmeli");
+}
+
 // ---- Görev 10: uncle compile ----
 
 /// Geçici dizinde `p` projesini oluşturur ve (tmp, proje yolu) döndürür.
