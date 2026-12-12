@@ -1,0 +1,8 @@
+@metal
+
+// Sınamalar bu dosyanın yerine kendi kaynaklarını yazar.
+fn main() -> u8 {
+    let x: u8 = 255
+    x = x + 1
+    return x
+}

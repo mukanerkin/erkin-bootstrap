@@ -1,0 +1,63 @@
+@sys
+
+// 32 bitlik karıştırma: SHA-256 turuna benzer döndürme, xor ve başa saran toplama.
+// Temel projelerin en büyüğü; `types` kancasının adım sayısı bunun üstünde ölçülür.
+
+fn rotr(x: u32, n: u32) -> u32 {
+    return (x >> n) | (x << (32 - n))
+}
+
+fn sigma0(x: u32) -> u32 {
+    return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22)
+}
+
+fn sigma1(x: u32) -> u32 {
+    return rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25)
+}
+
+fn ch(e: u32, f: u32, g: u32) -> u32 {
+    return (e & f) ^ (~e & g)
+}
+
+fn maj(a: u32, b: u32, c: u32) -> u32 {
+    return (a & b) ^ (a & c) ^ (b & c)
+}
+
+// İşaretli kısım: -7 / 2 = -3, -7 % 2 = -1; i8 başa sarar.
+fn isaretli() -> i64 {
+    let a: i32 = -7
+    let q: i32 = a / 2
+    let r: i32 = a % 2
+    let y: i8 = 127
+    y = y + 1
+    let s: i64 = q + r + y
+    return s
+}
+
+fn main() -> u64 {
+    let a: u32 = 0x6a09e667
+    let b: u32 = 0xbb67ae85
+    let c: u32 = 0x3c6ef372
+    let d: u32 = 0xa54ff53a
+    let e: u32 = 0x510e527f
+    let f: u32 = 0x9b05688c
+    let g: u32 = 0x1f83d9ab
+    let h: u32 = 0x5be0cd19
+    for i in 0..64 {
+        let w: u32 = (i as u32) * 0x9e3779b9
+        let t1: u32 = h + sigma1(e) + ch(e, f, g) + w
+        let t2: u32 = sigma0(a) + maj(a, b, c)
+        h = g
+        g = f
+        f = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + t2
+    }
+    let s: i64 = isaretli()
+    // -3 + -1 + -128 = -132; 132 & 255 sınamada ayrıca denetlenir.
+    let k: u8 = (s as u8) ^ ((a >> 24) as u8)
+    return k
+}
