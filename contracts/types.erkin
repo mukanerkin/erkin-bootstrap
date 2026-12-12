@@ -304,7 +304,9 @@ contract types {
                         msg_start(c)
                         msg_str(c, "`")
                         msg_name(c, name)
-                        msg_str(c, "` iki dosyada `pub struct` olarak tanımlı; `pub` yapı adları proje genelinde tek olmalı")
+                        msg_str(c, "` ")
+                        msg_file(c, meta.file_of(meta.map_get(part(meta.map_get(load64(c + 72), name), c), 4)))
+                        msg_str(c, " dosyasında da `pub struct` olarak tanımlı; `pub` yapı adları proje genelinde tek olmalı")
                         msg_fail(d, c)
                     }
                 }
@@ -363,7 +365,9 @@ contract types {
             msg_start(c)
             msg_str(c, "`")
             msg_name(c, tn)
-            msg_str(c, "` yapısı başka bir dosyaya özel; o dosyada `pub struct ")
+            msg_str(c, "` yapısı ")
+            msg_file(c, meta.file_of(meta.map_get(load64(c + 80), tn)))
+            msg_str(c, " dosyasına özel; o dosyada `pub struct ")
             msg_name(c, tn)
             msg_str(c, "` yaz")
             msg_fail(tn, c)
@@ -1400,6 +1404,15 @@ contract types {
     fn msg_name(c, h) {
         let n = load64(c + 40)
         store64(c + 40, n + meta.name_text(h, load64(c + 32) + n, 256 - n))
+        return 0
+    }
+
+    // Dosyanın yolunu ters tırnak içinde ekler (`src/nesne.erkin`).
+    fn msg_file(c, f) {
+        msg_str(c, "`")
+        let n = load64(c + 40)
+        store64(c + 40, n + meta.file_text(f, load64(c + 32) + n, 256 - n))
+        msg_str(c, "`")
         return 0
     }
 

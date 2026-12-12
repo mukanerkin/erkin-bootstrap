@@ -3,7 +3,7 @@
 use crate::vm::{Memory, MetaHost};
 use erkin_core::ir::MetaFn;
 use crate::program::{self, Node, BUILT};
-use erkin_syntax::ast::{BinOp, Expr, Form, Stmt, TypeExpr};
+use erkin_syntax::ast::{BinOp, Expr, FileInfo, Form, Stmt, TypeExpr};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::Cursor;
 use erkin_syntax::span::Span;
@@ -112,8 +112,8 @@ pub struct Host<'x, 'a, 'h> {
     cur: Option<&'x mut Cursor<'a, 'h>>,
     /// `Some(katman)`: `program` kancası modu; düğüm işlevleri ve `layer()` açıktır.
     layer: Option<u64>,
-    /// Birleşik programın dosya katmanları (indeks = `Span.file`); tek dosyada boş.
-    files: Vec<Option<String>>,
+    /// Birleşik programın dosya tablosu (indeks = `Span.file`); tek dosyada boş.
+    files: Vec<FileInfo>,
 }
 
 impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
@@ -199,14 +199,22 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         self.layer
     }
 
-    /// Program kancasında dosyaların `@katman` adları (`Program.files` sırasıyla).
-    pub(crate) fn set_files(&mut self, files: Vec<Option<String>>) {
+    /// Program kancasında birleşik programın dosya tablosu (`Program.files`).
+    pub(crate) fn set_files(&mut self, files: Vec<FileInfo>) {
         self.files = files;
     }
 
     /// Dosyanın `@katman` adı; dosya tabloda yoksa ya da katmansızsa `None`.
     pub(crate) fn file_layer(&self, file: u32) -> Option<&str> {
-        self.files.get(file as usize).and_then(|l| l.as_deref())
+        self.files.get(file as usize).and_then(|f| f.layer.as_deref())
+    }
+
+    /// Dosyanın proje köküne göre yolu (`src/nesne.erkin`); tek dosyada 0. dosya boş dizedir.
+    fn file_path(&self, file: u64) -> Option<&str> {
+        if self.files.is_empty() {
+            return (file == 0).then_some("");
+        }
+        usize::try_from(file).ok().and_then(|i| self.files.get(i)).map(|f| f.path.as_str())
     }
 
     /// `Cursor` tutamacı (her zaman 1).
@@ -402,6 +410,19 @@ pub(crate) fn user_name(n: &str) -> &str {
     if fresh { n } else { ad }
 }
 
+/// Metni `adr`'ye NUL ile bitirerek yazar; `max - 1` baytta keser (`max` 0 ise hiçbir şey
+/// yazmaz). Yazılan uzunluk döner.
+fn write_text(mem: &mut Memory, n: &str, adr: u64, max: u64) -> Result<u64, Diagnostic> {
+    if max == 0 {
+        return Ok(0);
+    }
+    let keep = n.len().min((max - 1).min(usize::MAX as u64) as usize);
+    let mut bytes = n.as_bytes()[..keep].to_vec();
+    bytes.push(0);
+    mem.write_bytes(adr, &bytes)?;
+    Ok(keep as u64)
+}
+
 impl MetaHost for Host<'_, '_, '_> {
     fn call(&mut self, f: MetaFn, a: &[u64], mem: &mut Memory) -> Result<u64, Diagnostic> {
         let at = self.at;
@@ -443,15 +464,15 @@ impl MetaHost for Host<'_, '_, '_> {
             // Adın metni `adr`'ye NUL ile biter; `max - 1` baytta kesilir. Yazılan uzunluk döner.
             MetaFn::NameText => {
                 let n = self.item_name(a[0]).ok_or_else(|| self.bad(f.name(), "adlı öğe", a[0]))?;
-                let n = user_name(&n);
-                if a[2] == 0 {
-                    return Ok(0);
+                write_text(mem, user_name(&n), a[1], a[2])
+            }
+            // Dosya yolu `name_text` sözleşmesiyle; yalnız program kancasında.
+            MetaFn::FileText => {
+                if self.layer.is_none() {
+                    return Err(diag::meta_program_only(self.contract, f.name(), Some(at)));
                 }
-                let keep = n.len().min((a[2] - 1).min(usize::MAX as u64) as usize);
-                let mut bytes = n.as_bytes()[..keep].to_vec();
-                bytes.push(0);
-                mem.write_bytes(a[1], &bytes)?;
-                Ok(keep as u64)
+                let n = self.file_path(a[0]).ok_or_else(|| self.bad(f.name(), "dosya tablosunda bir indeks", a[0]))?.to_string();
+                write_text(mem, &n, a[1], a[2])
             }
             MetaFn::Declared => {
                 let n = self.name_arg(f, a[0], mem)?;
@@ -929,7 +950,7 @@ mod tests {
         let yasak = [
             MetaFn::Is, MetaFn::ChildCount, MetaFn::Child, MetaFn::IntValue, MetaFn::NameEq,
             MetaFn::OpEq, MetaFn::TypeOf, MetaFn::SetType, MetaFn::Replace, MetaFn::Layer,
-            MetaFn::Parent, MetaFn::LayerOf, MetaFn::StaticData, MetaFn::FileOf, MetaFn::IsPub,
+            MetaFn::Parent, MetaFn::LayerOf, MetaFn::StaticData, MetaFn::FileOf, MetaFn::IsPub, MetaFn::FileText,
         ];
         for f in yasak {
             let args = (0..f.arity()).map(|_| i(0)).collect();

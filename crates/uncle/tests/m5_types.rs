@@ -270,7 +270,7 @@ fn cok_dosya_ozel_struct_baska_dosyada() {
     let a = "@sys\nstruct Ad { a: u8 }\n";
     // "fn f(p: *Ad) -> u64": `Ad` 10. sütunda (dosya 0).
     let giris = "@sys\nfn f(p: *Ad) -> u64 { return 0 }\n";
-    cok_red(&[giris, a], 1, 0, (2, 10), &["`Ad` yapısı başka bir dosyaya özel", "`pub struct Ad`"]);
+    cok_red(&[giris, a], 1, 0, (2, 10), &["`Ad` yapısı `src/m1.erkin` dosyasına özel", "`pub struct Ad`"]);
 }
 
 #[test]
@@ -297,6 +297,6 @@ fn cok_dosya_pub_struct_cakismasi() {
     // İkinci bildirim dosya 1, satır 3; konum `struct` kelimesi değil bildirimin başı.
     let e = cok_dosya(&[d0, d1], 1).expect_err("iki dosyada aynı pub struct teşhis olmalı");
     assert_eq!(e.code, "E0045", "{}", e.message);
-    assert!(e.message.contains("`Ad` iki dosyada `pub struct`"), "{}", e.message);
+    assert!(e.message.contains("`Ad` `src/m0.erkin` dosyasında da `pub struct` olarak tanımlı"), "{}", e.message);
     assert_eq!(e.span.map(|s| (s.file, s.line)), Some((1, 3)), "konum ikinci bildirim: {}", e.message);
 }

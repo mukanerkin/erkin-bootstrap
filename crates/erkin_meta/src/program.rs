@@ -1055,7 +1055,7 @@ pub(crate) fn run_program_hooks_limited(set: &ContractSet, mut prog: Program, la
         // Her kanca kendi VM'i ve kendi arenasıyla koşar.
         let mut vm = Vm::load(c.module.clone(), &c.name)?;
         let mut host = Host::for_program(&c.name, &counter, layer);
-        host.set_files(prog.files.iter().map(|f| f.layer.clone()).collect());
+        host.set_files(prog.files.clone());
         let root = build_program(&mut host, &prog)?;
         // Kurulan öğenin geçici konumu teşhise sızmaz.
         let konum = |mut e: Diagnostic| {
@@ -1964,5 +1964,44 @@ fn main() { return 0 }
             let out = kos(c(f), src).unwrap();
             assert_eq!((out.statics[0].public, out.statics[1].public), (true, false), "`{}` ile değiştirmede pub korunmalı", f.name());
         }
+    }
+
+    /// `file_text(dosya, &yerel0, max)`: sonuç fn 0'ın dönüş değeri olur,
+    /// `uzunluk << 32 | load32(&yerel0)`.
+    fn file_text_kancasi(dosya: Vec<Inst>, max: u64) -> LoadedContract {
+        use erkin_core::ir::Width;
+        let mut deger = vec![Inst::AddrLocal(0), Inst::PushInt(0), Inst::Store(Width::W64)];
+        deger.extend(mc(MetaFn::FileText, vec![dosya, vec![Inst::AddrLocal(0)], i(max)]));
+        deger.extend([Inst::PushInt(32), Inst::Bin(IrOp::Shl), Inst::AddrLocal(0), Inst::Load(Width::W32), Inst::Bin(IrOp::Or)]);
+        let donus = ch(ch(ch(p(0), 0), 1), 0);
+        kanca(2, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![deger])])), ret(i(0))], &[])
+    }
+
+    #[test]
+    fn file_text_dosya_yolunu_yazar() {
+        let cok = || {
+            let mut prog = parse(UC_FN).unwrap();
+            prog.functions[1].span.file = 1;
+            prog.files = vec![dosya("p", None), dosya("b", Some("sys"))];
+            prog
+        };
+        let kos_ = |c: LoadedContract, prog: Program| run_program_hooks(&set_of(vec![c], vec![true]), prog, 0);
+        // fn b'nin dosyası: "src/b.erkin"; max 8 → 7 bayt "src/b.e" ve NUL.
+        let out = kos_(file_text_kancasi(mc(MetaFn::FileOf, vec![ch(p(0), 1)]), 8), cok()).unwrap();
+        assert_eq!(donusler(&out)[0], 7 << 32 | 0x2f63_7273, "`src/` ile başlayan 7 bayt yazılmalı");
+        // max 5 → "src/" ve NUL; max 0 → hiçbir şey yazılmaz.
+        let out = kos_(file_text_kancasi(i(1), 5), cok()).unwrap();
+        assert_eq!(donusler(&out)[0], 4 << 32 | 0x2f63_7273, "max 5: dört bayt ve NUL");
+        let out = kos_(file_text_kancasi(i(0), 0), cok()).unwrap();
+        assert_eq!(donusler(&out)[0], 0, "max 0 hiçbir şey yazmamalı");
+        // Geçersiz indeks meta hatası.
+        let e = kos_(file_text_kancasi(i(2), 8), cok()).unwrap_err();
+        assert_eq!(e.code, "E0050", "dosya tablosu dışındaki indeks reddedilmeli: {}", e.message);
+        assert!(e.message.contains("file_text"), "mesaj işlevi anmalı: {}", e.message);
+        // Tek dosya: 0 boş dize, başka indeks hata.
+        let out = kos_(file_text_kancasi(i(0), 8), parse(UC_FN).unwrap()).unwrap();
+        assert_eq!(donusler(&out)[0], 0, "tek dosyada boş dize (yalnız NUL)");
+        let e = kos_(file_text_kancasi(i(1), 8), parse(UC_FN).unwrap()).unwrap_err();
+        assert_eq!(e.code, "E0050", "tek dosyada 1 geçersiz: {}", e.message);
     }
 }
