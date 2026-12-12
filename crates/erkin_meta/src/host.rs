@@ -711,7 +711,7 @@ mod tests {
     fn kos(host: &mut Host, strs: &[&str], mut body: Vec<Inst>) -> Result<u64, Diagnostic> {
         body.push(Inst::Return);
         let m = Module {
-            functions: vec![Function { name: "f".into(), params: 0, locals: 0, labels: 0, body }],
+            functions: vec![Function { name: "f".into(), params: 0, locals: 0, labels: 0, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }],
             strings: strs.iter().map(|x| x.as_bytes().to_vec()).collect(),
             statics: vec![],
             main: 0,
@@ -1094,7 +1094,7 @@ mod tests {
         body.extend(mc(MetaFn::NameText, vec![ad_ifadesi, adres, i(max)]));
         body.extend([Inst::PushInt(32), Inst::Bin(IrBin::Shl), Inst::AddrLocal(0), Inst::Load(Width::W32), Inst::Bin(IrBin::Or), Inst::Return]);
         let m = Module {
-            functions: vec![Function { name: "f".into(), params: 0, locals: 2, labels: 0, body }],
+            functions: vec![Function { name: "f".into(), params: 0, locals: 2, labels: 0, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }],
             strings: strs.iter().map(|x| x.as_bytes().to_vec()).collect(),
             statics: vec![],
             main: 0,

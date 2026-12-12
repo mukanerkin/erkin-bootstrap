@@ -170,7 +170,8 @@ mod tests {
         e
     }
     fn func(name: &str, locals: u32, body: Vec<Vec<Inst>>) -> Function {
-        Function { name: name.into(), params: 1, locals, labels: 0, body: body.into_iter().flatten().collect() }
+        let body: Vec<Inst> = body.into_iter().flatten().collect();
+        Function { name: name.into(), params: 1, locals, labels: 0, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }
     }
     fn push(b: u32, x: Vec<Inst>) -> Vec<Inst> {
         drop_(mc(MetaFn::BlockPush, vec![l(b), x]))

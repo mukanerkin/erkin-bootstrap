@@ -3,7 +3,7 @@
 
 use crate::cli::BuildArgs;
 use crate::sources::{hide_prefixes, load_project_sources};
-use erkin_core::config::{parse_config, Config, Layer};
+use erkin_core::config::{parse_config, Config, ContractRef, Layer};
 use erkin_core::ir::Module;
 use erkin_core::lower::lower;
 use erkin_syntax::diag::{self, Diagnostic};
@@ -91,26 +91,30 @@ fn hook_layer(prog: &Program, cfg: &Config) -> Result<Layer, Diagnostic> {
 /// Bir projeyi kod üretmeden indirir: config → kontratlar → kaynakları bulma ve her dosyayı
 /// ayrıştırma (kontrat genişletmesiyle) → birleştirme ve görünürlük → `program` kancaları →
 /// katman kuralı (dosya başına) → `lower`. Teşhisle birlikte teşhisin ait olduğu dosyanın
-/// yolunu döndürür (`span.file`'a göre). `layer` verilirse config'teki katmanı ezer.
+/// yolunu döndürür (`span.file`'a göre). `overrides` config'teki değerleri ezer.
 /// `test_file` verilirse giriş o dosyadır (bkz. `sources::load_project_sources`).
 pub fn front_end_full(
     root: &Path,
     entry_module: &str,
     test_file: Option<&Path>,
-    layer: Option<Layer>,
+    overrides: &Overrides,
 ) -> Result<(Module, Vec<(ResolvedContract, bool)>), Failure> {
     let config = root.join("src/config.erkin");
     let read = |p: &Path| fs::read_to_string(p).map_err(|e| (p.to_path_buf(), diag::io(&p.display().to_string(), e)));
     let cfg_text = read(&config)?;
     let mut cfg: Config = parse_config(&cfg_text).map_err(|d| (config.clone(), d))?;
-    if let Some(l) = layer {
-        cfg.layer = l;
-    }
+    overrides.apply(&mut cfg);
 
     let project_src = root.join("src");
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let paths = SearchPaths::from_env(&project_src, exe_dir.as_deref());
-    let set = load_contracts(&cfg.contracts, &paths, root, &mut ExpanderFactory::default())?;
+    let set = load_contracts(&cfg.contracts, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
+        // Komuttan gelen kontrat başvurularının konumu config dosyasını göstermez; konumu sil.
+        if overrides.contracts.is_some() && p == config {
+            d.span = None;
+        }
+        (p, d)
+    })?;
     let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
     let (prog, files) = load_project_sources(root, entry_module, test_file, &expander)?;
     // Teşhisin dosyası konumundan; konumsuz teşhis giriş dosyasına aittir. İç önekler silinir.
@@ -146,22 +150,76 @@ pub fn build_file(
     root: &Path,
     entry_module: &str,
     test_file: Option<&Path>,
-    layer: Option<Layer>,
+    overrides: &Overrides,
 ) -> Result<Vec<u8>, (PathBuf, Diagnostic)> {
-    let (module, _) = front_end_full(root, entry_module, test_file, layer)?;
+    let (module, _) = front_end_full(root, entry_module, test_file, overrides)?;
     Ok(erkin_x86_64::compile(&module))
 }
 
-/// `with` anahtarlarını çözer; M1'de yalnız `layer`.
-pub fn layer_override(with: &[(String, String)]) -> Result<Option<Layer>, Diagnostic> {
-    let mut layer = None;
-    for (k, v) in with {
-        match (k.as_str(), Layer::parse(v)) {
-            ("layer", Some(l)) => layer = Some(l),
-            _ => return Err(diag::with_bad_option(k, v)),
+/// Komut satırının `with` öğelerinden gelen config ezmeleri (`profil < config < komut`).
+#[derive(Debug, Default)]
+pub struct Overrides {
+    layer: Option<Layer>,
+    target: Option<String>,
+    profile: Option<String>,
+    contracts: Option<Vec<ContractRef>>,
+}
+
+impl Overrides {
+    /// `with` öğelerini çözer ve değerleri config'in kurallarıyla denetler; geçersiz değer
+    /// konumsuz E0021'dir. Anahtar adları ve tekrarlar `cli`'da denetlenmiştir.
+    pub fn parse(with: &[(String, String)]) -> Result<Overrides, Diagnostic> {
+        let mut o = Overrides::default();
+        for (k, v) in with {
+            let bad = || {
+                let mut d = diag::config_bad_value(k, v, erkin_syntax::span::Span::new(1, 1));
+                d.span = None;
+                d
+            };
+            match k.as_str() {
+                "layer" => o.layer = Some(Layer::parse(v).ok_or_else(bad)?),
+                // Değer config ayrıştırıcısına verilir ki kabul edilen değerler tek yerde kalsın;
+                // ayrıştırılan değer aynen geri gelmiyorsa (yorum, satır sonu) reddedilir.
+                "target" | "profile" => {
+                    let cfg = parse_config(&format!("{k} = {v}")).map_err(|_| bad())?;
+                    let got = if k == "target" { cfg.target } else { cfg.profile };
+                    if &got != v {
+                        return Err(bad());
+                    }
+                    if k == "target" {
+                        o.target = Some(got);
+                    } else {
+                        o.profile = Some(got);
+                    }
+                }
+                "contracts" => {
+                    let items = crate::cli::split_list(v).map_err(|_| bad())?;
+                    let cfg = parse_config(&format!("contracts = [{}]", items.join(", "))).map_err(|_| bad())?;
+                    if cfg.contracts.len() != items.len() {
+                        return Err(bad());
+                    }
+                    o.contracts = Some(cfg.contracts);
+                }
+                _ => return Err(bad()),
+            }
+        }
+        Ok(o)
+    }
+
+    fn apply(&self, cfg: &mut Config) {
+        if let Some(l) = self.layer {
+            cfg.layer = l;
+        }
+        if let Some(t) = &self.target {
+            cfg.target = t.clone();
+        }
+        if let Some(p) = &self.profile {
+            cfg.profile = p.clone();
+        }
+        if let Some(c) = &self.contracts {
+            cfg.contracts = c.clone();
         }
     }
-    Ok(layer)
 }
 
 /// Çıktıyı geçici dosyaya yazıp `rename` eder; hata yarım dosya bırakmaz.
@@ -189,7 +247,7 @@ fn print_diag(d: &Diagnostic, path: &Path) {
 fn front_end_project(args: &BuildArgs) -> Result<(Project, Module, Vec<(ResolvedContract, bool)>), ()> {
     let fail = |d: &Diagnostic| print_diag(d, &args.source);
     let project = resolve_project(&args.source).map_err(|d| fail(&d))?;
-    let layer = layer_override(&args.with).map_err(|d| fail(&d))?;
+    let overrides = Overrides::parse(&args.with).map_err(|d| fail(&d))?;
     let entry = project.root.join("src").join(format!("{}.erkin", project.name));
     // Teşhiste yol, kullanıcının verdiği köke göreli basılır.
     let shown = |p: &Path| args.source.join(p.strip_prefix(&project.root).unwrap_or(p));
@@ -197,7 +255,7 @@ fn front_end_project(args: &BuildArgs) -> Result<(Project, Module, Vec<(Resolved
         let d = diag::project_entry_missing(&shown(&entry).display().to_string());
         return Err(fail(&d));
     }
-    let (module, contracts) = front_end_full(&project.root, &project.name, None, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
+    let (module, contracts) = front_end_full(&project.root, &project.name, None, &overrides).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
     Ok((project, module, contracts))
 }
 
@@ -245,8 +303,8 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
-/// `uncle run`: `<root>/cache/<ad>`'a derler ve çalıştırır. Dönen değer
-/// uncle'ın çıkış kodudur: derleme teşhisinde 2, aksi halde programın kodu.
+/// `uncle run`: `<root>/cache/<ad>`'a derler ve `args` ile çalıştırır (`argv(0)` ikilinin yolu).
+/// Dönen değer uncle'ın çıkış kodudur: derleme teşhisinde 2, aksi halde programın kodu.
 pub fn run(args: &BuildArgs) -> i32 {
     if args.to.is_some() {
         print_diag(&diag::run_takes_no_to(), &args.source);
@@ -258,7 +316,7 @@ pub fn run(args: &BuildArgs) -> i32 {
     // Aynı dosyayı yeni yazmışken başka bir fork yazma tutamacını miras almışsa ETXTBSY döner.
     let mut tries = 0;
     loop {
-        match std::process::Command::new(&out).status() {
+        match std::process::Command::new(&out).args(&args.args).status() {
             Ok(st) => return exit_code(st),
             Err(e) if e.raw_os_error() == Some(26) && tries < 50 => {
                 tries += 1;

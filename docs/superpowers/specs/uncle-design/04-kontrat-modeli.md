@@ -168,7 +168,7 @@ vermezse teşhis. Bunların ayrıntısı M4'te kesinleşir.
   optimizasyonları açtığını, neyi yasakladığını (ör. "dinamik bellek yok")
   yazar. `profile = none` hiçbir şey getirmez.
 - **Öncelik** (kullanıcı kararı, eski projeden): `profil < config < komut`.
-  Komut satırında `with -os:...` hepsini ezer.
+  Komut satırında `with anahtar:değer` hepsini ezer (B0 biçimi).
 - Kontrat arama sırası: `src/contracts/` → kurulumun `contracts/` dizini.
   Bulunamayan kontrat → teşhis.
 - **Birleşme:** config'in `contracts` listesi profilinkine **eklenir**;

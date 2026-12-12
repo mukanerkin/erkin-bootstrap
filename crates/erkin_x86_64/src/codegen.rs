@@ -405,7 +405,7 @@ mod tests {
 
     fn modul(body: Vec<Inst>, locals: u32, labels: u32, statics: Vec<u64>, uses_args: bool) -> Module {
         Module {
-            functions: vec![Function { name: "main".into(), params: 0, locals, labels, body }],
+            functions: vec![Function { name: "main".into(), params: 0, locals, labels, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }],
             strings: vec![],
             statics: statics.into_iter().enumerate().map(|(i, size)| Static { name: format!("s{i}"), size, init: None }).collect(),
             main: 0,

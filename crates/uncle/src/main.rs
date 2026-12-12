@@ -17,16 +17,23 @@ uncle — Erkin araç zinciri
 
 Kullanım:
   uncle new <ad>                         yeni proje oluşturur
-  uncle compile <kaynak> [to <dizin>] [as <ad>] [with -anahtar:değer ...]
+  uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with anahtar:değer and ...]
                                          projeyi derler (varsayılan çıktı: target/)
-  uncle run <kaynak> [as <ad>] [with ...]
-                                         derler ve çalıştırır (çıktı: cache/)
-  uncle check <kaynak> [with -anahtar:değer ...]
+  uncle run <kaynak> [as:<ad>] [with ... and args:\"a, b\"]
+                                         derler ve argümanlarla çalıştırır (çıktı: cache/)
+  uncle check <kaynak> [with anahtar:değer and ...]
                                          derlemeden denetler; hiçbir dosya yazmaz
   uncle test <kaynak>                    tests/ altındaki programları sınar
   uncle help                             bu yardımı gösterir
 
 <kaynak> bir proje dizinidir; bulunduğun dizin için `.` yeter.
+`with` öğeleri `and` ya da `,` ile ayrılır; anahtarlar: layer, target, profile, contracts
+(config'i ezer) ve args (yalnız run; programın argümanları). Çok parçalı değer tırnak içinde
+yazılır; öğeler virgülle ayrılır, kenar boşlukları kırpılır. {{ … }} değişmez gruptur: içindeki
+virgül ve boşluk olduğu gibi kalır (grubun içinde }} yazılamaz):
+  uncle run . as:ornek with layer:sys, args:\"input:girdi.txt, repeat:5\"
+  uncle run . with args:\"title:{{Merhaba, dünya}}, repeat:5\"
+  uncle run . with contracts:\"while, for\"
 ";
 
 fn main() -> ExitCode {

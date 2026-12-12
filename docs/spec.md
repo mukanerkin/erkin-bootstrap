@@ -11,7 +11,7 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 - `config.erkin`: `layer`, `target = x86_64-linux-elf`, `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
 - Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Katman **dosya başınadır** (M5).
   Config katmanı, dosyaların (ve kontratların) en yüksek katmanından küçük olamaz (E0011; teşhis o dosyayı
-  gösterir). `uncle compile ... with -layer:X` config'i ezer.
+  gösterir). `uncle compile ... with layer:X` config'i ezer.
 - Yorum: `//` satır sonuna kadar. Deyimler satır sonuyla biter; aynı satırda iki deyim E0005.
 
 ## Sözdizimi (M2 çekirdeği)
@@ -259,7 +259,7 @@ contract div {
   değiştirir. Kanca dönünce ağaç yeniden programa çevrilir.
 - `extends` zincirinde öbür kancalar gibi kalıtılır; `base.program(p)` çağrılabilir.
 - Adım sınırı **200 000 000** (öbür kancalar 10 000 000; aşılırsa E0042).
-- `meta.layer()`: giriş dosyasının `@katman` satırı varsa onun, yoksa config'teki (ya da `with -layer:X`)
+- `meta.layer()`: giriş dosyasının `@katman` satırı varsa onun, yoksa config'teki (ya da `with layer:X`)
   katmanın numarası: 0 `@metal`, 1 `@sys`, 2 `@app`, 3 `@script`. Bir düğümün kendi dosyasının katmanı
   `meta.layer_of(h)`'dir (M5).
 - Çok dosyalı projede (M5) kancalar **birleşik** programda bir kez koşar: kök bütün dosyaların bildirimlerini,
@@ -626,12 +626,28 @@ Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kayna�
 | Komut | Davranış |
 |---|---|
 | `uncle new <ad>` | Proje iskeleti (merhaba dünya + test) |
-| `uncle compile <kaynak> [to d] [as ad] [with -layer:X]` | `target/<ad>` (ya da `to`) |
-| `uncle run <kaynak> [as ad] [with ...]` | `cache/<ad>`'a derler, çalıştırır; çıkış kodu programınki (sinyal: 128+sinyal) |
+| `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`) |
+| `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal) |
 | `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak); çıkış 0 |
-| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`; test dosyası `src/` dosyalarını `use` edebilir (M5) |
+| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (B0: `vm` testi koşmaz, `atlandı <ad>: vm hedefi henüz yok` diye listelenir; başka değer testi düşürür); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
 
-Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1. Teşhiste stdout boş kalır ve çıktı dosyası
+**Komut biçimi (B0):** `to:` ve `as:` tek token, `with`'ten önce, her biri bir kez (`check` almaz,
+`run` `to:` almaz). `with`'ten sonra `anahtar:değer` öğeleri; aralarında `and` ya da `,` (ayrı token ya da
+öğenin sonunda: `layer:sys,`). Anahtarlar `layer`, `target`, `profile`, `contracts` (config'i ezer;
+`contracts:"while, for"` listenin yerine geçer, `contracts:""` boş liste) ve `args` (yalnız `run`; öğeler
+programa olduğu gibi geçer, uncle isimleri çözmez: `args:"input:a.txt, repeat:5"` → `argv(1)` =
+`input:a.txt`, `argv(2)` = `repeat:5`). Çok parçalı değer kabuğun tırnağıyla gelir; uncle onu virgüllerden
+böler ve öğelerin kenar boşluklarını kırpar (öğe içinde boşluk olabilir). Değer tırnak içinde yazılır
+(tırnaksız `{{…}}`'yi kabuk açabilir). `{{ … }}` değişmez bir gruptur: içi virgül, boşluk ve baş/son
+boşluklarıyla olduğu gibi kalır, `{{` ve `}}` atılır; öğenin herhangi bir yerinde, birden çok kez olabilir
+(`args:"title:{{Merhaba, dünya}}, repeat:5"` → `title:Merhaba, dünya` ve `repeat:5`). Bilinen sınırlar:
+grup dışında öğe içinde virgül, grubun içinde `}}` olamaz. Boş öğe (`a,,b`, `a, `), kapanmamış `{{` ve eşi
+olmayan `}}` hatadır; boş değer (`args:""`) boş listedir. Aynı kural `contracts` ve `// argumanlar:` için
+geçerlidir. Bilinmeyen ya da
+tekrarlanan anahtar, eksik/fazla ayırıcı ve eski biçim (`to out`, `with -layer:sys`) CLI hatasıdır
+(`hata: …`, ipuçlu); geçersiz değer konumsuz E0021.
+
+Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1 (atlanan test başarısızlık sayılmaz). Teşhiste stdout boş kalır ve çıktı dosyası
 yazılmaz (eski çıktı da korunur). Çıktı geçici dosyaya yazılıp `rename` edilir.
 
 ## Teşhis kodları

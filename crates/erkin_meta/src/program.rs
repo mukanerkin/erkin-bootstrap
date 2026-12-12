@@ -1150,7 +1150,8 @@ mod tests {
         v
     }
     fn fonk(name: &str, params: u32, locals: u32, labels: u32, body: Vec<Vec<Inst>>) -> Function {
-        Function { name: name.into(), params, locals, labels, body: body.into_iter().flatten().collect() }
+        let body: Vec<Inst> = body.into_iter().flatten().collect();
+        Function { name: name.into(), params, locals, labels, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }
     }
     /// `walk(h, e1..ek)`: önce çocukları gezer, sonra `visit(h, e1..ek)` çağırır.
     fn walker(walk: usize, visit: usize, extra: u32) -> Function {

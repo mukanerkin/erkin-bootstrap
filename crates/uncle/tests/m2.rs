@@ -28,7 +28,8 @@ fn temp_dir(tag: &str) -> PathBuf {
 /// `examples/cat`'i derleyip ikilinin yolunu döndürür.
 fn derle_cat(tag: &str) -> (PathBuf, PathBuf) {
     let tmp = temp_dir(tag);
-    let o = uncle().arg("compile").arg(root().join("examples/cat")).arg("to").arg(&tmp).output().unwrap();
+    let to = format!("to:{}", tmp.display());
+    let o = uncle().arg("compile").arg(root().join("examples/cat")).arg(to).output().unwrap();
     assert!(o.status.success(), "cat derlenmeli: {}", String::from_utf8_lossy(&o.stderr));
     let bin = tmp.join("cat");
     assert!(bin.is_file(), "cat ikilisi oluşmalı");

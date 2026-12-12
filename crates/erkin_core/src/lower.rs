@@ -219,6 +219,10 @@ struct FnCx<'a> {
     labels: HashMap<String, LabelId>,
     next_label: LabelId,
     body: Vec<Inst>,
+    /// `body` ile aynı uzunlukta: her komutun konumu.
+    spans: Vec<Span>,
+    /// Şu an indirilen ifadenin/deyimin konumu; `emit` bunu yazar.
+    at: Span,
 }
 
 fn lower_fn(
@@ -250,6 +254,8 @@ fn lower_fn(
         labels: HashMap::new(),
         next_label: 0,
         body: Vec::new(),
+        spans: Vec::new(),
+        at: f.span,
     };
     // İleri `goto` için önce gövdedeki bütün etiketler toplanır.
     cx.collect_labels(&f.body)?;
@@ -257,8 +263,10 @@ fn lower_fn(
         cx.stmt(stmt)?;
     }
     if cx.body.last() != Some(&Inst::Return) {
-        cx.body.push(Inst::PushInt(0));
-        cx.body.push(Inst::Return);
+        // Örtük `return 0` fonksiyonun konumunu taşır.
+        cx.at = f.span;
+        cx.emit(Inst::PushInt(0));
+        cx.emit(Inst::Return);
     }
     Ok(Function {
         name: f.name.clone(),
@@ -266,6 +274,7 @@ fn lower_fn(
         locals: cx.slots,
         labels: cx.next_label,
         body: cx.body,
+        spans: cx.spans,
     })
 }
 
@@ -316,7 +325,43 @@ fn named_binop(name: &str) -> Option<BinOp> {
     }
 }
 
+/// Deyimin konumu (`Stmt::Expr` ifadeninkini taşır).
+fn stmt_span(s: &Stmt) -> Span {
+    match s {
+        Stmt::Let { span, .. }
+        | Stmt::LetBuf { span, .. }
+        | Stmt::Assign { span, .. }
+        | Stmt::Set { span, .. }
+        | Stmt::Return { span, .. }
+        | Stmt::If { span, .. }
+        | Stmt::Label { span, .. }
+        | Stmt::Goto { span, .. }
+        | Stmt::Raw { span, .. } => *span,
+        Stmt::Expr(e) => expr_span(e),
+    }
+}
+
+fn expr_span(e: &Expr) -> Span {
+    match e {
+        Expr::Int(_, span) | Expr::Str(_, span) | Expr::Name(_, span) | Expr::AddrOf(_, span) => *span,
+        Expr::Call { span, .. }
+        | Expr::Unary { span, .. }
+        | Expr::Binary { span, .. }
+        | Expr::AddrOfPlace { span, .. }
+        | Expr::QualCall { span, .. }
+        | Expr::Field { span, .. }
+        | Expr::Index { span, .. }
+        | Expr::Cast { span, .. } => *span,
+    }
+}
+
 impl FnCx<'_> {
+    /// Komutu şu anki konumla birlikte gövdeye ekler.
+    fn emit(&mut self, i: Inst) {
+        self.body.push(i);
+        self.spans.push(self.at);
+    }
+
     /// Yeni yerel ad (`let`, `let ad[N]`): yerleşik, global, parametre ya da yerel olamaz.
     fn fresh(&self, name: &str, span: Span) -> Result<(), Diagnostic> {
         if self.g.defined(name) || self.params.contains_key(name) || self.locals.contains_key(name) || self.bufs.contains_key(name) {
@@ -355,7 +400,15 @@ impl FnCx<'_> {
         stmts.iter().try_for_each(|s| self.stmt(s))
     }
 
+    /// Deyimi indirir; ürettiği komutlar (alt ifadelerinkiler hariç) deyimin konumunu taşır.
     fn stmt(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
+        let outer = std::mem::replace(&mut self.at, stmt_span(s));
+        let r = self.stmt_inner(s);
+        self.at = outer;
+        r
+    }
+
+    fn stmt_inner(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
         match s {
             Stmt::Let { name, ty, value, span } => {
                 no_type(ty)?;
@@ -367,7 +420,7 @@ impl FnCx<'_> {
                 let slot = self.slots;
                 self.slots += 1;
                 self.locals.insert(name.clone(), slot);
-                self.body.push(Inst::StoreLocal(slot));
+                self.emit(Inst::StoreLocal(slot));
             }
             Stmt::LetBuf { name, size, span } => {
                 self.fresh(name, *span)?;
@@ -376,8 +429,8 @@ impl FnCx<'_> {
                 // her geçişte yeniden).
                 let k = size.div_ceil(8) as u32;
                 for j in self.slots..self.slots + k {
-                    self.body.push(Inst::PushInt(0));
-                    self.body.push(Inst::StoreLocal(j));
+                    self.emit(Inst::PushInt(0));
+                    self.emit(Inst::StoreLocal(j));
                 }
                 self.bufs.insert(name.clone(), self.slots + k - 1);
                 self.slots += k;
@@ -392,16 +445,16 @@ impl FnCx<'_> {
                 }
                 self.expr(value)?;
                 if let Some(&i) = self.params.get(name) {
-                    self.body.push(Inst::StoreParam(i));
+                    self.emit(Inst::StoreParam(i));
                 } else if let Some(&i) = self.locals.get(name) {
-                    self.body.push(Inst::StoreLocal(i));
+                    self.emit(Inst::StoreLocal(i));
                 } else {
                     return Err(diag::unknown_name(name, *span));
                 }
             }
             Stmt::Return { value, .. } => {
                 self.expr(value)?;
-                self.body.push(Inst::Return);
+                self.emit(Inst::Return);
             }
             Stmt::Expr(e) => {
                 // `store*` değer üretmez: ifade deyimi olarak serbest, `Drop` almaz.
@@ -411,35 +464,35 @@ impl FnCx<'_> {
                     }
                 }
                 self.expr(e)?;
-                self.body.push(Inst::Drop);
+                self.emit(Inst::Drop);
             }
             Stmt::If { cond, then, els, .. } => {
                 self.expr(cond)?;
                 match els {
                     Some(els) => {
                         let (le, lend) = (self.new_label(), self.new_label());
-                        self.body.push(Inst::JumpIfZero(le));
+                        self.emit(Inst::JumpIfZero(le));
                         self.block(then)?;
-                        self.body.push(Inst::Jump(lend));
-                        self.body.push(Inst::Label(le));
+                        self.emit(Inst::Jump(lend));
+                        self.emit(Inst::Label(le));
                         self.block(els)?;
-                        self.body.push(Inst::Label(lend));
+                        self.emit(Inst::Label(lend));
                     }
                     None => {
                         let lend = self.new_label();
-                        self.body.push(Inst::JumpIfZero(lend));
+                        self.emit(Inst::JumpIfZero(lend));
                         self.block(then)?;
-                        self.body.push(Inst::Label(lend));
+                        self.emit(Inst::Label(lend));
                     }
                 }
             }
             Stmt::Label { name, .. } => {
                 let id = self.labels[name];
-                self.body.push(Inst::Label(id));
+                self.emit(Inst::Label(id));
             }
             Stmt::Goto { name, span } => {
                 let id = *self.labels.get(name).ok_or_else(|| diag::unknown_label(name, *span))?;
-                self.body.push(Inst::Jump(id));
+                self.emit(Inst::Jump(id));
             }
             Stmt::Raw { bytes, clobbers, .. } => {
                 let mut out = Vec::with_capacity(bytes.len());
@@ -454,7 +507,7 @@ impl FnCx<'_> {
                         return Err(diag::bad_clobber(name, *span));
                     }
                 }
-                self.body.push(Inst::Raw(out));
+                self.emit(Inst::Raw(out));
             }
         }
         Ok(())
@@ -466,32 +519,42 @@ impl FnCx<'_> {
         }
         self.expr(&args[0])?;
         self.expr(&args[1])?;
-        self.body.push(Inst::Store(w));
+        self.emit(Inst::Store(w));
         Ok(())
     }
 
     /// Kısa devrenin ortak sonu: `1; Jump E; F: 0; E:`. Her iki yoldan da
     /// `E`'ye yığında tam bir değerle (0 ya da 1) varılır.
     fn bool_tail(&mut self, lf: LabelId, le: LabelId) {
-        self.body.extend([Inst::PushInt(1), Inst::Jump(le), Inst::Label(lf), Inst::PushInt(0), Inst::Label(le)]);
+        for i in [Inst::PushInt(1), Inst::Jump(le), Inst::Label(lf), Inst::PushInt(0), Inst::Label(le)] {
+            self.emit(i);
+        }
     }
 
+    /// İfadeyi indirir; ürettiği komutlar (alt ifadelerinkiler hariç) ifadenin konumunu taşır.
     fn expr(&mut self, e: &Expr) -> Result<(), Diagnostic> {
+        let outer = std::mem::replace(&mut self.at, expr_span(e));
+        let r = self.expr_inner(e);
+        self.at = outer;
+        r
+    }
+
+    fn expr_inner(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         match e {
-            Expr::Int(v, _) => self.body.push(Inst::PushInt(*v)),
+            Expr::Int(v, _) => self.emit(Inst::PushInt(*v)),
             Expr::Str(bytes, _) => {
                 let id = self.intern(bytes);
-                self.body.push(Inst::PushStr(id));
+                self.emit(Inst::PushStr(id));
             }
             Expr::Name(name, span) => {
                 if let Some(&i) = self.params.get(name) {
-                    self.body.push(Inst::LoadParam(i));
+                    self.emit(Inst::LoadParam(i));
                 } else if let Some(&i) = self.locals.get(name) {
-                    self.body.push(Inst::LoadLocal(i));
+                    self.emit(Inst::LoadLocal(i));
                 } else if let Some(&i) = self.bufs.get(name) {
-                    self.body.push(Inst::AddrLocal(i));
+                    self.emit(Inst::AddrLocal(i));
                 } else if let Some(&i) = self.g.statics.get(name.as_str()) {
-                    self.body.push(Inst::AddrStatic(i));
+                    self.emit(Inst::AddrStatic(i));
                 } else {
                     return Err(diag::unknown_name(name, *span));
                 }
@@ -499,7 +562,7 @@ impl FnCx<'_> {
             Expr::Call { name, args, span } => self.call(name, args, *span)?,
             Expr::Unary { op, expr, .. } => {
                 self.expr(expr)?;
-                self.body.push(match op {
+                self.emit(match op {
                     UnOp::Neg => Inst::Neg,
                     UnOp::Not => Inst::Not,
                 });
@@ -508,21 +571,21 @@ impl FnCx<'_> {
                 // a; JumpIfZero F; b; JumpIfZero F; 1; Jump E; F: 0; E:
                 let (lf, le) = (self.new_label(), self.new_label());
                 self.expr(lhs)?;
-                self.body.push(Inst::JumpIfZero(lf));
+                self.emit(Inst::JumpIfZero(lf));
                 self.expr(rhs)?;
-                self.body.push(Inst::JumpIfZero(lf));
+                self.emit(Inst::JumpIfZero(lf));
                 self.bool_tail(lf, le);
             }
             Expr::Binary { op: ast::BinOp::LogOr, lhs, rhs, .. } => {
                 // a; JumpIfZero R; 1; Jump E; R: b; JumpIfZero F; 1; Jump E; F: 0; E:
                 let (lr, lf, le) = (self.new_label(), self.new_label(), self.new_label());
                 self.expr(lhs)?;
-                self.body.push(Inst::JumpIfZero(lr));
-                self.body.push(Inst::PushInt(1));
-                self.body.push(Inst::Jump(le));
-                self.body.push(Inst::Label(lr));
+                self.emit(Inst::JumpIfZero(lr));
+                self.emit(Inst::PushInt(1));
+                self.emit(Inst::Jump(le));
+                self.emit(Inst::Label(lr));
                 self.expr(rhs)?;
-                self.body.push(Inst::JumpIfZero(lf));
+                self.emit(Inst::JumpIfZero(lf));
                 self.bool_tail(lf, le);
             }
             Expr::Binary { op, lhs, rhs, span } => {
@@ -531,7 +594,7 @@ impl FnCx<'_> {
                 })?;
                 self.expr(lhs)?;
                 self.expr(rhs)?;
-                self.body.push(Inst::Bin(op));
+                self.emit(Inst::Bin(op));
             }
             Expr::QualCall { ns, name, args, span } => match self.contract {
                 Some(cc) => self.qual_call(cc, ns, name, args, *span)?,
@@ -545,9 +608,9 @@ impl FnCx<'_> {
                     return Err(diag::static_is_address(name, *span));
                 }
                 if let Some(&i) = self.params.get(name) {
-                    self.body.push(Inst::AddrParam(i));
+                    self.emit(Inst::AddrParam(i));
                 } else if let Some(&i) = self.locals.get(name) {
-                    self.body.push(Inst::AddrLocal(i));
+                    self.emit(Inst::AddrLocal(i));
                 } else {
                     return Err(diag::unknown_name(name, *span));
                 }
@@ -569,7 +632,7 @@ impl FnCx<'_> {
         if ns == "meta" {
             let f = MetaFn::from_name(name).ok_or_else(|| diag::unknown_name(&full, span))?;
             self.args(&full, f.arity() as usize, args, span)?;
-            self.body.push(Inst::Meta { func: f, args: f.arity() });
+            self.emit(Inst::Meta { func: f, args: f.arity() });
             return Ok(());
         }
         let hook = match name {
@@ -583,14 +646,14 @@ impl FnCx<'_> {
             _ => return Err(diag::base_hook_missing(cc.name, name, span)),
         };
         self.args(&full, 1, args, span)?;
-        self.body.push(Inst::Call { func, args: 1 });
+        self.emit(Inst::Call { func, args: 1 });
         Ok(())
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
         match name {
             "len" => match args {
-                [Expr::Str(bytes, _)] => self.body.push(Inst::PushInt(bytes.len() as u64)),
+                [Expr::Str(bytes, _)] => self.emit(Inst::PushInt(bytes.len() as u64)),
                 [_] => return Err(diag::len_needs_string(span)),
                 _ => return Err(diag::arity("len", 1, args.len(), span)),
             },
@@ -606,21 +669,21 @@ impl FnCx<'_> {
                 for a in args {
                     self.expr(a)?;
                 }
-                self.body.push(Inst::Syscall { args: k as u8 });
+                self.emit(Inst::Syscall { args: k as u8 });
             }
             "argc" => {
                 self.args(name, 0, args, span)?;
                 *self.uses_args = true;
-                self.body.push(Inst::Argc);
+                self.emit(Inst::Argc);
             }
             "argv" => {
                 self.args(name, 1, args, span)?;
                 *self.uses_args = true;
-                self.body.push(Inst::Argv);
+                self.emit(Inst::Argv);
             }
             _ if name.starts_with("load") && width_of(name).is_some() => {
                 self.args(name, 1, args, span)?;
-                self.body.push(Inst::Load(width_of(name).unwrap()));
+                self.emit(Inst::Load(width_of(name).unwrap()));
             }
             // Ifade konumunda `store*`: değer üretmez.
             _ if name.starts_with("store") && width_of(name).is_some() => {
@@ -628,12 +691,12 @@ impl FnCx<'_> {
             }
             _ if named_binop(name).is_some() => {
                 self.args(name, 2, args, span)?;
-                self.body.push(Inst::Bin(named_binop(name).unwrap()));
+                self.emit(Inst::Bin(named_binop(name).unwrap()));
             }
             _ => {
                 let &(func, arity) = self.g.funcs.get(name).ok_or_else(|| diag::unknown_name(name, span))?;
                 self.args(name, arity, args, span)?;
-                self.body.push(Inst::Call { func, args: arity as u32 });
+                self.emit(Inst::Call { func, args: arity as u32 });
             }
         }
         Ok(())
@@ -1396,5 +1459,35 @@ fn main() { }"), "E0008");
             assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
             assert_eq!(e.span.map(|s| s.col), Some(col), "konum `&` olmalı: {src}");
         }
+    }
+
+    // ---- B0: IR konumları ----
+
+    #[test]
+    fn spans_body_ile_ayni_uzunlukta() {
+        let src = "fn topla(a, b) {\n    if a < b && b != 0 {\n        return udiv(a, b)\n    }\n    let t[16]\n    store8(t, 1)\n    return load8(t) || a\n}\nfn main() {\n    syscall(1, 1, \"x\", 1)\n    return topla(1, 2)\n}\n";
+        let m = lower_src(src).unwrap();
+        for f in &m.functions {
+            assert_eq!(f.spans.len(), f.body.len(), "`{}` fonksiyonunda her komutun bir konumu olmalı", f.name);
+        }
+        let c = contract_ir("contract t {\n  lower(f) {\n    return meta.int(5)\n  }\n}\n", None).unwrap();
+        for f in &c.module.functions {
+            assert_eq!(f.spans.len(), f.body.len(), "kontrat IR'ında da `{}` konum taşımalı", f.name);
+        }
+    }
+
+    #[test]
+    fn spans_dogru_satiri_gosterir() {
+        // 3. satırdaki `return load8(0)`: PushInt(0), Load(W8), Return — üçü de satır 3.
+        let src = "fn main() {\n    let x = 1\n    return load8(0)\n}\n";
+        let f = &lower_src(src).unwrap().functions[0];
+        assert_eq!(f.body[2..], [Inst::PushInt(0), Inst::Load(Width::W8), Inst::Return], "beklenen IR");
+        for (i, s) in f.spans.iter().enumerate().skip(2) {
+            assert_eq!(s.line, 3, "{}. komut ({:?}) satır 3'ü göstermeli", i, f.body[i]);
+        }
+        assert_eq!(f.spans[0].line, 2, "`let x = 1` satır 2");
+        assert_eq!(f.spans[1].line, 2, "StoreLocal satır 2");
+        // `load8` komutu çağrının sütununu (5. değil, `load8`'in başladığı yeri) taşır.
+        assert_eq!(f.spans[3].col, 12, "Load, `load8(` çağrısının konumunu taşımalı");
     }
 }
