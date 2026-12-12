@@ -62,7 +62,9 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
             return Err(diag::duplicate_name(&s.name, s.span));
         }
         g.statics.insert(&s.name, statics.len());
-        statics.push(Static { name: s.name.clone(), size, init: None });
+        // Baytlar yukarıda 0..=255 ve ≤ N diye denetlendi; kalan baytları arka uç sıfırlar.
+        let init = s.init.as_ref().map(|v| v.iter().map(|&(b, _)| b as u8).collect());
+        statics.push(Static { name: s.name.clone(), size, init });
     }
     for (id, f) in prog.functions.iter().enumerate() {
         if g.defined(&f.name) {
@@ -912,6 +914,16 @@ fn main() {
         let e = lower_src("static t[4] = [1, 2, 3, 4, 5]\nfn main() { return 0 }").unwrap_err();
         assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 28))), "5 öğe N=4'ü aşar, konum fazla öğe olmalı");
         assert!(lower_src("static t[4] = [1, 2, 3, 4]\nfn main() { return 0 }").is_ok(), "tam N öğe geçerli");
+    }
+
+    #[test]
+    fn ilk_deger_ir_ye_aktarilir() {
+        let m = lower_src("static t[4] = [5, 6, 7]\nfn main() { return 0 }").unwrap();
+        assert_eq!(
+            m.statics,
+            vec![Static { name: "t".into(), size: 4, init: Some(vec![5, 6, 7]) }],
+            "ilk değer sessizce düşmemeli; eksik bayt sıfırını arka uç doldurur"
+        );
     }
 
     #[test]
