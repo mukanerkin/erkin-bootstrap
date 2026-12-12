@@ -1,0 +1,32 @@
+@metal
+
+// Yapılar birbirini tanımdan önce anabilir; kendine işaretçi (`*Dugum`) serbesttir.
+// A { k: u8, b: B } ile B { x: u32 } (sonra tanımlı): b hiza 4 → @4, boyut 8.
+// Dugum { deger: u32, sonraki: *Dugum }: sonraki@8, boyut 16.
+struct A { k: u8, b: B }
+struct B { x: u32 }
+struct Dugum { deger: u32, sonraki: *Dugum }
+
+fn main() {
+    let h: A
+    h.b.x = 0xCAFE
+    let a: word = &h
+    if load32(a + 4) != 0xCAFE { return 1 }
+    let n: [Dugum; 2]
+    n[0].deger = 1
+    n[1].deger = 2
+    let p: *Dugum = &n
+    n[0].sonraki = p + 1
+    n[1].sonraki = 0
+    // Bağlı listeyi yürü: 1 + 2 = 3.
+    let t: u32 = 0
+    let c: *Dugum = p
+    t = t + c.deger
+    c = c.sonraki
+    t = t + c.deger
+    if t != 3 { return 2 }
+    if c.sonraki != 0 { return 3 }
+    let b: word = &n
+    if load64(b + 8) != b + 16 { return 4 }       // n[0].sonraki = &n[1] = taban + 16
+    return 0
+}

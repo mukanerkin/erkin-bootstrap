@@ -1,0 +1,32 @@
+@sys
+
+// Static dizi ve yapı → static_buf; alanlar/elemanlar fonksiyonlar arasında paylaşılır.
+struct Sayac { adet: u32, toplam: u64 }
+static tab: [u16; 4]
+static g: Sayac
+
+fn ekle(v: u16) -> u64 {
+    tab[g.adet] = v
+    g.adet = g.adet + 1
+    g.toplam = g.toplam + v
+    return 0
+}
+
+fn main() -> u64 {
+    ekle(10)
+    ekle(20)
+    ekle(30)
+    if g.adet != 3 { return 1 }
+    if g.toplam != 60 { return 2 }
+    if tab[2] != 30 { return 3 }
+    if tab[3] != 0 { return 4 }
+    let p: *u16 = &tab
+    if p[1] != 20 { return 5 }
+    let ps: *Sayac = &g
+    if ps.toplam != 60 { return 6 }
+    let a: word = &tab as word
+    if load16(a + 4) != 30 { return 7 }           // tab[2] @ 2 × 2
+    let b: word = &g as word
+    if load64(b + 8) != 60 { return 8 }           // toplam hiza 8 → @8
+    return 0
+}

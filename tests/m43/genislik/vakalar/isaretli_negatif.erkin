@@ -1,0 +1,39 @@
+@metal
+
+// İşaretli alanlar işaretle genişletilerek okunur: `as word` 64 bitin tamamını gösterir,
+// `>> 63` en üst bit 1 olmalı (sıfırla genişletilseydi 0 olurdu). `< 0` da slt ile doğru çıkar.
+struct T { a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64 }
+
+fn main() {
+    let t: T
+    t.b = -1
+    t.d = -2
+    t.f = -3
+    t.h = -4
+    if t.b >= 0 { return 1 }
+    if t.d >= 0 { return 2 }
+    if t.f >= 0 { return 3 }
+    if t.h >= 0 { return 4 }
+    if (t.b as word) >> 63 != 1 { return 5 }
+    if (t.d as word) >> 63 != 1 { return 6 }
+    if (t.f as word) >> 63 != 1 { return 7 }
+    if (t.b as word) != 0xFFFFFFFFFFFFFFFF { return 8 }   // −1 tam genişlikte
+    if (t.f as word) != 0xFFFFFFFFFFFFFFFD { return 9 }   // −3
+    let s: i32 = t.b + t.d + t.f                  // −1 + −2 + −3 = −6 (i8, i16 → i32)
+    if s != -6 { return 10 }
+    // İşaretsiz alanın üst biti sıfırla genişler: 0xFF → 255, 0x8000 → 32768.
+    t.a = 0xFF
+    t.c = 0x8000
+    if (t.a as word) != 255 { return 11 }
+    if (t.c as word) != 32768 { return 12 }
+    // Dizi elemanı da: [i16; 4]'te v[1] = −2 → okuma −2, ham 0xFFFE; komşular 0.
+    let v: [i16; 4]
+    v[1] = -2
+    if v[1] != -2 { return 13 }
+    if (v[1] as word) >> 63 != 1 { return 14 }
+    let b: word = &v
+    if load16(b + 2) != 0xFFFE { return 15 }
+    if load16(b + 0) != 0 { return 16 }
+    if load16(b + 4) != 0 { return 17 }
+    return 0
+}

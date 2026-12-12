@@ -1,0 +1,22 @@
+@metal
+
+// `g.f`: static yapı alanı; iki fonksiyon aynı belleği görür.
+struct S { a: u8, b: u32, c: u16 }
+static g: S
+
+fn yaz() {
+    g.b = 1234
+    g.c = 56
+    return 0
+}
+
+fn main() {
+    yaz()
+    if g.b != 1234 { return 1 }
+    if g.c != 56 { return 2 }
+    let p: *S = &g
+    if p.b != 1234 { return 3 }
+    let a: word = &g
+    if load32(a + 4) != 1234 { return 4 }
+    return 0
+}

@@ -1,0 +1,17 @@
+@metal
+
+// `h.f` ve `p.f` aynı adresi üretir (otomatik işaretçi, Go gibi). Varsayılan giriş.
+// S { a: u8, b: u32, c: u16 }: a@0, b@4, c@8.
+struct S { a: u8, b: u32, c: u16 }
+
+fn main() {
+    let h: S
+    let p: *S = &h
+    h.b = 7
+    if p.b != 7 { return 1 }                      // h üzerinden yazılan p üzerinden okunur
+    p.c = 9
+    if h.c != 9 { return 2 }                      // ve tersi
+    let a: word = &h
+    if load16(a + 8) != 9 { return 3 }
+    return 0
+}

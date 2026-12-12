@@ -1,0 +1,13 @@
+@metal
+
+// @metal'de word → *T örtüktür (tamsayı ↔ işaretçi `as` gerekmez).
+fn main() {
+    let t[16]
+    store32(t + 4, 0xCAFEBABE)
+    let w: word = t + 4
+    let p: *u32 = w
+    if p[0] != 0xCAFEBABE { return 1 }
+    let q: *u8 = t
+    if q[4] != 0xBE { return 2 }
+    return 0
+}

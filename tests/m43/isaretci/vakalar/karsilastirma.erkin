@@ -1,0 +1,17 @@
+@sys
+
+// Aynı türden iki işaretçi karşılaştırılır (işaretsiz).
+fn main() -> u64 {
+    let a: [u8; 8]
+    let p: *u8 = &a
+    let q: *u8 = p + 5
+    if p == q { return 1 }
+    if p != p { return 2 }
+    if q < p { return 3 }
+    if p >= q { return 4 }
+    if (p < q) != 1 { return 5 }
+    let r: *u8 = q - 5
+    if r != p { return 6 }
+    if (q > p) + (q >= q) + (p <= p) != 3 { return 7 }
+    return 0
+}

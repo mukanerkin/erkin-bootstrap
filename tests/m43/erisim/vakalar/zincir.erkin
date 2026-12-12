@@ -1,0 +1,24 @@
+@metal
+
+// Zincir `a.b[3].c`. C { t: u8, c: u32 }: c@4, boyut 8, hiza 4.
+// A { z: u16, b: [C; 4] }: b hiza 4 → @4; b[3] @ 4 + 3 × 8 = 28; b[3].c @ 28 + 4 = 32; boyut 36.
+struct C { t: u8, c: u32 }
+struct A { z: u16, b: [C; 4] }
+
+fn main() {
+    let a: A
+    a.b[3].c = 0xABCD1234
+    a.b[3].t = 0x5F
+    let w: word = &a
+    if load32(w + 32) != 0xABCD1234 { return 1 }
+    if load8(w + 28) != 0x5F { return 2 }
+    if a.b[3].c != 0xABCD1234 { return 3 }
+    let p: *A = &a
+    if p.b[3].c != 0xABCD1234 { return 4 }        // işaretçiyle aynı zincir
+    p.b[0].c = 77
+    if load32(w + 8) != 77 { return 5 }           // b[0].c @ 4 + 4
+    let i: u64 = 2
+    a.b[i + 1].t = 0x60                           // b[3].t
+    if load8(w + 28) != 0x60 { return 6 }
+    return 0
+}

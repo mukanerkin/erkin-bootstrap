@@ -1,0 +1,20 @@
+@metal
+
+// Döngü gövdesindeki yapı/dizi yereli ve değersiz skaler her turda yeniden sıfırlanır
+// (çekirdeğin `let ad[N]` ve `let x = 0` kuralı).
+struct S { a: u8, b: u32 }
+
+fn main() {
+    for i in 0..3 {
+        let d: [u8; 4]
+        let h: S
+        let x: u32
+        if d[2] != 0 { return 1 }
+        if h.b != 0 { return 2 }
+        if x != 0 { return 3 }
+        d[2] = 1
+        h.b = 2
+        x = 3
+    }
+    return 0
+}

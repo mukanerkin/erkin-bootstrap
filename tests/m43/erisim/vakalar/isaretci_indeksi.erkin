@@ -1,0 +1,15 @@
+@metal
+
+// `p[i]`: `*T` indeksi, `a[i]` ile aynı adres. `*u16` adımı 2.
+fn main() {
+    let a: [u16; 6]
+    let p: *u16 = &a                              // `*[u16; 6]` → `*u16` örtük
+    a[4] = 0x4444
+    if p[4] != 0x4444 { return 1 }
+    p[2] = 0x2222
+    if a[2] != 0x2222 { return 2 }
+    let b: word = &a
+    if load16(b + 4) != 0x2222 { return 3 }       // 2 × 2 = 4
+    if load16(b + 8) != 0x4444 { return 4 }       // 4 × 2 = 8
+    return 0
+}
