@@ -63,8 +63,10 @@ MapKeys "map_keys" 1 · Parent "parent" 1
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga |
 |---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | `&&`/`||`: lexer, parser, `lower`, `meta.binary` ve düğüm ağacı işleç adları | `erkin_syntax`, `erkin_core/lower.rs`, `erkin_meta/{host,program}.rs` (yalnız işleç tabloları) | — | 1 |
-| 2 | [gorev-02.md](gorev-02.md) | `kind`/`kind_code`/`op`/`op_code`/`map_keys`/`parent` | `erkin_core/ir.rs`, `erkin_meta/{host,program}.rs` | — | 1 |
+| 1 | [gorev-01.md](gorev-01.md) | `&&`/`||`: lexer, parser, `lower`, `meta.binary` ve düğüm ağacı işleç adları | `erkin_syntax`, `erkin_core/lower.rs`, `erkin_meta/{host,program}.rs` (yalnız işleç tabloları) | — | ✅ ana dalda |
+| 2 | [gorev-02.md](gorev-02.md) | `kind`/`kind_code`/`op`/`op_code`/`map_keys`/`parent` | `erkin_core/ir.rs`, `erkin_meta/{host,program}.rs` | — | ✅ ana dalda |
 | 3 | [gorev-03.md](gorev-03.md) | teşhis metinlerini `diag.rs`'e toplamak, hız ölçümü, `docs/spec.md` | `erkin_syntax/diag.rs`, `erkin_meta`, `erkin_core/lower.rs`, `docs` | 1, 2 | 2 |
 
 Dalga 1'de Görev 1 ve 2 `host.rs`/`program.rs`'te farklı yerlere dokunur (Görev 1 yalnız işleç tablolarına); küçük çakışmayı PM çözer.
+
+**Dalga 1'den not (PM):** `parent(0)` 0 döner (`kind(0)` gibi). Kod tabloları `program.rs`'te `KINDS` ve `OPS`. `kind_code`/`op_code` teşhisleri hâlâ `host.fail(format!(..))` ile kuruluyor; Görev 3 bunları da taşır.
