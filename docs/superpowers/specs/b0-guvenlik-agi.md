@@ -1,6 +1,12 @@
 # Basamak 0 — Güvenlik ağı: programı meta-VM'de koşturmak — tasarım
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12)
+Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **Basamak 0 tamam** (2026-12-12, `2fa12ee`)
+
+> **Durum.** Bitiş ölçütü karşılandı: çapraz tarama 97 programı ve 16 `uncle test` testini iki hedefte
+> koşturdu, kod üretici ile VM arasında fark çıkmadı; `tests/b0/` altındaki hatalı örnekler VM'de E0067/
+> E0068/E0069 ile dosya:satır ve fonksiyon adıyla teşhis edilir, makine kodunda çöker (136/139).
+> `uncle run tests/m43/sha256 with target:vm` üç doğru özeti basar. 848 test, 5 stres turu yeşil; M1–M5
+> ikilileri bayt bayt aynı. Komut biçimi kullanıcı kararlarıyla isimli oldu (§3).
 
 Üst belgeler: [uncle-design/](uncle-design/README.md) (§4.5 profil ve config, §8.1 yetenek merdiveni),
 [m5-thomas-hazirlik.md](m5-thomas-hazirlik.md), dilin bugünkü tanımı [docs/spec.md](../../spec.md).

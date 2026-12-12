@@ -41,7 +41,7 @@ Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 
 | Basamak | Erkin'e eklenen | Kabul (kitaplardan) | Karar | Vitrin |
 |---|---|---|---|---|
-| **0 — Güvenlik ağı** | Kullanıcı programını meta-VM'de koşturma (bellek erişimi denetimli, sistem çağrıları taklit); makine kodu ↔ VM çıktı karşılaştırması; kitap çıktısı karşılaştırma düzeni | Mevcut bütün e2e programları iki yolda aynı sonucu verir; sınır dışı erişim adıyla teşhis | Küçük | — |
+| **0 — Güvenlik ağı** ✅ ([b0-guvenlik-agi.md](../b0-guvenlik-agi.md), `2fa12ee`) | Kullanıcı programını meta-VM'de koşturma (bellek erişimi denetimli, sistem çağrıları taklit); makine kodu ↔ VM çıktı karşılaştırması; kitap çıktısı karşılaştırma düzeni | Mevcut bütün e2e programları iki yolda aynı sonucu verir; sınır dışı erişim adıyla teşhis | Küçük | — |
 | **1 — Bugün + küçük kütüphane** | Erkin ile yazılmış ortak yardımcılar (sayı↔metin, satır okuma, rastgele, zaman); projeler arası kütüphane paylaşımı | Envanterin `BUGUN` listesi (21) + **CHIP-8** | Kütüphanenin yeri | scbot backtest çekirdeği |
 | **2 — Bellek ve veri yapıları** | Ayırıcı, dinamik dize, büyüyen liste, sözlük | Kelime sayaçları, vektör, log analizi, ADT'ler | **Büyük:** serbest bırakma modeli | Thomas (Rust sürümü ölçü) |
 | **3 — Kimlik** | Fonksiyon işaretçisi / dolaylı çağrı; kontratla ön/son koşul, değişmez | Ada sözleşmeli projeler + **raykilit** | Orta | — |
