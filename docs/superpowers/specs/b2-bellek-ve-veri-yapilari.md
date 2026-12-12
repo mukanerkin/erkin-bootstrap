@@ -83,6 +83,10 @@ fn istek(ham: *u8, n: u64) -> u64 {
   yeteneği sağlayan kontrat projeye girerse (doğrudan, profilden ya da `uses`/`extends` zinciriyle) **E0074**:
   mesajda profil, kontrat ve yetenek adı. Denetim beyana dayanır, kodun içine bakılmaz (tasarım §4.5).
 - `uncle check` profil satırı basar: `profil web → <dosya>`.
+- **Tanıtım (kullanıcı kararı, 2026-12-13):** her resmi profilin yanında `profiles/<ad>.md` zorunlu: neye
+  yaradığı, hangi kontratları getirdiği, neyi yasakladığı, örnek `config.erkin`. Resmi profiller şimdilik
+  `erkin-contracts/profiles/`'ta (kontratlarla aynı sürüm). İleride ayrı bir **profil havuzu** deposu profillerin
+  dizinini tutar ve uncle arama/kurma komutu kazanır; o ayrı bir tasarım turu.
 
 ## 5. `region` ve `alloc` (erkin-contracts)
 

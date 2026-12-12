@@ -2,7 +2,7 @@
 
 **Tasarım:** §5 · **Sözleşme:** 00-ortak
 
-**Dosyalar:** erkin-contracts dalında `contracts/{region,alloc}.erkin`, `lib/mem.erkin`, `profiles/{web,aerospace}.erkin`, README; erkin-lang'de `crates/uncle/tests/b2_bellek.rs`. **Kendi dalında, push etme.**
+**Dosyalar:** erkin-contracts dalında `contracts/{region,alloc}.erkin`, `lib/mem.erkin`, `profiles/{web,aerospace}.erkin` ve her birinin tanıtımı `profiles/{web,aerospace}.md` (kullanıcı kararı: neye yarar, ne getirir, neyi yasaklar, örnek `config.erkin`), README; erkin-lang'de `crates/uncle/tests/b2_bellek.rs`. **Kendi dalında, push etme.**
 
 **Kurallar:** tasarım §5. `region` lower: `let r = mem_region_open()`, gövde `before_returns(govde, close)`, sonda `mem_region_close(r)`; gövdede bağlanmamış kalan `break`/`continue` (dış döngüye gidecek olan) ve dışarı `goto` E0045. `lib/mem.erkin` tasarım §5; bölge parçaları `mmap`, elle ayırıcı boyut sınıfları + büyükler doğrudan. Hatalı kullanım (çift free, bölge belleğini free, en içte olmayan bölgeyi kapatma, yalnız `region` varken bölge dışında ayırma) stderr'e adıyla ve çıkış 134 — iki hedefte aynı.
 `mem_grow` 00-ortak'taki gibi: bölge belleğinde yeni yer + kopya, elle ayrılmışta eskiyi geri verir (kaplar yalnız bunu çağırır).
