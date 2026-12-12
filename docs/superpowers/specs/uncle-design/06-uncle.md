@@ -4,15 +4,16 @@
 
 ## 6. uncle — araç zinciri
 
-**Komut biçimi** (kullanıcı kararı, eski projeden):
+**Komut biçimi** (kullanıcı kararı; B0'da isimli biçime geçti, bkz. `b0-guvenlik-agi.md` §3):
 
 ```
-uncle compile <kaynak> [to <dizin>] [as <ad>] [with -anahtar:değer ...]
+uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with anahtar:değer (and|,) anahtar:değer ...]
+uncle run . as:ornek with layer:sys and args:"girdi.txt -n 5"
 ```
 
 - `<kaynak>` bir proje dizinidir (`.` dahil); giriş noktası
   `<dizin>/src/<dizin-adı>.erkin`, ayarlar `<dizin>/src/config.erkin`.
-- Ad = `as` verilmişse o, yoksa proje adı. Uzantıyı hedef OS'un kuralına göre
+- Ad = `as:` verilmişse o, yoksa proje adı. Uzantıyı hedef OS'un kuralına göre
   uncle ekler.
 - Varsayılan çıktı dizini `target/`.
 

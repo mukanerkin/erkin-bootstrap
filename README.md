@@ -11,7 +11,14 @@ Araç zinciri tek bir ikilidir: **uncle** (UNiversal Computer Language Erkin).
 ```bash
 cargo build --release
 ./target/release/uncle help
+./target/release/uncle new merhaba
+./target/release/uncle run merhaba
+./target/release/uncle run examples/cat with args:"README.md"
 ```
+
+Komutlar isimli yazılır: `to:<dizin>`, `as:<ad>`, `with anahtar:değer and anahtar:değer`
+(ör. `uncle compile . to:out as:ornek with layer:sys`). `args:"…"` programın argümanlarıdır ve
+yalnız `run`'da verilir.
 
 Tasarım: [docs/superpowers/specs/uncle-design/](docs/superpowers/specs/uncle-design/README.md)
 

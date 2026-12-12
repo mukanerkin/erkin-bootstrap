@@ -124,7 +124,7 @@ fn sonda_egik_cizgi() {
 fn to_ve_as() {
     let (tmp, _p) = yeni_proje("c-toas");
     let out = tmp.join("out");
-    let o = uncle_in(&tmp, &["compile", "p", "to", out.to_str().unwrap(), "as", "z"]);
+    let o = uncle_in(&tmp, &["compile", "p", &format!("to:{}", out.to_str().unwrap()), "as:z"]);
     assert!(o.status.success(), "başarısız: {}", String::from_utf8_lossy(&o.stderr));
     assert!(out.join("z").is_file(), "<out>/z oluşmalı");
 }
@@ -161,14 +161,18 @@ fn with_layer_ezer() {
     let o = uncle_in(&tmp, &["compile", "p"]);
     assert_eq!(o.status.code(), Some(2), "metal config'te @sys reddedilmeli");
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0011"));
-    let o = uncle_in(&tmp, &["compile", "p", "with", "-layer:sys"]);
-    assert!(o.status.success(), "-layer:sys ile başarılı olmalı: {}", String::from_utf8_lossy(&o.stderr));
+    let o = uncle_in(&tmp, &["compile", "p", "with", "layer:sys"]);
+    assert!(o.status.success(), "layer:sys ile başarılı olmalı: {}", String::from_utf8_lossy(&o.stderr));
 }
 
 #[test]
-fn with_bilinmeyen_anahtar_reddedilir() {
+fn with_bilinmeyen_anahtar_ve_gecersiz_deger_reddedilir() {
     let (tmp, p) = yeni_proje("c-withbilinmez");
-    let o = uncle_in(&tmp, &["compile", "p", "with", "-os:linux"]);
+    let o = uncle_in(&tmp, &["compile", "p", "with", "os:linux"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty(), "hatada stdout boş kalmalı");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("`os`"), "bilinmeyen anahtar adıyla anılmalı");
+    let o = uncle_in(&tmp, &["compile", "p", "with", "layer:os"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0021"), "E0021 beklenirdi");
     assert!(!p.join("target/p").exists(), "çıktı yazılmamalı");
@@ -215,7 +219,7 @@ fn run_hatada_calistirmaz() {
 #[test]
 fn run_to_almaz() {
     let (tmp, _p) = yeni_proje("r-to");
-    let o = uncle_in(&tmp, &["run", "p", "to", "x"]);
+    let o = uncle_in(&tmp, &["run", "p", "to:x"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0021"));
 }
@@ -246,8 +250,8 @@ fn check_hata_konumlu() {
 #[test]
 fn check_to_kabul_etmez() {
     let (tmp, p) = yeni_proje("c-to");
-    for extra in [["to", "x"], ["as", "x"]] {
-        let o = uncle_in(&tmp, &["check", "p", extra[0], extra[1]]);
+    for extra in ["to:x", "as:x"] {
+        let o = uncle_in(&tmp, &["check", "p", extra]);
         assert_eq!(o.status.code(), Some(2));
         assert!(o.stdout.is_empty());
         assert!(String::from_utf8_lossy(&o.stderr).contains("çıktı üretmez"));
@@ -260,7 +264,7 @@ fn check_with_layer_calisir() {
     let (tmp, p) = yeni_proje("c-with");
     std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() {\n    return 0\n}\n").unwrap();
     assert_eq!(uncle_in(&tmp, &["check", "p"]).status.code(), Some(2));
-    assert_eq!(uncle_in(&tmp, &["check", "p", "with", "-layer:sys"]).status.code(), Some(0));
+    assert_eq!(uncle_in(&tmp, &["check", "p", "with", "layer:sys"]).status.code(), Some(0));
 }
 
 #[test]
