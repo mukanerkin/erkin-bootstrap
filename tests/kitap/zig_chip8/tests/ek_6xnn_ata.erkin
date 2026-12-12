@@ -1,0 +1,25 @@
+// beklenen-cikis: 0
+// 6XNN (LD Vx, byte): yalnız VX değişir; VF de sıradan yazmaç olarak yazılabilir.
+@sys
+use cpu
+
+static ROM: [u8; 4] = [0x6F, 0xAB, 0x65, 0x7F]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 4) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    if c.v[15] != 0xAB { return 1 }
+    if c.v[5] != 0x7F { return 2 }
+    let oteki: u64 = 0
+    for k in 0..15 {
+        if k != 5 {
+            oteki = oteki + (c.v[k] as u64)
+        }
+    }
+    if oteki != 0 { return 3 }
+    if c.pc != 0x204 { return 4 }
+    return 0
+}

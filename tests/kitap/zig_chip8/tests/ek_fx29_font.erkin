@@ -1,0 +1,22 @@
+// beklenen-cikis: 0
+// FX29 (LD F, Vx): I = VX'in düşük 4 bitindeki rakamın font adresi = rakam × 5 (font 0x000'da).
+// 'B' → 55 ve oradaki ilk bayt 0xE0; 0x1F → yalnız F sayılır → 75, ilk bayt 0xF0.
+@sys
+use cpu
+
+static ROM: [u8; 8] = [0x6A, 0x0B, 0xFA, 0x29, 0x6A, 0x1F, 0xFA, 0x29]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 8) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    if c.i != 55 { return 1 }
+    if c.bellek[c.i] != 0xE0 { return 2 }
+    adim(&c)
+    adim(&c)
+    if c.i != 75 { return 3 }
+    if c.bellek[c.i] != 0xF0 { return 4 }
+    return 0
+}

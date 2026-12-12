@@ -1,0 +1,25 @@
+// aralik — C kitabı Kısım 9 `aralik.h` + `aralik.c`'nin Erkin sürümü: taşma güvenli aralık
+// yardımcıları. C `int` → `i32` (`types` kontratı i32 işlemlerini 32 bitte sarar, karşılaştırma
+// ve bölme işaretli), `bool` → 1/0.
+@sys
+
+// Bir değeri [alt, ust] aralığına kenetler (clamp).
+pub fn kenetle(deger: i32, alt: i32, ust: i32) -> i32 {
+    if deger < alt {
+        return alt
+    }
+    if deger > ust {
+        return ust
+    }
+    return deger
+}
+
+// `deger`, [alt, ust] kapalı aralığında mı?
+pub fn iceride_mi(deger: i32, alt: i32, ust: i32) -> u64 {
+    return deger >= alt && deger <= ust
+}
+
+// İki i32'nin ortalaması, taşmadan: (a + b) / 2 taşabilir; a + (b - a) / 2 taşmaz.
+pub fn guvenli_orta(a: i32, b: i32) -> i32 {
+    return a + (b - a) / 2
+}

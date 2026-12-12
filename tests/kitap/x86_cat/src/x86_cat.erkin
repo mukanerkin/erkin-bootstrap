@@ -1,0 +1,32 @@
+// Kitap 08 (x86-64 assembly), Kısım 9 mini-proje `cat`: libc'siz cat. `argv[1]` dosyasını açar,
+// 4096 baytlık tamponla okuyup okuduğu kadarını stdout'a yazar, kapatır.
+// Başvuru: kod/kisim-9/mycat.asm.
+//
+// Davranış başvuruyla aynı: argüman yoksa çıkış 1 (`.hata_arg`), `open` negatifse 2 (`.hata_ac`),
+// yoksa 0. `read` 0 (dosya sonu) ya da negatif (hata, ör. dizinde -EISDIR) dönünce döngü biter ve
+// dosya kapatılır; bu durumda da çıkış 0'dır. Yalnız `argv[1]` okunur, fazla argüman yok sayılır.
+//
+// Uyarlama: yığından `[rsp]`/`[rsp + 16]` okumanın yerini `argc()`/`argv(1)` alır; `r12`'de tutulan
+// fd bir yereldir. `.bss`'teki `tampon: resb 4096` → `static tampon[4096]`. Kütüphane kullanılmaz:
+// proje Erkin'in çekirdek `syscall`'ıyla yazılır (start ve exit Erkin'in `_start`'ında).
+@sys
+
+static tampon[4096]
+
+fn main() -> u64 {
+    if argc() < 2 {
+        return 1
+    }
+    let fd: i64 = syscall(2, argv(1), 0, 0)
+    if fd < 0 {
+        return 2
+    }
+    let n: i64 = syscall(0, fd, tampon, 4096)
+    while n > 0 {
+        // `write`'a `read`'in dönüşü verilir, sabit 4096 değil (kitaptaki tuzak).
+        syscall(1, 1, tampon, n)
+        n = syscall(0, fd, tampon, 4096)
+    }
+    syscall(3, fd)
+    return 0
+}

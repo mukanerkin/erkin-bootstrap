@@ -1,0 +1,57 @@
+// ringbuffer — C kitabı Kısım 11 `ringbuffer.h` + `ringbuffer.c`'nin Erkin sürümü.
+// Sabit kapasiteli halka tampon (FIFO). Dinamik bellek yok: depolama çağıranın (yığın/static).
+//
+// Uyarlama: `#define RB_KAPASITE 8` değer döndüren fonksiyon (`rb_kapasite`); yapıdaki dizi
+// boyutu literal 8 (tür içinde sabit adı yok). `int` → `i32`, `size_t` → `u64`, `bool` → 1/0.
+// `rb_al`'daki `cikan == NULL` denetimi aynen korunur.
+@sys
+
+pub fn rb_kapasite() -> u64 {
+    return 8
+}
+
+pub struct RingBuffer {
+    veri: [i32; 8],
+    bas: u64,
+    adet: u64
+}
+
+pub fn rb_baslat(rb: *RingBuffer) -> u64 {
+    rb.bas = 0
+    rb.adet = 0
+    return 0
+}
+
+pub fn rb_bos(rb: *RingBuffer) -> u64 {
+    return rb.adet == 0
+}
+
+pub fn rb_dolu(rb: *RingBuffer) -> u64 {
+    return rb.adet == rb_kapasite()
+}
+
+pub fn rb_adet(rb: *RingBuffer) -> u64 {
+    return rb.adet
+}
+
+// Doluysa 0 (eklenmez), yoksa 1.
+pub fn rb_ekle(rb: *RingBuffer, deger: i32) -> u64 {
+    if rb_dolu(rb) {
+        return 0
+    }
+    let son: u64 = (rb.bas + rb.adet) % rb_kapasite()
+    rb.veri[son] = deger
+    rb.adet = rb.adet + 1
+    return 1
+}
+
+// Boşsa (ya da `cikan` 0 ise) 0; yoksa en eski değeri `cikan`'a yazar, 1.
+pub fn rb_al(rb: *RingBuffer, cikan: *i32) -> u64 {
+    if rb_bos(rb) || cikan == 0 {
+        return 0
+    }
+    cikan[0] = rb.veri[rb.bas]
+    rb.bas = (rb.bas + 1) % rb_kapasite()
+    rb.adet = rb.adet - 1
+    return 1
+}

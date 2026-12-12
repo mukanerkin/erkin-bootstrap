@@ -1,0 +1,59 @@
+// c_ring_buffer — C kitabı Kısım 11 mini-projesi: halka tamponun test sürücüsü `test_rb.c`'nin
+// Erkin sürümü. Tampon `ringbuffer` modülünde (`ringbuffer.h`/`.c`'nin karşılığı).
+//
+// Uyarlama: `K(c)` makrosu `k(kosul, satir)` fonksiyonudur; `__LINE__` yerine başarısızlık
+// mesajı C dosyasındaki satır numarasını taşır (numaralar `test_rb.c`'den). Sayaçlar türlü
+// `static`. `rb_al(&rb, &x) && x == 0`'da `&&` kısa devrelidir ve soldan sağa hesaplanır, C'deki
+// gibi `x` okunmadan önce yazılır.
+@sys
+use io, ringbuffer
+
+static gecen: u64
+static kalan: u64
+
+fn k(kosul: u64, satir: u64) -> u64 {
+    if kosul {
+        gecen = gecen + 1
+    } else {
+        kalan = kalan + 1
+        print("  BASARISIZ satir ")
+        print_u64(satir)
+        newline()
+    }
+    return 0
+}
+
+fn main() -> u64 {
+    let rb: RingBuffer
+    rb_baslat(&rb)
+    k(rb_bos(&rb), 8)
+    for i in 0..rb_kapasite() {
+        k(rb_ekle(&rb, (i * 10) as i32), 9)
+    }
+    k(rb_dolu(&rb), 10)
+    k(rb_ekle(&rb, 999) == 0, 11)
+    let x: i32 = 0
+    k(rb_al(&rb, &x) && x == 0, 13)
+    k(rb_al(&rb, &x) && x == 10, 14)
+    k(rb_ekle(&rb, 80), 15)
+    k(rb_ekle(&rb, 90), 16)
+    k(rb_adet(&rb) == rb_kapasite(), 17)
+    // hepsini boşalt, sıra doğru mu
+    let beklenen: [i32; 8]
+    for i in 0..8 {
+        beklenen[i] = (20 + i * 10) as i32
+    }
+    for i in 0..rb_kapasite() {
+        k(rb_al(&rb, &x) && x == beklenen[i], 20)
+    }
+    k(rb_bos(&rb), 21)
+    print("Sonuc: ")
+    print_u64(gecen)
+    print(" gecti, ")
+    print_u64(kalan)
+    print(" kaldi\n")
+    if kalan == 0 {
+        return 0
+    }
+    return 1
+}

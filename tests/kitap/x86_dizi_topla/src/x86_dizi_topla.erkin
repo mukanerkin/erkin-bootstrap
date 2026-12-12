@@ -1,0 +1,128 @@
+// Dizi toplama ve kopyalama: üç assembly kitabının dizi mini-projeleri tek portta.
+// - Kitap 08 (x86-64) kod/kisim-2/topla.asm: `dd` (32 bit) dizisini `[rbx + rsi*4]` ile toplar,
+//   toplam `eax`'ta (32 bitte sarar), çıkış kodu = toplam.
+// - Kitap 10 (RISC-V) kod/kisim-2/indeksleme.s: aynı iş, adres `taban + indeks<<2`.
+// - Kitap 10 (RISC-V) kod/kisim-1/yolculuk.s: indeks yerine işaretçiyi 4 bayt ilerleterek.
+// - Kitap 09 (ARM64) kod/kisim-2/kopya.s: `quad` (64 bit) diziyi `ldp/stp` ile ikişer kopyalar,
+//   `hedef[son]`'u geri okuyup çıkış kodu yapar.
+//
+// Argümanlar: isimsiz argümanlar dizinin öğeleridir (ondalık; en çok 64). Yoksa kitaptaki dizi
+// kullanılır: toplamada 10, 20, 30, 40, 50; kopyada 100, 200, 300, 400. `yontem:isaretci`
+// işaretçi yürüyüşünü, `islem:kopya` kopyalamayı seçer. Stdout boştur; sonuç çıkış kodundadır
+// (Linux'ta düşük 8 bit). Geçersiz argüman stderr'e kullanım yazar, çıkış 1 (dizi toplamı 1
+// olan bir girdiyle karışmasın diye stderr'e bakılır).
+//
+// Uyarlama: `taban + indeks×ölçek` adreslemesinin Erkin karşılığı `types` kontratının `d[i]`
+// indeksidir (adres = taban + i × 4). `ldp/stp`'nin "tek komutta iki öğe" dersi döngüde iki
+// öğe birden taşımakla gösterilir; Erkin'in arm64 hedefi yoktur.
+@sys
+use io, args, text
+
+static d32: [u32; 64]
+static kaynak: [u64; 64]
+static hedef: [u64; 64]
+
+fn main() -> u64 {
+    let islem: *u8 = arg("islem")
+    let kopya: u64 = 0
+    if islem != 0 {
+        if str_eq(islem, "kopya") == 0 {
+            return kullanim()
+        }
+        kopya = 1
+    }
+    let n: u64 = arg_pos_count()
+    if n > 64 {
+        return kullanim()
+    }
+    let i: u64 = 0
+    while i < n {
+        let s: *u8 = arg_pos(i)
+        let v: u64 = 0
+        if dec_to_u64(s, str_len(s), &v) == 0 {
+            return kullanim()
+        }
+        if kopya == 0 && v > 0xFFFFFFFF {
+            // `dd` öğesi 32 bite sığmalı.
+            return kullanim()
+        }
+        d32[i] = v as u32
+        kaynak[i] = v
+        i = i + 1
+    }
+    if kopya {
+        if n == 0 {
+            kaynak[0] = 100
+            kaynak[1] = 200
+            kaynak[2] = 300
+            kaynak[3] = 400
+            n = 4
+        }
+        return kopyala(n)
+    }
+    if n == 0 {
+        d32[0] = 10
+        d32[1] = 20
+        d32[2] = 30
+        d32[3] = 40
+        d32[4] = 50
+        n = 5
+    }
+    let y: *u8 = arg("yontem")
+    if y == 0 || str_eq(y, "indeks") {
+        return topla_indeks(n) as u64
+    }
+    if str_eq(y, "isaretci") {
+        return topla_isaretci(n) as u64
+    }
+    return kullanim()
+}
+
+// x86 `add eax, [rbx + rsi*4]` / RISC-V `slli t1, t0, 2; add t2, s1, t1; lw`: indeksli yürüyüş.
+// Toplam u32'dir: `eax` gibi 2^32'de sarar.
+fn topla_indeks(n: u64) -> u32 {
+    let toplam: u32 = 0
+    let kalan: u64 = n
+    let i: u64 = 0
+    while kalan != 0 {
+        toplam = toplam + d32[i]
+        i = i + 1
+        kalan = kalan - 1
+    }
+    return toplam
+}
+
+// RISC-V yolculuk: `lw t2, 0(s1); addi s1, s1, 4`: taban sabit kalmaz, işaretçi ilerler.
+fn topla_isaretci(n: u64) -> u32 {
+    let toplam: u32 = 0
+    let p: *u32 = &d32[0]
+    let kalan: u64 = n
+    while kalan != 0 {
+        toplam = toplam + load32(p) as u32
+        p = p + 1
+        kalan = kalan - 1
+    }
+    return toplam
+}
+
+// ARM64 kopya: öğeleri ikişer (`ldp x2, x3` / `stp x2, x3`) taşır; tek sayıda öğede son öğe tek
+// başına gider. Doğrulama için son hedef öğesi geri okunur ve çıkış kodu olur.
+fn kopyala(n: u64) -> u64 {
+    let i: u64 = 0
+    while i + 1 < n {
+        let a: u64 = kaynak[i]
+        let b: u64 = kaynak[i + 1]
+        hedef[i] = a
+        hedef[i + 1] = b
+        i = i + 2
+    }
+    if i < n {
+        hedef[i] = kaynak[i]
+    }
+    return hedef[n - 1]
+}
+
+fn kullanim() -> u64 {
+    eprint("kullanım: [islem:kopya] [yontem:indeks|isaretci] [öğe ...]\n")
+    return 1
+}
