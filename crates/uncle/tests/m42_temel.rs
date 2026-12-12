@@ -180,3 +180,21 @@ fn bayt_ozdes_types() {
     }
     assert_eq!(ikililer[0], ikililer[1], "türsüz program types ile aynı ikiliyi vermeli");
 }
+
+#[test]
+fn turlu_static_m43_teshisi() {
+    let e = teshis("@metal\nstatic sayac: u64\nfn main() {\n    return 0\n}\n");
+    assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
+    assert!(e.contains("`sayac`") && e.contains("static") && e.contains("M4-3"), "mesaj adı, `static`'i ve M4-3'ü anmalı: {e}");
+    assert!(!e.contains("E0052") && !e.contains("eklemeyi unuttun"), "yanıltıcı E0052 ipucu çıkmamalı: {e}");
+    assert!(e.contains("tur.erkin:2:1\n"), "konum static tanımı olmalı: {e}");
+}
+
+#[test]
+fn degersiz_let_m43_teshisi() {
+    let e = teshis("@metal\nfn main() {\n    let x: u32\n    x = 7\n    return x\n}\n");
+    assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
+    assert!(e.contains("`x`") && e.contains("let") && e.contains("M4-3"), "mesaj adı, `let`'i ve M4-3'ü anmalı: {e}");
+    assert!(!e.contains("E0005"), "çekirdeğin E0005'i çıkmamalı: {e}");
+    assert!(e.contains("tur.erkin:3:5\n"), "konum let tanımı olmalı: {e}");
+}

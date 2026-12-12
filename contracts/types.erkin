@@ -35,6 +35,10 @@ contract types {
             if meta.kind(f) == 2 {
                 signature(f, c)
             }
+            // Türlü `static` (yerleşimi, load/store'a inişi) M4-3'ün işi.
+            if meta.kind(f) == 4 && meta.type_of(f) != 0 {
+                meta.error(f, "`{ad}`: türlü `static` M4-3'te gelecek; şimdilik `static {ad}[N]` tamponu yaz")
+            }
             i = i + 1
         }
         i = 0
@@ -619,6 +623,10 @@ contract types {
         let has = meta.child_count(h) > 0
         let t = 9
         if tn != 0 {
+            // Değersiz türlü `let` (tür silinince çekirdekte `let x` kalırdı) M4-3'ün işi.
+            if has == 0 {
+                meta.error(h, "`{ad}`: değersiz türlü `let` M4-3'te gelecek; şimdilik bir başlangıç değeri ver: `let {ad}: T = 0`")
+            }
             t = type_code(tn, c)
             meta.set_type(h, 0)
             if has {

@@ -402,9 +402,11 @@ tamsayıyı alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). 
 | `@sys`+'ta türsüz parametre | parametre adı | *"`a` parametresinin türü yazılmalı …"* |
 | `@sys`+'ta türsüz dönüş | fonksiyon | *"`f` fonksiyonunun dönüş türü yazılmalı …"* (dönüş, parametrelerden önce denetlenir) |
 | bilinmeyen tür adı | tür işareti | *"bilinmeyen tür adı `u33` …"*; işaretçi/dizi: *"`*u8` türü henüz yok …"* |
+| türlü `static`, değersiz türlü `let` | tanım | *"`x`: değersiz türlü `let` M4-3'te gelecek …"* |
 
-M4-2'de **yok** (M4-3): türlü `static s: u64` (E0052 kalır), değersiz `let x: u32` (tür silinince çekirdek
-`=` bekler, E0005), `e.ad`, `e[i]`, `struct`.
+M4-2'de **yok** (M4-3): türlü `static s: u64` ve değersiz `let x: u32` kontratın kendi teşhisiyle reddedilir
+(E0045, konum tanımın kendisi, mesaj adı ve "M4-3"ü anar: *"`s`: türlü `static` M4-3'te gelecek …"*);
+`e.ad`, `e[i]`, `struct` çekirdeğe kalır (E0053).
 
 **Hız:** takımın en büyük programında (`tests/m42/donusum`, 49 satır) kanca 40 268 adım koşar; `uncle check`
 debug'da ≈24 ms, release'te ≈7 ms (süreç başlatma dahil).
