@@ -1,4 +1,4 @@
 layer = sys
 target = x86_64-linux-elf
 profile = none
-contracts = [types, while, for]
+contracts = [enum, match, types, while, for]

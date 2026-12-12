@@ -66,10 +66,10 @@ fn ad_uzunlugu(s: *u8) -> u64 {
         return 0
     }
     let i: u64 = 1
-    while harf(s[i]) || (s[i] >= 48 && s[i] <= 57) {
+    while harf(s[i]) || (s[i] >= '0' && s[i] <= '9') {
         i = i + 1
     }
-    if s[i] == 58 {
+    if s[i] == ':' {
         return i
     }
     return 0
@@ -77,5 +77,5 @@ fn ad_uzunlugu(s: *u8) -> u64 {
 
 // ASCII harf ya da `_` ise 1.
 fn harf(c: u8) -> u64 {
-    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }

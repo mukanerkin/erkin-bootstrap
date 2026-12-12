@@ -69,7 +69,7 @@ pub fn u64_to_dec(v: u64, buf: *u8) -> u64 {
 // İşaretli ondalık yazım; negatifte başta '-'. buf ≥ 21 bayt (i64::MIN 19 hane + '-' + NUL).
 pub fn i64_to_dec(v: i64, buf: *u8) -> u64 {
     if v < 0 {
-        buf[0] = 45
+        buf[0] = '-'
         // Büyüklük u64'te alınır: 0 − v, i64::MIN için de doğru (2^63).
         let m: u64 = 0 - (v as u64)
         return u64_to_dec(m, buf + 1) + 1
@@ -102,12 +102,15 @@ pub fn u64_to_base(v: u64, base: u64, buf: *u8) -> u64 {
     return k
 }
 
-// Tek hanenin ASCII kodu: 0–9 → '0'+h (48), 10–15 → 'a'+h−10 (87).
+// Tek hanenin ASCII kodu: 0–9 → '0' + h, 10–15 → 'a' + h − 10. 87 = 'a' − 10; tek toplama
+// kalsın diye birleşik sabit (çekirdek sabit ifadesi hesaplamaz).
+const A_EKSI_ON = 87
+
 fn hane(h: u64) -> u8 {
     if h < 10 {
-        return (h + 48) as u8
+        return (h + '0') as u8
     }
-    return (h + 87) as u8
+    return (h + A_EKSI_ON) as u8
 }
 
 // `s`'nin ilk `n` baytını ondalık u64 olarak okur, `out[0]`'a yazar. Geçerliyse 1; boş, rakam
@@ -119,10 +122,10 @@ pub fn dec_to_u64(s: *u8, n: u64, out: *u64) -> u64 {
     let acc: u64 = 0
     for i in 0..n {
         let c: u8 = s[i]
-        if c < 48 || c > 57 {
+        if c < '0' || c > '9' {
             return 0
         }
-        let d: u64 = (c - 48) as u64
+        let d: u64 = (c - '0') as u64
         // u64::MAX = 18446744073709551615 = 1844674407370955161 · 10 + 5.
         if acc > 1844674407370955161 || (acc == 1844674407370955161 && d > 5) {
             return 0
@@ -139,7 +142,7 @@ pub fn dec_to_i64(s: *u8, n: u64, out: *i64) -> u64 {
         return 0
     }
     let neg: u64 = 0
-    if s[0] == 45 {
+    if s[0] == '-' {
         neg = 1
     }
     let m: u64 = 0
@@ -167,7 +170,7 @@ pub fn fixed_to_dec(v: i64, digits: u64, buf: *u8) -> u64 {
     let isaret: u64 = 0
     let m: u64 = v as u64
     if v < 0 {
-        p[0] = 45
+        p[0] = '-'
         p = p + 1
         isaret = 1
         m = 0 - m
@@ -183,11 +186,11 @@ pub fn fixed_to_dec(v: i64, digits: u64, buf: *u8) -> u64 {
     let j: u64 = 0
     for i in 0..toplam {
         if digits > 0 && i == toplam - digits {
-            p[j] = 46
+            p[j] = '.'
             j = j + 1
         }
         if i < sifir {
-            p[j] = 48
+            p[j] = '0'
         } else {
             p[j] = t[i - sifir]
         }

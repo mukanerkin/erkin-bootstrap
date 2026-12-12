@@ -13,6 +13,17 @@ contracts = [types, while, for]
 
 Yazılmazsa uncle E0006/E0052 teşhisini ipucuyla verir.
 
+**`enum` ve `match` ile (B1.5).** Kütüphane `enum`/`match` kullanmaz; proje kendi kodunda kullanıyorsa bu
+kontratları `types`'tan **önce** listeler (yoksa `types` `Ad.Uye`'yi yapı alanı sanar ve E0045 ile sırayı
+söyler):
+
+```
+contracts = [enum, match, types, while, for]
+```
+
+Kütüphanenin kendisi B1.5'te yalnız karakter sabiti (`'-'`, `'0'`) ve `const` ile yeniden yazıldı; bunlar
+literal ile aynı ikiliyi ürettiği için kütüphaneyi kullanan projelerin ikilileri değişmedi.
+
 **Ortak kurallar.** Dizeler NUL ile biten bayt dizileridir (`*u8`); uzunluklar bayt sayısıdır
 (`"ü"` iki bayt). Tampona yazan fonksiyonlar sonuna NUL koyar ve NUL hariç uzunluğu döner;
 tamponun büyüklüğü çağıranın işidir (aşağıdaki alt sınırlar). Ad alanı olmadığı için adlar

@@ -18,20 +18,11 @@
 @sys
 use io, text
 
-fn TAMAM() -> u64 {
-    return 0
-}
-fn CONSTRAINT_ERROR() -> u64 {
-    return 1
-}
-fn GECERSIZ_ISLEM() -> u64 {
-    return 2
-}
+// `hesapla`'nın sonucu (Ada'daki iki istisna ve başarı).
+enum Sonuc { Tamam, ConstraintError, GecersizIslem }
 
 // 2^31: magnitüd sınırı (negatifte tam bu, pozitifte bir eksiği).
-fn SINIR() -> u64 {
-    return 2147483648
-}
+const SINIR = 2147483648
 
 fn kullanim() -> u64 {
     print("Kullanim: hesap <sayi1> <islem> <sayi2>\n")
@@ -40,14 +31,14 @@ fn kullanim() -> u64 {
 }
 
 fn rakam_degeri(c: u8) -> u64 {
-    if c >= 48 && c <= 57 {
-        return (c - 48) as u64
+    if c >= '0' && c <= '9' {
+        return (c - '0') as u64
     }
-    if c >= 65 && c <= 70 {
-        return (c - 55) as u64
+    if c >= 'A' && c <= 'F' {
+        return (c - 'A' + 10) as u64
     }
-    if c >= 97 && c <= 102 {
-        return (c - 87) as u64
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a' + 10) as u64
     }
     return 99
 }
@@ -57,12 +48,12 @@ fn carp_doygun(a: u64, b: u64) -> u64 {
     if a == 0 || b == 0 {
         return 0
     }
-    if a > (SINIR() + 1) / b {
-        return SINIR() + 1
+    if a > (SINIR + 1) / b {
+        return SINIR + 1
     }
     let v: u64 = a * b
-    if v > SINIR() {
-        return SINIR() + 1
+    if v > SINIR {
+        return SINIR + 1
     }
     return v
 }
@@ -74,21 +65,18 @@ fn rakamlar(s: *u8, i: *u64, taban: u64, out: *u64) -> u64 {
         return 0
     }
     let v: u64 = 0
-    let devam: u64 = 1
-    while devam {
+    while 1 {
         let d: u64 = rakam_degeri(s[i[0]])
         if d < taban {
             v = carp_doygun(v, taban)
             v = v + d
-            if v > SINIR() {
-                v = SINIR() + 1
+            if v > SINIR {
+                v = SINIR + 1
             }
-            i[0] = i[0] + 1
-        } else if s[i[0]] == 95 && rakam_degeri(s[i[0] + 1]) < taban {
-            i[0] = i[0] + 1
-        } else {
-            devam = 0
+        } else if s[i[0]] != '_' || rakam_degeri(s[i[0] + 1]) >= taban {
+            break
         }
+        i[0] = i[0] + 1
     }
     out[0] = v
     return 1
@@ -98,11 +86,11 @@ fn rakamlar(s: *u8, i: *u64, taban: u64, out: *u64) -> u64 {
 fn ada_value(s: *u8, out: *i64) -> u64 {
     let n: u64 = str_len(s)
     let son: u64 = n
-    while son > 0 && s[son - 1] == 32 {
+    while son > 0 && s[son - 1] == ' ' {
         son = son - 1
     }
     let i: u64 = 0
-    while i < son && s[i] == 32 {
+    while i < son && s[i] == ' ' {
         i = i + 1
     }
     if i == son {
@@ -114,8 +102,8 @@ fn ada_value(s: *u8, out: *i64) -> u64 {
     let uzunluk: u64 = son - i
     let j: u64 = 0
     let negatif: u64 = 0
-    if t[0] == 43 || t[0] == 45 {
-        negatif = t[0] == 45
+    if t[0] == '+' || t[0] == '-' {
+        negatif = t[0] == '-'
         j = 1
     }
     let mantis: u64 = 0
@@ -123,7 +111,7 @@ fn ada_value(s: *u8, out: *i64) -> u64 {
         return 0
     }
     let taban: u64 = 10
-    if t[j] == 35 || t[j] == 58 {
+    if t[j] == '#' || t[j] == ':' {
         let ayrac: u8 = t[j]
         if mantis < 2 || mantis > 16 {
             return 0
@@ -139,9 +127,9 @@ fn ada_value(s: *u8, out: *i64) -> u64 {
         j = j + 1
     }
     let us: u64 = 0
-    if t[j] == 69 || t[j] == 101 {
+    if t[j] == 'E' || t[j] == 'e' {
         j = j + 1
-        if t[j] == 43 {
+        if t[j] == '+' {
             j = j + 1
         }
         if rakamlar(t, &j, 10, &us) == 0 {
@@ -153,11 +141,11 @@ fn ada_value(s: *u8, out: *i64) -> u64 {
     }
     let v: u64 = mantis
     let k: u64 = 0
-    while k < us && v != 0 && v <= SINIR() {
+    while k < us && v != 0 && v <= SINIR {
         v = carp_doygun(v, taban)
         k = k + 1
     }
-    if v > SINIR() || (v == SINIR() && negatif == 0) {
+    if v > SINIR || (v == SINIR && negatif == 0) {
         return 0
     }
     if negatif {
@@ -175,25 +163,23 @@ fn integer_mi(v: i64) -> u64 {
 
 fn hesapla(a: i64, islem: u8, b: i64, out: *i64) -> u64 {
     let v: i64 = 0
-    if islem == 43 {
-        v = a + b
-    } else if islem == 45 {
-        v = a - b
-    } else if islem == 42 {
-        v = a * b
-    } else if islem == 47 {
-        if b == 0 {
-            return CONSTRAINT_ERROR()
+    match islem {
+        '+' => { v = a + b }
+        '-' => { v = a - b }
+        '*' => { v = a * b }
+        '/' => {
+            if b == 0 {
+                return Sonuc.ConstraintError
+            }
+            v = a / b
         }
-        v = a / b
-    } else {
-        return GECERSIZ_ISLEM()
+        _ => { return Sonuc.GecersizIslem }
     }
     if integer_mi(v) == 0 {
-        return CONSTRAINT_ERROR()
+        return Sonuc.ConstraintError
     }
     out[0] = v
-    return TAMAM()
+    return Sonuc.Tamam
 }
 
 // Integer'Image
@@ -220,16 +206,17 @@ fn main() -> u64 {
     }
     let islem: u8 = s2[0]
     let sonuc: i64 = 0
-    let h: u64 = hesapla(a, islem, b, &sonuc)
-    if h == CONSTRAINT_ERROR() {
-        print("Hata: sifira bolme ya da sayisal tasma.\n")
-        return 0
-    }
-    if h == GECERSIZ_ISLEM() {
-        print("Hata: '")
-        print_n(s2, 1)
-        print("' gecerli bir islem degil.\n")
-        return 0
+    match hesapla(a, islem, b, &sonuc) {
+        Sonuc.ConstraintError => {
+            print("Hata: sifira bolme ya da sayisal tasma.\n")
+            return 0
+        }
+        Sonuc.GecersizIslem => {
+            print("Hata: '")
+            print_n(s2, 1)
+            print("' gecerli bir islem degil.\n")
+            return 0
+        }
     }
     print(argv(1))
     print(" ")

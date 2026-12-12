@@ -4,22 +4,23 @@
 @sys
 use cpu, io
 
-// 32 satır × (64 × 2 + 1) bayt.
-static KARE: [u8; 4128]
+// EKRAN_Y satır × (EKRAN_G × 2 + 1) bayt.
+const KARE_BOYUTU = 4128
+static KARE: [u8; KARE_BOYUTU]
 
 pub fn ekran_ciz(c: *Cpu) -> u64 {
     let k: u64 = 0
-    for y in 0..32 {
-        for x in 0..64 {
-            let ch: u8 = 32                             // ' '
-            if c.ekran[y * 64 + x] != 0 {
-                ch = 35                                 // '#'
+    for y in 0..EKRAN_Y {
+        for x in 0..EKRAN_G {
+            let ch: u8 = ' '
+            if c.ekran[y * EKRAN_G + x] != 0 {
+                ch = '#'
             }
             KARE[k] = ch
             KARE[k + 1] = ch
             k = k + 2
         }
-        KARE[k] = 10                                    // '\n'
+        KARE[k] = '\n'
         k = k + 1
     }
     return print_n(&KARE, k)

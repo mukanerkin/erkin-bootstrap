@@ -16,11 +16,13 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 
 ## Sözdizimi (M2 çekirdeği)
 
-Anahtar kelimeler: `fn let return if else label goto static raw clobbers as use pub`.
+Anahtar kelimeler: `fn let return if else label goto static raw clobbers as use pub const break continue`
+(son üçü B1.5).
 
 ```
 static buf[256]            // üst seviye; BSS'te bayt tamponu, ad = adres
 static t[4] = [1, 2, 3]    // ilk değerli (M5): veri segmentinde, eksik baytlar sıfır
+const W = 64               // adlı sabit (B1.5): derlemede yerine konur; `pub const` de olur
 use a, b/c                 // dosya başında (M5; dizinli yol B1), bkz. Çok dosyalı projeler
 pub fn f() { ... }         // başka dosyalara açık (M5); `pub static` de olur
 fn ad(p1, p2) { ... }      // fonksiyon; main parametresiz olmalı
@@ -35,6 +37,8 @@ goto top                   // ileri ya da geri; if bloğundan dışarı atlamak 
 raw [0x0f, 0x31] clobbers [rax, rdx]   // ham bayt; clobbers zorunlu
 let buf[64]                // yerel tampon (M4-1): yığında 64 bayt, sıfırlı; ad = adres
 ifade                      // ifade deyimi
+break                      // döngüden çık (B1.5; anlamını `while`/`for` verir)
+continue                   // döngünün sonraki turuna geç (B1.5; aynı)
 ```
 
 Döngü yapısı çekirdekte yoktur; döngüler `label`/`goto`/`if` ile ya da kurulumla gelen `while`/`for`
@@ -57,6 +61,7 @@ reddedilir:
 | `&ad.f`, `&ad[i]`, `&ad.f[i].g` | ifade: alan/eleman adresi (M4-3) | E0053 (`&` alan/indeks adresi) |
 | `a / b`, `a % b` | ikili işleç | E0006 |
 | üst seviye kontrat kelimesi (`sabit X = 1`) | dosya düzeyi; kontratın `parse` kancası okur | E0054 (kelime ve kontrat) |
+| `break`, `continue` (B1.5) | deyim; satır sonu ya da `}` ile biter | E0073 (döngü dışında; `while`/`for` ipucu) |
 
 Tür ifadesi: `T := ad | *T | [T; N]` (N tamsayı literali). Yeni belirteçler `:`, `->`, `;` (yalnız `[T; N]`
 içinde), `.`, `[`, `]`. İpuçları *config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?* der.
@@ -66,8 +71,8 @@ içinde), `.`, `[`, `]`. İpuçları *config.erkin'deki `contracts` listesine `t
 
 ### İfadeler ve öncelik
 
-Tamsayı (ondalık, `0x…`, `0b…`; u64 sınırı), dize (`"…"`; kaçışlar `\n \t \\ \" \0`), ad,
-çağrı, `&ad`, parantez. Operatör önceliği, **düşükten yükseğe**:
+Tamsayı (ondalık, `0x…`, `0b…`; u64 sınırı), karakter sabiti (`'a'`, B1.5; aşağıda), dize (`"…"`;
+kaçışlar `\n \t \\ \" \0`), ad, çağrı, `&ad`, parantez. Operatör önceliği, **düşükten yükseğe**:
 
 | Seviye | Operatörler | Not |
 |---|---|---|
@@ -94,6 +99,41 @@ geçerlidir (çağrı argümanı, `let`, `return`, iç içe parantez) ve kontrat
 Belirteç en uzun eşleşmeyle okunur: `a&&b` mantıksal ve'dir; bit-ve ile adres almak için boşluk gerekir: `a & &x`.
 Çekirdek optimizasyon yapmaz: sabit katlama yoktur, `2 + 3` çalışma anında toplanır
 (`len("…")` dize sabitinin özelliğidir, istisna değildir).
+
+### Karakter sabiti, `const`, çok satırlı liste (B1.5)
+
+**Karakter sabiti.** `'x'` bir tamsayı literalidir (`'a'` = 97, `'\n'` = 10); tamsayı literalinin geçtiği her yerde
+geçer (`static` ilk değeri, `raw`, `match` deseni, `const` değeri) ve `types` kontratında literal kuralına girer
+(`let c: u8 = 'a'`). İçerik tek bir basılabilir ASCII baytıdır (0x20–0x7E) ya da kaçış: dizedekiler
+(`\n \t \\ \" \0`) ve `\'`. `\r`, `\v`, `\f`, `\xNN` yoktur (E0003). Boş `''`, kapanmamış, birden fazla
+karakter, tek baytı aşan (`'ü'`) ya da basılamayan bayt (sekmenin kendisi) **E0071**, konum açılış tırnağı.
+Dizenin içindeki `'` etkilenmez.
+
+**`const`.** Yalnız üst seviyede: `const AD = değer`, `pub const AD = değer`. Değer tamsayı literali, karakter
+sabiti, `-literal` ya da başka bir `const` adıdır; işlem yoktur (çekirdek hesap yapmaz). Aksi, `const` döngüsü,
+fonksiyon gövdesinde ya da kontrat dosyasında `const` **E0072**.
+- Kullanım: ifadede, `static ad[N]`, `let ad[N]` ve tür ifadesinde `[T; N]` boyutu olarak (boyut sıfırdan büyük
+  değerli bir `const` olmalı; aksi E0039).
+- Çekirdek `const` adlarını **birleştirmede, `program` kancalarından önce** değerleriyle değiştirir ve tanımları
+  siler: `program` kancaları `const` görmez, yerinde literal görür (`-literal` `unary` `-` + `int` olarak).
+  `parse`/`lower` kancaları kaynak okunurken koştuğu için adı (`name`) görür; değeri sonradan yerine konur.
+- Görünürlük M5 kurallarıyla (`pub`, `use`, E0058–E0061); dosyaya özel `const` adları başka dosyadakilerle
+  çakışmaz. Yerel ad ile çakışma E0008. Atama ve `&` **E0036** (mesaj `const`'u anar).
+- Kullanılmayan `const` ikiliye hiçbir şey eklemez; `const` ile yazılan değer literal ile yazılanla **aynı
+  ikiliyi** üretir.
+
+**Çok satırlı liste.** Çekirdeğin okuduğu köşeli parantezli listelerde (`static ad[N] = [...]`, türlü `static`
+ilk değeri, `raw [...]`, `clobbers [...]`) `[` ile `]` arasındaki satır sonları ve yorumlar yok sayılır; sondaki
+virgül serbesttir. Liste dışında satır sonu deyim bitirmeye devam eder.
+
+```
+const FONT_BOYUTU = 80
+static FONT: [u8; FONT_BOYUTU] = [
+    0xF0, 0x90, 0x90, 0x90, 0xF0,   // 0
+    0x20, 0x60, 0x20, 0x20, 0x70,   // 1
+    …
+]
+```
 
 ### Anlamlar
 
@@ -124,10 +164,10 @@ Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tan�
 - `static ad[N]`: N sıfırdan büyük tamsayı literali (E0039); BSS'te sıfırlı.
 - `static ad[N] = [b0, b1, …]` (M5): ilk değerli static. Her öğe 0..=255 tamsayı literali, öğe sayısı N'yi
   aşamaz (ikisi de E0064, konum taşan öğe); eksik kalan baytlar sıfırdır, boş liste `[]` geçerlidir. Değerler
-  ikilinin **veri segmentinde** (dosyadan yüklenen `R|W`) durur; yazılabilir, ad yine adrestir. Liste tek
-  satırda yazılır (satır sonu deyim sonudur). Türlü biçimi `types` kontratı verir (aşağıda).
+  ikilinin **veri segmentinde** (dosyadan yüklenen `R|W`) durur; yazılabilir, ad yine adrestir. Liste birden
+  çok satıra yayılabilir (B1.5, yukarıda). Türlü biçimi `types` kontratı verir (aşağıda).
 - `let ad[N]`: yığında ⌈N/8⌉ ardışık yerel yuva; `ad` en düşük adrestir, **8'e hizalıdır**. Bildirim noktasında
-  sıfırlanır; döngüde ve her fonksiyon girişinde yeniden. N sıfırdan büyük tamsayı literali olmalı (E0039).
+  sıfırlanır; döngüde ve her fonksiyon girişinde yeniden. N sıfırdan büyük tamsayı literali ya da `const` olmalı (E0039).
   `static` gibi adı zaten adrestir: atanamaz, `&` alınamaz (E0036). Meta-VM'de de çalışır (kontrat kodunda
   `let t[16]` + `load64`/`store64`).
 
@@ -308,6 +348,7 @@ contract div {
 | `return` · `expr_stmt` | | 0: ifade | — |
 | `if` | `if` | 0: koşul, 1: `block`, 2: `block` (else varsa) | — |
 | `label` · `goto` | | — | ad |
+| `break` · `continue` | B1.5 | — | — |
 | `raw` | `raw` | — (opak) | — |
 | `int` · `str` · `name` · `addr` | | — (`&ad.f`/`&ad[i]`: `addr` adsız, 0: zincir) | sayı / — / ad / ad |
 | `call` | çağrı | argümanlar | ad |
@@ -390,6 +431,7 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | | `is_pub(h)` | 1/0: `fn`, `static` ya da `decl` düğümü `pub` mu (başka düğüm E0050) |
 | | `uses_file(i, j)` | 1/0: `i`. dosya `j`. dosyayı görür mü (`i == j` ya da `i`'de `use <j'nin modülü>`); tek dosyada `uses_file(0, 0)` 1; tablo dışı indeks E0050 |
 | | `file_text(i, adr, max)` | `i`. dosyanın köke göreli yolunu (`src/nesne.erkin`) `adr`'ye NUL ile yazar (`name_text` gibi keser), yazılan uzunluk; tek dosyada 0. dosya boş dize; tablo dışı indeks E0050 |
+| döngü (B1.5) | `bind_jumps(blok, kir, devam)` | 0. Bloktaki (iç içe `if` gövdeleri dahil, ifadelere inmez) bağlanmamış her `break`'i `goto kir`, `continue`'yu `goto devam` yapar; konum `break`'inki. `kir`/`devam` etiket tutamacı ya da dize sabiti. `blok` genişletme kipinde blok ya da tek deyim, program kipinde deyim/`block` düğümü (aksi E0050). Her kancada çalışır. İç döngünün `lower`'ı önce koştuğu için onun deyimleri zaten `goto`'dur; dış döngü yalnız kalanları bağlar |
 | | `static_data(ad, n, baytlar)` | ilk değerli `static ad[n] = baytlar` düğümü (`baytlar` sayıların `list`'i, her biri 0..=255, sayısı ≤ `n`, `n` > 0; aksi E0050) |
 
 "Yalnız `program`" satırlarındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045. Sayı kodu işlevleri ve
@@ -412,6 +454,8 @@ verir. `replace`'ten sonra `h`'nin üst düğümü değişmez.
 | 8 | `let` | 18 | `int` | 28 | `type_name` |
 | 9 | `let_buf` | 19 | `str` | 29 | `type_ptr` |
 | 10 | `assign` | 20 | `name` | 30 | `type_array` |
+| | | | | 31 | `break` (B1.5) |
+| | | | | 32 | `continue` (B1.5) |
 
 **İşleç kodları** (`op`/`op_code`): 1 `+`, 2 `-`, 3 `*`, 4 `&`, 5 `|`, 6 `^`, 7 `<<`, 8 `>>`, 9 `==`, 10 `!=`,
 11 `<`, 12 `<=`, 13 `>`, 14 `>=`, 15 `/`, 16 `%`, 17 `&&`, 18 `||`, 19 `~`. Tekli `-` 2 döner.
@@ -433,6 +477,51 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
 - `contracts/for.erkin`: `for i in a..b { <gövde> }`; `a` dahil, `b` hariç; `b` döngü başında **bir kez** değerlendirilip
   üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
   yani art arda iki `for i` döngüsü yazılabilir.
+- **`break` / `continue` (B1.5)** — *çekirdek okur, kontrat anlamlandırır.* `while` ve `for`'un `lower` kancası
+  gövdeyi `bind_jumps(govde, bitis, devam)` ile bağlar: `break` döngünün sonuna, `continue` `while`'da koşula,
+  `for`'da sayacı artıran adıma (sonra koşula) gider. İç döngü önce açıldığı için `break` yalnız en içteki döngüden
+  çıkar; `match` kolundaki `break` dıştaki döngüye bağlanır. Döngü dışında kalan `break`/`continue` E0073.
+  `break` kullanmayan döngünün ikilisi B1.5 öncesiyle bayt bayt aynıdır.
+- `contracts/match.erkin` (B1.5, `keywords [match]`): tamsayı eşleme deyimi.
+
+  ```
+  match op & 0xF000 {
+      0x1000 => { c.pc = nnn }
+      '+', '-' => { … }          // birden çok desen
+      Sonuc.Tamam => { … }       // enum üyesi
+      _ => { … }                 // isteğe bağlı varsayılan; en fazla bir, sonda
+  }
+  ```
+
+  Desen: tamsayı literali, karakter sabiti, `-literal`, `const` adı ya da `Ad.Uye` (enum). İfade bir kez hesaplanıp
+  üretilmiş bir değişkende tutulur; kollar sırayla `==` ile denetlenir, ilk eşleşen kol koşar, düşme yoktur. `_`
+  yoksa eşleşmeyen durumda hiçbir şey olmaz. Şimdilik yalnız deyim (değer üretmez). Boş `match`, aynı desen iki
+  kez (`const` ile aynı değerli literal de çakışır), `_`'nin sonda olmaması, `_`'nin başka desenle yazılması ya da
+  sabit olmayan desen E0045. `types` ile kullanılırsa `match` `types`'tan önce listelenir.
+- `contracts/enum.erkin` (B1.5, `keywords [enum]`): adlı tamsayı sabitleri, üst seviye bildirim.
+
+  ```
+  pub enum Sonuc { Tamam, ConstraintError, GecersizIslem }   // 0, 1, 2
+  enum Renk {
+      Kirmizi            // 0
+      Yesil = 10,        // 10
+      Mavi               // 11
+  }
+  ```
+
+  Üyeler `,` ya da satır sonuyla ayrılır. Değerler 0'dan başlar, `= N` (tamsayı literali ya da karakter sabiti)
+  sonrakini N+1'den sürdürür. `Ad.Uye` erişimini `program` kancası tamsayı literaline çevirir, bildirimi siler.
+  Görünürlük `types`'taki yapılar gibi: özel enum kendi dosyasında, `pub enum` onu `use` eden dosyalarda. `enum`
+  adı şimdilik tür adı değildir (değişken `u64` ya da başka tamsayı türüyle bildirilir); yerel ad, parametre ya
+  da `static` enum adını gölgeler. Bilinmeyen üye, aynı üye ya da aynı değer iki kez E0045.
+
+  **Sıra:** `enum`'un kancası `types`'tan önce koşmalıdır, yoksa `types` `Ad.Uye`'yi yapı alanı sanar. `[types,
+  enum]` sırası sessiz yanlış değer vermez: `types` E0045 ile *"`enum` kontratı `types`'tan önce listelenmeli"*
+  der. İkisini de kullanan projede önerilen sıra:
+
+  ```
+  contracts = [enum, match, types, while, for]
+  ```
 
 - `contracts/types.erkin` (M4-2, M4-3): tamsayı türleri, yapılar, diziler, işaretçiler; aşağıda **`types` kontratı**.
 
@@ -765,10 +854,10 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0033 | yol zaten var |
 | E0034 | `store*` değer üretmez, ifadede kullanılamaz |
 | E0035 | tanımsız etiket |
-| E0036 | `static` ya da tampon (`let ad[N]`) adı atanamaz ve `&` alınamaz |
+| E0036 | `static`, tampon (`let ad[N]`) ya da `const` adı atanamaz ve `&` alınamaz |
 | E0037 | `raw` baytı 0..=255 olmalı |
 | E0038 | `clobbers`'ta bilinmeyen yazmaç ya da `rsp`/`rbp` |
-| E0039 | `static` boyutu sıfır olamaz; `let ad[N]`'de N sıfırdan büyük tamsayı literali olmalı |
+| E0039 | `static` boyutu sıfır olamaz; `let ad[N]`'de N sıfırdan büyük tamsayı literali olmalı; boyut adı sıfırdan büyük değerli bir `const` olmalı |
 | E0040 | `meta.`/`base.`/`contract` kontrat dosyası dışında |
 | E0041 | kontrat derleme anında `syscall`/`raw`/`argc`/`argv` kullanamaz |
 | E0042 | kontrat adım sınırını aştı |
@@ -800,6 +889,9 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0068 | vm: sıfıra bölme ya da işaretli bölme taşması |
 | E0069 | vm: yığın taştı (çerçeveler 8 MiB'ı aştı) |
 | E0070 | `vm` hedefi yalnız `run` ve `test` ile çalışır (`compile`'da; konumsuz) |
+| E0071 | karakter sabiti: boş, kapanmamış, birden fazla karakter, tek baytı aşan (`'ü'`) ya da basılamayan bayt (B1.5) |
+| E0072 | `const`: değer tamsayı/karakter/`-literal`/`const` adı değil, `const` döngüsü, fonksiyon gövdesinde ya da kontrat dosyasında (B1.5) |
+| E0073 | `break`/`continue` döngü dışında (kancalardan sonra kaldı); ipucu: `while`/`for` config'te mi (B1.5) |
 
 Teşhisin konumu her zaman kendi dosyasını gösterir (M5): `--> <proje>/src/<dosya>.erkin:satır:sütun`.
 

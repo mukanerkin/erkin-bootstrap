@@ -10,9 +10,9 @@
 - `b15-once-sonra.md`: her özellik için en az bir gerçek parça, önce/sonra yan yana; satır sayısı farkı (proje başına `wc -l` önce/sonra).
 - `docs/spec.md`: karakter sabiti, çok satırlı liste, `const`, `break`/`continue` (çekirdek okur, `while`/`for` anlamlandırır), `match`, `enum` (sıra notu), E0071–E0073, `bind_jumps`, düğüm türleri 31/32.
 
-- [ ] **Adım 1:** Mevcut testlerin yeşilini kaydet.
-- [ ] **Adım 2:** Yeniden yaz; her adımda testler iki hedefte yeşil.
-- [ ] **Adım 3:** `cargo test` yeşil, sıfır uyarı, 5 stres turu; yeni özellik kullanmayan eski projelerin ikilileri bayt bayt aynı.
-- [ ] **Adım 4:** Önce/sonra belgesi, `docs/spec.md`, görev dizini.
-- [ ] **Adım 5: Elle doğrulama:** `uncle run tests/kitap/zig_chip8` iki hedefte, çıktı başvuruyla aynı; commit mesajında.
-- [ ] **Adım 6: Commit** ("Basamak 1.5 tamam: yazım kolaylıkları").
+- [x] **Adım 1:** Mevcut testlerin yeşilini kaydet.
+- [x] **Adım 2:** Yeniden yaz; her adımda testler iki hedefte yeşil.
+- [x] **Adım 3:** `cargo test` yeşil, sıfır uyarı, 5 stres turu; yeni özellik kullanmayan eski projelerin ikilileri bayt bayt aynı.
+- [x] **Adım 4:** Önce/sonra belgesi, `docs/spec.md`, görev dizini.
+- [x] **Adım 5: Elle doğrulama:** `uncle run tests/kitap/zig_chip8` iki hedefte, çıktı başvuruyla aynı; commit mesajında.
+- [x] **Adım 6: Commit** ("Basamak 1.5 tamam: yazım kolaylıkları").

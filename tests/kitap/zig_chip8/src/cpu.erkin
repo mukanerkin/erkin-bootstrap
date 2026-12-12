@@ -7,16 +7,45 @@ use text, rand
 // Bellek 4096 bayt; program 0x200'den başlar, font 0x000'da durur.
 // Adresler 12 bittir: bellek erişimleri `& 0xFFF` ile sarar, böylece bozuk bir ROM yapının
 // dışına taşamaz (başvuru Zig'in güvenli kipinde burada paniğe düşerdi).
+pub const BELLEK = 4096
+pub const PROGRAM_BASI = 0x200
+const ADRES_MASKESI = 0xFFF
+const FONT_BOYUTU = 80
+
+// Ekran 64×32, piksel başına bir bayt (1/0).
+pub const EKRAN_G = 64
+pub const EKRAN_Y = 32
+pub const EKRAN_BOYUTU = 2048
+
+// VF: taşma, ödünç ve çarpışma bayrağı.
+const VF = 15
 
 // 16 onaltılık rakamın 4×5 piksel font sprite'ları (her rakam 5 bayt); FX29 buraya işaret eder.
-static FONT: [u8; 80] = [0xF0, 0x90, 0x90, 0x90, 0xF0, 0x20, 0x60, 0x20, 0x20, 0x70, 0xF0, 0x10, 0xF0, 0x80, 0xF0, 0xF0, 0x10, 0xF0, 0x10, 0xF0, 0x90, 0x90, 0xF0, 0x10, 0x10, 0xF0, 0x80, 0xF0, 0x10, 0xF0, 0xF0, 0x80, 0xF0, 0x90, 0xF0, 0xF0, 0x10, 0x20, 0x40, 0x40, 0xF0, 0x90, 0xF0, 0x90, 0xF0, 0xF0, 0x90, 0xF0, 0x10, 0xF0, 0xF0, 0x90, 0xF0, 0x90, 0x90, 0xE0, 0x90, 0xE0, 0x90, 0xE0, 0xF0, 0x80, 0x80, 0x80, 0xF0, 0xE0, 0x90, 0x90, 0x90, 0xE0, 0xF0, 0x80, 0xF0, 0x80, 0xF0, 0xF0, 0x80, 0xF0, 0x80, 0x80]
+static FONT: [u8; FONT_BOYUTU] = [
+    0xF0, 0x90, 0x90, 0x90, 0xF0,   // 0
+    0x20, 0x60, 0x20, 0x20, 0x70,   // 1
+    0xF0, 0x10, 0xF0, 0x80, 0xF0,   // 2
+    0xF0, 0x10, 0xF0, 0x10, 0xF0,   // 3
+    0x90, 0x90, 0xF0, 0x10, 0x10,   // 4
+    0xF0, 0x80, 0xF0, 0x10, 0xF0,   // 5
+    0xF0, 0x80, 0xF0, 0x90, 0xF0,   // 6
+    0xF0, 0x10, 0x20, 0x40, 0x40,   // 7
+    0xF0, 0x90, 0xF0, 0x90, 0xF0,   // 8
+    0xF0, 0x90, 0xF0, 0x10, 0xF0,   // 9
+    0xF0, 0x90, 0xF0, 0x90, 0x90,   // A
+    0xE0, 0x90, 0xE0, 0x90, 0xE0,   // B
+    0xF0, 0x80, 0x80, 0x80, 0xF0,   // C
+    0xE0, 0x90, 0x90, 0x90, 0xE0,   // D
+    0xF0, 0x80, 0xF0, 0x80, 0xF0,   // E
+    0xF0, 0x80, 0xF0, 0x80, 0x80,   // F
+]
 
 // Her rakamın font adresi (rakam × 5). Başvuruda bu tablo `comptime` ile derleme anında üretilir;
 // Erkin'de derleme anı hesabı kontrat işidir, burada ilk değerli `static` olarak elle yazıldı.
 static FONT_ADRES: [u16; 16] = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75]
 
 pub struct Cpu {
-    bellek: [u8; 4096]
+    bellek: [u8; BELLEK]
     v: [u8; 16]                 // V0..VF
     i: u16                      // adres yazmacı
     pc: u16                     // program sayacı
@@ -24,34 +53,34 @@ pub struct Cpu {
     sp: u8                      // yığın işaretçisi
     gecikme: u8                 // delay timer
     ses: u8                     // sound timer
-    ekran: [u8; 2048]           // 64×32, piksel başına 1/0
+    ekran: [u8; EKRAN_BOYUTU]   // EKRAN_G × EKRAN_Y
     tuslar: [u8; 16]            // basılı tuşlar (1/0); demo hiç basmaz
     rng: Rng
     cizildi: u8                 // bu adımda ekran değişti mi?
 }
 
 pub fn cpu_init(c: *Cpu, seed: u64) -> u64 {
-    mem_set(&c.bellek, 0, 4096)
+    mem_set(&c.bellek, 0, BELLEK)
     mem_set(&c.v, 0, 16)
     mem_set(&c.yigin as *u8, 0, 32)
-    mem_set(&c.ekran, 0, 2048)
+    mem_set(&c.ekran, 0, EKRAN_BOYUTU)
     mem_set(&c.tuslar, 0, 16)
     c.i = 0
-    c.pc = 0x200
+    c.pc = PROGRAM_BASI
     c.sp = 0
     c.gecikme = 0
     c.ses = 0
     c.cizildi = 0
     rng_init(&c.rng, seed)
     // Font'u belleğin başına yükle.
-    mem_copy(&c.bellek, &FONT, 80)
+    mem_copy(&c.bellek, &FONT, FONT_BOYUTU)
     return 0
 }
 
-// ROM'u 0x200'e kopyalar; 1 yüklendi, 0 belleğe sığmıyor.
+// ROM'u PROGRAM_BASI'na kopyalar; 1 yüklendi, 0 belleğe sığmıyor.
 pub fn rom_yukle(c: *Cpu, rom: *u8, n: u64) -> u64 {
-    if n > 4096 - 0x200 { return 0 }
-    mem_copy(&c.bellek[0x200], rom, n)
+    if n > BELLEK - PROGRAM_BASI { return 0 }
+    mem_copy(&c.bellek[PROGRAM_BASI], rom, n)
     return 1
 }
 
@@ -59,8 +88,8 @@ pub fn rom_yukle(c: *Cpu, rom: *u8, n: u64) -> u64 {
 pub fn adim(c: *Cpu) -> u64 {
     c.cizildi = 0
     let pc: u64 = c.pc
-    let ust: u64 = c.bellek[pc & 0xFFF]
-    let alt: u64 = c.bellek[(pc + 1) & 0xFFF]
+    let ust: u64 = c.bellek[pc & ADRES_MASKESI]
+    let alt: u64 = c.bellek[(pc + 1) & ADRES_MASKESI]
     c.pc = c.pc + 2
     return calistir(c, (ust << 8) | alt)
 }
@@ -84,53 +113,44 @@ fn calistir(c: *Cpu, op: u64) -> u64 {
     let n: u64 = op & 0xF
     let nn: u64 = op & 0xFF
     let nnn: u64 = op & 0xFFF
-    let grup: u64 = op & 0xF000
 
-    if grup == 0x0000 {
-        if nn == 0xE0 {                                     // 00E0: ekranı temizle
-            mem_set(&c.ekran, 0, 2048)
-        } else if nn == 0xEE {                              // 00EE: alt programdan dön
-            c.sp = c.sp - 1
-            c.pc = c.yigin[c.sp]
+    // Üst dört bit komut grubunu seçer; 16 grubun hepsi bir kolda.
+    match op & 0xF000 {
+        0x0000 => {
+            match nn {
+                0xE0 => { mem_set(&c.ekran, 0, EKRAN_BOYUTU) }      // 00E0: ekranı temizle
+                0xEE => {                                           // 00EE: alt programdan dön
+                    c.sp = c.sp - 1
+                    c.pc = c.yigin[c.sp]
+                }
+            }
+            // 0NNN (makine kodu alt programı) başvurudaki gibi yok sayılır.
         }
-        // 0NNN (makine kodu alt programı) başvurudaki gibi yok sayılır.
-    } else if grup == 0x1000 {                              // 1NNN: atla
-        c.pc = nnn as u16
-    } else if grup == 0x2000 {                              // 2NNN: alt programı çağır
-        c.yigin[c.sp] = c.pc
-        c.sp = c.sp + 1
-        c.pc = nnn as u16
-    } else if grup == 0x3000 {                              // 3XNN: VX == NN ise atla
-        if c.v[x] == nn { atla(c) }
-    } else if grup == 0x4000 {                              // 4XNN: VX != NN ise atla
-        if c.v[x] != nn { atla(c) }
-    } else if grup == 0x5000 {                              // 5XY0: VX == VY ise atla
-        if c.v[x] == c.v[y] { atla(c) }
-    } else if grup == 0x6000 {                              // 6XNN: VX = NN
-        c.v[x] = nn as u8
-    } else if grup == 0x7000 {                              // 7XNN: VX += NN (sarmalı, VF'siz)
-        c.v[x] = c.v[x] + (nn as u8)
-    } else if grup == 0x8000 {                              // 8XY_: yazmaç işlemleri
-        aritmetik(c, x, y, n)
-    } else if grup == 0x9000 {                              // 9XY0: VX != VY ise atla
-        if c.v[x] != c.v[y] { atla(c) }
-    } else if grup == 0xA000 {                              // ANNN: I = NNN
-        c.i = nnn as u16
-    } else if grup == 0xB000 {                              // BNNN: NNN + V0'a atla
-        c.pc = (nnn + (c.v[0] as u64)) as u16
-    } else if grup == 0xC000 {                              // CXNN: rastgele & NN
-        c.v[x] = (rng_next(&c.rng) & nn) as u8
-    } else if grup == 0xD000 {                              // DXYN: sprite çiz
-        ciz(c, x, y, n)
-    } else if grup == 0xE000 {
-        let tus: u64 = c.v[x] & 0xF
-        if nn == 0x9E {                                     // EX9E: tuş basılıysa atla
-            if c.tuslar[tus] != 0 { atla(c) }
-        } else if nn == 0xA1 {                              // EXA1: basılı değilse atla
-            if c.tuslar[tus] == 0 { atla(c) }
+        0x1000 => { c.pc = nnn as u16 }                             // 1NNN: atla
+        0x2000 => {                                                 // 2NNN: alt programı çağır
+            c.yigin[c.sp] = c.pc
+            c.sp = c.sp + 1
+            c.pc = nnn as u16
         }
-    } else {
-        f_komutlari(c, x, nn)
+        0x3000 => { if c.v[x] == nn { atla(c) } }                   // 3XNN: VX == NN ise atla
+        0x4000 => { if c.v[x] != nn { atla(c) } }                   // 4XNN: VX != NN ise atla
+        0x5000 => { if c.v[x] == c.v[y] { atla(c) } }               // 5XY0: VX == VY ise atla
+        0x6000 => { c.v[x] = nn as u8 }                             // 6XNN: VX = NN
+        0x7000 => { c.v[x] = c.v[x] + (nn as u8) }                  // 7XNN: VX += NN (sarmalı, VF'siz)
+        0x8000 => { aritmetik(c, x, y, n) }                         // 8XY_: yazmaç işlemleri
+        0x9000 => { if c.v[x] != c.v[y] { atla(c) } }               // 9XY0: VX != VY ise atla
+        0xA000 => { c.i = nnn as u16 }                              // ANNN: I = NNN
+        0xB000 => { c.pc = (nnn + (c.v[0] as u64)) as u16 }         // BNNN: NNN + V0'a atla
+        0xC000 => { c.v[x] = (rng_next(&c.rng) & nn) as u8 }        // CXNN: rastgele & NN
+        0xD000 => { ciz(c, x, y, n) }                               // DXYN: sprite çiz
+        0xE000 => {
+            let tus: u64 = c.v[x] & 0xF
+            match nn {
+                0x9E => { if c.tuslar[tus] != 0 { atla(c) } }       // EX9E: tuş basılıysa atla
+                0xA1 => { if c.tuslar[tus] == 0 { atla(c) } }       // EXA1: basılı değilse atla
+            }
+        }
+        0xF000 => { f_komutlari(c, x, nn) }
     }
     return 0
 }
@@ -138,32 +158,34 @@ fn calistir(c: *Cpu, op: u64) -> u64 {
 fn aritmetik(c: *Cpu, x: u64, y: u64, n: u64) -> u64 {
     let a: u64 = c.v[x]
     let b: u64 = c.v[y]
-    if n == 0x0 {                                           // 8XY0: VX = VY
-        c.v[x] = b as u8
-    } else if n == 0x1 {                                    // 8XY1: OR
-        c.v[x] = (a | b) as u8
-    } else if n == 0x2 {                                    // 8XY2: AND
-        c.v[x] = (a & b) as u8
-    } else if n == 0x3 {                                    // 8XY3: XOR
-        c.v[x] = (a ^ b) as u8
-    } else if n == 0x4 {                                    // 8XY4: topla, taşma → VF
-        let t: u64 = a + b
-        c.v[x] = t as u8
-        c.v[15] = (t >> 8) as u8
-    } else if n == 0x5 {                                    // 8XY5: VX − VY, ödünç yok → VF = 1
-        c.v[x] = (a - b) as u8
-        c.v[15] = 0
-        if a >= b { c.v[15] = 1 }
-    } else if n == 0x6 {                                    // 8XY6: sağa kaydır, çıkan bit → VF
-        c.v[x] = (a >> 1) as u8
-        c.v[15] = (a & 1) as u8
-    } else if n == 0x7 {                                    // 8XY7: VY − VX
-        c.v[x] = (b - a) as u8
-        c.v[15] = 0
-        if b >= a { c.v[15] = 1 }
-    } else if n == 0xE {                                    // 8XYE: sola kaydır, çıkan bit → VF
-        c.v[x] = (a << 1) as u8
-        c.v[15] = ((a >> 7) & 1) as u8
+    match n {
+        0x0 => { c.v[x] = b as u8 }                                 // 8XY0: VX = VY
+        0x1 => { c.v[x] = (a | b) as u8 }                           // 8XY1: OR
+        0x2 => { c.v[x] = (a & b) as u8 }                           // 8XY2: AND
+        0x3 => { c.v[x] = (a ^ b) as u8 }                           // 8XY3: XOR
+        0x4 => {                                                    // 8XY4: topla, taşma → VF
+            let t: u64 = a + b
+            c.v[x] = t as u8
+            c.v[VF] = (t >> 8) as u8
+        }
+        0x5 => {                                                    // 8XY5: VX − VY, ödünç yok → VF = 1
+            c.v[x] = (a - b) as u8
+            c.v[VF] = 0
+            if a >= b { c.v[VF] = 1 }
+        }
+        0x6 => {                                                    // 8XY6: sağa kaydır, çıkan bit → VF
+            c.v[x] = (a >> 1) as u8
+            c.v[VF] = (a & 1) as u8
+        }
+        0x7 => {                                                    // 8XY7: VY − VX
+            c.v[x] = (b - a) as u8
+            c.v[VF] = 0
+            if b >= a { c.v[VF] = 1 }
+        }
+        0xE => {                                                    // 8XYE: sola kaydır, çıkan bit → VF
+            c.v[x] = (a << 1) as u8
+            c.v[VF] = ((a >> 7) & 1) as u8
+        }
     }
     return 0
 }
@@ -171,21 +193,21 @@ fn aritmetik(c: *Cpu, x: u64, y: u64, n: u64) -> u64 {
 // DXYN: I'daki N satırlık sprite'ı (VX, VY)'ye XOR'la çizer; başlangıç noktası ekranın etrafına
 // sarar, sprite'ın taşan kısmı kırpılır. Açık bir piksel kapanırsa VF = 1.
 fn ciz(c: *Cpu, x: u64, y: u64, n: u64) -> u64 {
-    let px: u64 = (c.v[x] as u64) % 64
-    let py: u64 = (c.v[y] as u64) % 32
-    c.v[15] = 0
-    let satir: u64 = 0
-    while satir < n && py + satir < 32 {
-        let bayt: u64 = c.bellek[((c.i as u64) + satir) & 0xFFF]
+    let px: u64 = (c.v[x] as u64) % EKRAN_G
+    let py: u64 = (c.v[y] as u64) % EKRAN_Y
+    c.v[VF] = 0
+    for satir in 0..n {
+        if py + satir >= EKRAN_Y { break }                          // alt kenarda kırp
+        let bayt: u64 = c.bellek[((c.i as u64) + satir) & ADRES_MASKESI]
         for sutun in 0..8 {
             let ex: u64 = px + sutun
-            if ex < 64 && ((bayt >> (7 - sutun)) & 1) == 1 {
-                let idx: u64 = (py + satir) * 64 + ex
-                if c.ekran[idx] != 0 { c.v[15] = 1 }
+            if ex >= EKRAN_G { break }                              // sağ kenarda kırp
+            if ((bayt >> (7 - sutun)) & 1) == 1 {
+                let idx: u64 = (py + satir) * EKRAN_G + ex
+                if c.ekran[idx] != 0 { c.v[VF] = 1 }
                 c.ekran[idx] = c.ekran[idx] ^ 1
             }
         }
-        satir = satir + 1
     }
     c.cizildi = 1
     return 0
@@ -205,30 +227,28 @@ fn tus_bekle(c: *Cpu, x: u64) -> u64 {
 
 fn f_komutlari(c: *Cpu, x: u64, nn: u64) -> u64 {
     let i: u64 = c.i
-    if nn == 0x07 {                                         // FX07: VX = gecikme
-        c.v[x] = c.gecikme
-    } else if nn == 0x15 {                                  // FX15: gecikme = VX
-        c.gecikme = c.v[x]
-    } else if nn == 0x18 {                                  // FX18: ses = VX
-        c.ses = c.v[x]
-    } else if nn == 0x1E {                                  // FX1E: I += VX (16 bitte sarar)
-        c.i = c.i + (c.v[x] as u16)
-    } else if nn == 0x0A {                                  // FX0A: tuş bekle
-        tus_bekle(c, x)
-    } else if nn == 0x29 {                                  // FX29: rakamın font adresi
-        c.i = FONT_ADRES[c.v[x] & 0xF]
-    } else if nn == 0x33 {                                  // FX33: ikilik kodlu ondalık (BCD)
-        let d: u64 = c.v[x]
-        c.bellek[i & 0xFFF] = (d / 100) as u8
-        c.bellek[(i + 1) & 0xFFF] = ((d / 10) % 10) as u8
-        c.bellek[(i + 2) & 0xFFF] = (d % 10) as u8
-    } else if nn == 0x55 {                                  // FX55: V0..VX → bellek
-        for k in 0..x + 1 {
-            c.bellek[(i + k) & 0xFFF] = c.v[k]
+    match nn {
+        0x07 => { c.v[x] = c.gecikme }                              // FX07: VX = gecikme
+        0x15 => { c.gecikme = c.v[x] }                              // FX15: gecikme = VX
+        0x18 => { c.ses = c.v[x] }                                  // FX18: ses = VX
+        0x1E => { c.i = c.i + (c.v[x] as u16) }                     // FX1E: I += VX (16 bitte sarar)
+        0x0A => { tus_bekle(c, x) }                                 // FX0A: tuş bekle
+        0x29 => { c.i = FONT_ADRES[c.v[x] & 0xF] }                  // FX29: rakamın font adresi
+        0x33 => {                                                   // FX33: ikilik kodlu ondalık (BCD)
+            let d: u64 = c.v[x]
+            c.bellek[i & ADRES_MASKESI] = (d / 100) as u8
+            c.bellek[(i + 1) & ADRES_MASKESI] = ((d / 10) % 10) as u8
+            c.bellek[(i + 2) & ADRES_MASKESI] = (d % 10) as u8
         }
-    } else if nn == 0x65 {                                  // FX65: bellek → V0..VX
-        for k in 0..x + 1 {
-            c.v[k] = c.bellek[(i + k) & 0xFFF]
+        0x55 => {                                                   // FX55: V0..VX → bellek
+            for k in 0..x + 1 {
+                c.bellek[(i + k) & ADRES_MASKESI] = c.v[k]
+            }
+        }
+        0x65 => {                                                   // FX65: bellek → V0..VX
+            for k in 0..x + 1 {
+                c.v[k] = c.bellek[(i + k) & ADRES_MASKESI]
+            }
         }
     }
     return 0

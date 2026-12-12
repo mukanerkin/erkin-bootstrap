@@ -9,18 +9,22 @@
 @sys
 use io
 
+// `fgets` arabelleği (C'deki `char satir[256]`) ve stdin arabelleği.
+const SATIR_BOYUTU = 256
+const ARABELLEK = 4096
+
 struct Sayim {
     satir: u64,
     kelime: u64,
     karakter: u64
 }
 
-// stdin'i 4096 baytlık arabellekle okuyan durum.
+// stdin'i ARABELLEK baytlık arabellekle okuyan durum.
 struct Girdi {
     bas: u64,
     son: u64,
     bitti: u64,
-    buf: [u8; 4096]
+    buf: [u8; ARABELLEK]
 }
 
 // Arabellek boşsa doldurur; okunacak bayt kaldıysa 1, dosya sonuysa 0.
@@ -31,7 +35,7 @@ fn doldur(g: *Girdi) -> u64 {
     if g.bitti {
         return 0
     }
-    let n: i64 = syscall(0, 0, &g.buf, 4096)
+    let n: i64 = syscall(0, 0, &g.buf, ARABELLEK)
     if n <= 0 {
         g.bitti = 1
         return 0
@@ -45,18 +49,16 @@ fn doldur(g: *Girdi) -> u64 {
 // Hiç bayt okunmadan dosya sonu gelirse 0 (C'de NULL), yoksa 1.
 fn parca_oku(g: *Girdi, out: *u8, boyut: u64) -> u64 {
     let i: u64 = 0
-    let devam: u64 = 1
-    while devam && i + 1 < boyut {
+    while i + 1 < boyut {
         if doldur(g) == 0 {
-            devam = 0
-        } else {
-            let c: u8 = g.buf[g.bas]
-            g.bas = g.bas + 1
-            out[i] = c
-            i = i + 1
-            if c == 10 {
-                devam = 0
-            }
+            break
+        }
+        let c: u8 = g.buf[g.bas]
+        g.bas = g.bas + 1
+        out[i] = c
+        i = i + 1
+        if c == '\n' {
+            break
         }
     }
     out[i] = 0
@@ -64,7 +66,8 @@ fn parca_oku(g: *Girdi, out: *u8, boyut: u64) -> u64 {
 }
 
 fn bosluk_mu(c: u8) -> u64 {
-    return c == 32 || (c >= 9 && c <= 13)
+    // \t \n \v \f \r = 9..13; `\v`, `\f`, `\r` kaçışı yok, üst sınır sayıyla.
+    return c == ' ' || (c >= '\t' && c <= 13)
 }
 
 // Bir satırı (parçayı) işleyip sayımları günceller.
@@ -86,10 +89,10 @@ fn satiri_isle(satir: *u8, s: *Sayim) -> u64 {
 }
 
 fn main() -> u64 {
-    let satir: [u8; 256]
+    let satir: [u8; SATIR_BOYUTU]
     let s: Sayim
     let g: Girdi
-    while parca_oku(&g, &satir, 256) {
+    while parca_oku(&g, &satir, SATIR_BOYUTU) {
         satiri_isle(&satir, &s)
     }
     print("satir=")
