@@ -276,6 +276,7 @@ fn binop(op: ast::BinOp) -> Option<BinOp> {
         A::Le => BinOp::Ule,
         A::Gt => BinOp::Ugt,
         A::Ge => BinOp::Uge,
+        A::LogAnd | A::LogOr => unreachable!("`&&`/`||` tek komuta inmez; `FnCx::expr` kısa devreyle indirir"),
     })
 }
 
@@ -456,6 +457,12 @@ impl FnCx<'_> {
         Ok(())
     }
 
+    /// Kısa devrenin ortak sonu: `1; Jump E; F: 0; E:`. Her iki yoldan da
+    /// `E`'ye yığında tam bir değerle (0 ya da 1) varılır.
+    fn bool_tail(&mut self, lf: LabelId, le: LabelId) {
+        self.body.extend([Inst::PushInt(1), Inst::Jump(le), Inst::Label(lf), Inst::PushInt(0), Inst::Label(le)]);
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         match e {
             Expr::Int(v, _) => self.body.push(Inst::PushInt(*v)),
@@ -483,6 +490,27 @@ impl FnCx<'_> {
                     UnOp::Neg => Inst::Neg,
                     UnOp::Not => Inst::Not,
                 });
+            }
+            Expr::Binary { op: ast::BinOp::LogAnd, lhs, rhs, .. } => {
+                // a; JumpIfZero F; b; JumpIfZero F; 1; Jump E; F: 0; E:
+                let (lf, le) = (self.new_label(), self.new_label());
+                self.expr(lhs)?;
+                self.body.push(Inst::JumpIfZero(lf));
+                self.expr(rhs)?;
+                self.body.push(Inst::JumpIfZero(lf));
+                self.bool_tail(lf, le);
+            }
+            Expr::Binary { op: ast::BinOp::LogOr, lhs, rhs, .. } => {
+                // a; JumpIfZero R; 1; Jump E; R: b; JumpIfZero F; 1; Jump E; F: 0; E:
+                let (lr, lf, le) = (self.new_label(), self.new_label(), self.new_label());
+                self.expr(lhs)?;
+                self.body.push(Inst::JumpIfZero(lr));
+                self.body.push(Inst::PushInt(1));
+                self.body.push(Inst::Jump(le));
+                self.body.push(Inst::Label(lr));
+                self.expr(rhs)?;
+                self.body.push(Inst::JumpIfZero(lf));
+                self.bool_tail(lf, le);
             }
             Expr::Binary { op, lhs, rhs, span } => {
                 let op = binop(*op).ok_or_else(|| {
@@ -734,6 +762,53 @@ mod tests {
             ]
         );
         assert_eq!(lower_src("fn main() { if 1 { } else { } }").unwrap().functions[0].labels, 2);
+    }
+
+    #[test]
+    fn ve_indirmesi() {
+        let m = lower_src("fn f(a, b) { return a && b }\nfn main() { return f(1, 2) }").unwrap();
+        let f = &m.functions[0];
+        assert_eq!(
+            f.body,
+            vec![
+                Inst::LoadParam(0), Inst::JumpIfZero(0),
+                Inst::LoadParam(1), Inst::JumpIfZero(0),
+                Inst::PushInt(1), Inst::Jump(1),
+                Inst::Label(0), Inst::PushInt(0),
+                Inst::Label(1),
+                Inst::Return,
+            ]
+        );
+        assert_eq!(f.labels, 2, "`&&` iki etiket ayırmalı");
+    }
+
+    #[test]
+    fn veya_indirmesi() {
+        let m = lower_src("fn f(a, b) { return a || b }\nfn main() { return f(1, 2) }").unwrap();
+        let f = &m.functions[0];
+        assert_eq!(
+            f.body,
+            vec![
+                Inst::LoadParam(0), Inst::JumpIfZero(0),
+                Inst::PushInt(1), Inst::Jump(2),
+                Inst::Label(0), Inst::LoadParam(1), Inst::JumpIfZero(1),
+                Inst::PushInt(1), Inst::Jump(2),
+                Inst::Label(1), Inst::PushInt(0),
+                Inst::Label(2),
+                Inst::Return,
+            ]
+        );
+        assert_eq!(f.labels, 3, "`||` üç etiket ayırmalı");
+    }
+
+    #[test]
+    fn mantiksal_etiketler_kullanici_etiketinden_sonra() {
+        // Kullanıcı etiketi önce toplanır (0); `&&` etiketleri sayaçtan devam eder.
+        let m = lower_src("fn main() {\nlabel son\n return 1 && 2\n}").unwrap();
+        let f = &m.functions[0];
+        assert_eq!(f.labels, 3);
+        assert_eq!(f.body[0], Inst::Label(0));
+        assert!(f.body.contains(&Inst::JumpIfZero(1)) && f.body.contains(&Inst::Jump(2)), "etiketler 1 ve 2 olmalı: {:?}", f.body);
     }
 
     #[test]
@@ -1083,6 +1158,14 @@ fn main() { }"), "E0008");
             c.module.functions[id].body,
             vec![Inst::PushInt(5), Inst::Meta { func: MetaFn::Int, args: 1 }, Inst::Return]
         );
+    }
+
+    #[test]
+    fn kontratta_mantiksal_indirme() {
+        let c = contract_ir("contract t { lower(f) { return f && 1 || 0 } }", None).unwrap();
+        let f = &c.module.functions[c.lower_hook.unwrap()];
+        assert_eq!(f.labels, 5, "bir `&&` (2) ve bir `||` (3) etiketi");
+        assert!(!f.body.iter().any(|i| matches!(i, Inst::Bin(_))), "mantıksal işleç Bin'e inmemeli: {:?}", f.body);
     }
 
     #[test]

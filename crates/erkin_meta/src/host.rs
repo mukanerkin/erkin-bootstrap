@@ -40,7 +40,7 @@ pub enum MapKey {
 const TAG: u64 = 1 << 62;
 
 /// Çekirdek işleçleri (tasarım §7).
-const BINOPS: [(&str, BinOp); 14] = [
+const BINOPS: [(&str, BinOp); 16] = [
     ("+", BinOp::Add),
     ("-", BinOp::Sub),
     ("*", BinOp::Mul),
@@ -55,6 +55,8 @@ const BINOPS: [(&str, BinOp); 14] = [
     ("<=", BinOp::Le),
     (">", BinOp::Gt),
     (">=", BinOp::Ge),
+    ("&&", BinOp::LogAnd),
+    ("||", BinOp::LogOr),
 ];
 
 pub(crate) fn expr_span(e: &Expr) -> Span {
@@ -586,6 +588,21 @@ mod tests {
         let e = kos(&mut h, &["%"], kotu).unwrap_err();
         assert_eq!(e.code, "E0045", "bilinmeyen işleç E0045 olmalı: {}", e.message);
         assert!(e.message.contains('%') && e.message.contains("deneme"), "mesaj işleci ve kontratı anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn binary_mantiksal() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        for (ad, beklenen) in [("&&", BinOp::LogAnd), ("||", BinOp::LogOr)] {
+            let e = mc(MetaFn::Binary, vec![s(0), mc(MetaFn::Int, vec![i(1)]), mc(MetaFn::Int, vec![i(0)])]);
+            let b = kos(&mut h, &[ad], e).unwrap();
+            assert!(
+                matches!(h.item(b), Some(Item::Expr(Expr::Binary { op, .. })) if *op == beklenen),
+                "`{ad}` {beklenen:?} olmalı: {:?}",
+                h.item(b)
+            );
+        }
     }
 
     #[test]

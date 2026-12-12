@@ -13,10 +13,12 @@ use crate::span::Span;
 /// Anahtar kelimeler; ad olarak kullanılamaz.
 const KEYWORDS: [&str; 11] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as"];
 
-/// İkili işleç öncelik merdiveni, gevşekten sıkıya. 0. seviye karşılaştırmadır
-/// ve zincirlenmez; ötekiler sola bağlıdır. En sıkı seviyenin altında `as`, onun
+/// İkili işleç öncelik merdiveni, gevşekten sıkıya: önce kısa devreli `||` ve
+/// `&&`, sonra karşılaştırma (`CMP_LEVEL`; zincirlenmez); ötekiler sola bağlıdır. En sıkı seviyenin altında `as`, onun
 /// altında tekli işleçler ve sonekler (`.ad`, `[e]`, çağrı) gelir.
-const LEVELS: [&[(&str, BinOp)]; 7] = [
+const LEVELS: [&[(&str, BinOp)]; 9] = [
+    &[("||", BinOp::LogOr)],
+    &[("&&", BinOp::LogAnd)],
     &[("==", BinOp::Eq), ("!=", BinOp::Ne), ("<", BinOp::Lt), ("<=", BinOp::Le), (">", BinOp::Gt), (">=", BinOp::Ge)],
     &[("|", BinOp::Or)],
     &[("^", BinOp::Xor)],
@@ -25,6 +27,9 @@ const LEVELS: [&[(&str, BinOp)]; 7] = [
     &[("+", BinOp::Add), ("-", BinOp::Sub)],
     &[("*", BinOp::Mul), ("/", BinOp::Div), ("%", BinOp::Rem)],
 ];
+
+/// Karşılaştırma seviyesinin `LEVELS` içindeki yeri.
+const CMP_LEVEL: usize = 2;
 
 /// Biçim devretme arayüzü: kelime tablosundaki bir kelimeyi ayrıştırmayı kontrata verir.
 pub trait FormHost {
@@ -749,9 +754,9 @@ impl<'h> Parser<'h> {
             self.bump();
             let rhs = self.binary(level + 1)?;
             lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), span };
-            if level == 0 {
+            if level == CMP_LEVEL {
                 // Karşılaştırma zincirlenmez: `a < b < c` belirsizdir.
-                if self.level_op(0).is_some() {
+                if self.level_op(CMP_LEVEL).is_some() {
                     return Err(self.unexpected("satır sonu ya da `)` (karşılaştırmalar zincirlenmez)"));
                 }
                 break;
@@ -1040,6 +1045,23 @@ mod tests {
     fn tekli_eksi_ve_not() {
         assert_eq!(show(&ret("-~x")), "(Neg (Not x))");
         assert_eq!(show(&ret("-x * 2")), "(Mul (Neg x) 2)");
+    }
+
+    #[test]
+    fn mantiksal_oncelik() {
+        assert_eq!(show(&ret("a || b && c < d")), "(LogOr a (LogAnd b (Lt c d)))");
+        assert_eq!(show(&ret("a < b && c < d")), "(LogAnd (Lt a b) (Lt c d))", "karşılaştırma `&&`'den sıkı");
+        assert_eq!(show(&ret("a && b || c")), "(LogOr (LogAnd a b) c)");
+        assert_eq!(show(&ret("a | b && c")), "(LogAnd (Or a b) c)", "bit-veya `&&`'den sıkı");
+        assert_eq!(parse("fn main() { return a < b < c }").unwrap_err().code, "E0005", "karşılaştırma hâlâ zincirlenmez");
+    }
+
+    #[test]
+    fn mantiksal_sol_birlesim() {
+        assert_eq!(show(&ret("a && b && c")), "(LogAnd (LogAnd a b) c)");
+        assert_eq!(show(&ret("a || b || c")), "(LogOr (LogOr a b) c)");
+        assert_eq!(show(&ret("a&&b")), "(LogAnd a b)", "boşluksuz `&&` mantıksal");
+        assert_eq!(show(&ret("a & &b")), "(And a &b)", "boşluklu `& &` bit-ve ve adres");
     }
 
     #[test]

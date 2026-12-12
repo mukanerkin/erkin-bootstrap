@@ -129,6 +129,10 @@ pub enum BinOp {
     Le,
     Gt,
     Ge,
+    /// `&&`: kısa devreli mantıksal ve; sonuç 0 ya da 1.
+    LogAnd,
+    /// `||`: kısa devreli mantıksal veya; sonuç 0 ya da 1.
+    LogOr,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -542,6 +542,39 @@ mod tests {
     }
 
     #[test]
+    fn vm_mantiksal() {
+        use erkin_core::lower::lower_contract;
+        use erkin_syntax::parser::{parse_contract, NoForms};
+        // `yan` tampondaki sayacı artırır: kısa devre onu çağırmamalı.
+        let src = "contract t {
+    program(p) { return p }
+    fn yan(s) {
+        store64(s, load64(s) + 1)
+        return 1
+    }
+    fn topla(x, y, z) { return x + y * 10 + z * 100 }
+    fn dene() {
+        let t[8]
+        let a = 0 && yan(t)
+        let b = 1 || yan(t)
+        let c = 1 && yan(t)
+        let d = 0 || yan(t)
+        let e = topla(1, 2 > 1 && 3 > 2, 3)
+        let g = (0 || 1) && 1
+        let h = 2 && 0 || 7
+        return a + b * 2 + c * 4 + d * 8 + g * 16 + h * 32 + load64(t) * 100 + e * 1000
+    }
+}";
+        let ir = lower_contract(&parse_contract(src, &NoForms).unwrap(), None).unwrap();
+        let id = ir.module.functions.iter().position(|f| f.name == "dene").expect("dene modülde olmalı");
+        let mut vm = Vm::load(ir.module, "t").unwrap();
+        let r = vm.call(id, &[], &mut FakeHost::default()).unwrap();
+        // a=0, b=c=d=g=h=1 (2+4+8+16+32=62); yan yalnız c ve d'de çağrılır (2 → 200);
+        // topla(1, 1, 3) = 311 → 311000.
+        assert_eq!(r, 311_262, "kısa devre ve argüman içi mantıksal değerler");
+    }
+
+    #[test]
     fn syscall_yuklemede_reddedilir() {
         let gov: Vec<(Inst, &str)> = vec![
             (Inst::Syscall { args: 0 }, "syscall"),

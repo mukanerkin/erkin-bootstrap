@@ -117,6 +117,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                     ('<', Some('<')) => Some("<<"),
                     ('>', Some('>')) => Some(">>"),
                     ('-', Some('>')) => Some("->"),
+                    ('&', Some('&')) => Some("&&"),
+                    ('|', Some('|')) => Some("||"),
                     _ => None,
                 };
                 let tok = if let Some(op) = two {
@@ -371,6 +373,24 @@ mod tests {
             toks("== != <= >= << >>"),
             vec![Tok::Op("=="), Tok::Op("!="), Tok::Op("<="), Tok::Op(">="), Tok::Op("<<"), Tok::Op(">>"), Tok::Eof]
         );
+    }
+
+    #[test]
+    fn mantiksal_belirtecler() {
+        assert_eq!(
+            toks("a&&b || c"),
+            vec![
+                Tok::Ident("a".into()), Tok::Op("&&"), Tok::Ident("b".into()), Tok::Op("||"),
+                Tok::Ident("c".into()), Tok::Eof
+            ],
+            "`&&` ve `||` tek belirteç olmalı"
+        );
+        assert_eq!(
+            toks("a & &x"),
+            vec![Tok::Ident("a".into()), Tok::Op("&"), Tok::Op("&"), Tok::Ident("x".into()), Tok::Eof],
+            "boşluklu `& &` bit-ve ve adres alma olarak kalmalı"
+        );
+        assert_eq!(toks("| |"), vec![Tok::Op("|"), Tok::Op("|"), Tok::Eof], "boşluklu `| |` iki bit-veya");
     }
 
     #[test]

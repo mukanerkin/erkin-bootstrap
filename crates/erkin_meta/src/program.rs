@@ -89,7 +89,7 @@ const KINDS: [(Kind, &str); 30] = [
 
 /// `op_eq` adları.
 const UNOPS: [(&str, UnOp); 2] = [("-", UnOp::Neg), ("~", UnOp::Not)];
-const BINOPS: [(&str, BinOp); 16] = [
+const BINOPS: [(&str, BinOp); 18] = [
     ("+", BinOp::Add),
     ("-", BinOp::Sub),
     ("*", BinOp::Mul),
@@ -106,6 +106,8 @@ const BINOPS: [(&str, BinOp); 16] = [
     ("<=", BinOp::Le),
     (">", BinOp::Gt),
     (">=", BinOp::Ge),
+    ("&&", BinOp::LogAnd),
+    ("||", BinOp::LogOr),
 ];
 
 /// `replace`'in hangi düğümün yerine neyi kabul ettiği.
@@ -1000,6 +1002,20 @@ fn main() { return 0 }
         ]);
         let c = kontrat("deneme", vec![fonk("program", 1, 0, 0, vec![ret(cl(1, vec![p(0)]))]), walker(1, 2, 0), visit], &["program"], Some(0));
         assert_eq!(kos(c, ZENGIN).unwrap(), girdi, "her düğümü kendisiyle değiştirmek programı değiştirmemeli");
+    }
+
+    #[test]
+    fn op_eq_mantiksal() {
+        // `return 1 && 2 || 3`: dönüş değeri `||`, onun sol çocuğu `&&`.
+        let src = "fn main() {\n return 1 && 2 || 3\n}";
+        let deger_h = || ch(ch(fn_blok(), 0), 0);
+        let c = kanca(0, 2, vec![
+            sart(mc(MetaFn::OpEq, vec![deger_h(), s(0)]), p(0), 2, 0),
+            sart(mc(MetaFn::OpEq, vec![ch(deger_h(), 0), s(1)]), p(0), 2, 1),
+            ret(i(0)),
+        ], &["||", "&&", "işleç adı tanınmadı"]);
+        let out = kos(c, src).unwrap();
+        assert_eq!(out, parse(src).unwrap(), "mantıksal işleçler düğüm ağacından aynen dönmeli");
     }
 
     #[test]
