@@ -615,6 +615,8 @@ impl MetaHost for Host<'_, '_, '_> {
             | MetaFn::Layer
             | MetaFn::LayerOf
             | MetaFn::StaticData
+            | MetaFn::FileOf
+            | MetaFn::IsPub
             | MetaFn::Parent => match self.layer {
                 Some(_) => program::node_call(self, f, a, mem),
                 None => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
@@ -927,7 +929,7 @@ mod tests {
         let yasak = [
             MetaFn::Is, MetaFn::ChildCount, MetaFn::Child, MetaFn::IntValue, MetaFn::NameEq,
             MetaFn::OpEq, MetaFn::TypeOf, MetaFn::SetType, MetaFn::Replace, MetaFn::Layer,
-            MetaFn::Parent, MetaFn::LayerOf, MetaFn::StaticData,
+            MetaFn::Parent, MetaFn::LayerOf, MetaFn::StaticData, MetaFn::FileOf, MetaFn::IsPub,
         ];
         for f in yasak {
             let args = (0..f.arity()).map(|_| i(0)).collect();

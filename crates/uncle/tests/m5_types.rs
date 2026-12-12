@@ -182,3 +182,121 @@ fn ilk_deger_bicimi_yanlis() {
     // Ad da literal değil: "static t: [u64; 2] = [1, x]", `x` 26. sütunda.
     red("@sys\nstatic t: [u64; 2] = [1, x]\nfn main() -> u64 { return 0 }\n", "2:26", &["`t`", "literal"]);
 }
+
+// ───────────── Çok dosya: elle birleştirilmiş program (birleştirme Görev 3'ün işi) ─────────────
+//
+// Her kaynak `parse_with_file(src, genişletici, i)` ile ayrı ayrıştırılır; öğeler sırayla eklenir ve
+// `Program.files` elle kurulur. Sonra `types`'ın `program` kancası koşar. Dosyalarda özel `fn`
+// adları zaten farklı seçildi (yeniden adlandırma Görev 3'te).
+
+use erkin_core::config::ContractRef;
+use erkin_meta::expand::{Expander, ExpanderFactory};
+use erkin_meta::load::{load_contracts, SearchPaths};
+use erkin_meta::program::run_program_hooks;
+use erkin_syntax::ast::{FileInfo, Program};
+use erkin_syntax::diag::Diagnostic;
+use erkin_syntax::parser::parse_with_file;
+use erkin_syntax::span::Span;
+
+/// `kaynaklar[i]` dosya `i` olur (modül `m<i>`); `@katman` satırı dosyanın katmanıdır. Kancalara
+/// verilen config katmanı `katman` (0 metal … 3 script).
+fn cok_dosya(kaynaklar: &[&str], katman: u64) -> Result<Program, Diagnostic> {
+    let kok = temp_dir("cok");
+    let paths = SearchPaths {
+        project_src: kok.join("src"),
+        user: None,
+        install: Some(std::fs::canonicalize(root().join("contracts")).unwrap()),
+    };
+    let set = load_contracts(&[ContractRef::Name("types".into(), Span::new(1, 1))], &paths, &kok, &mut ExpanderFactory::default())
+        .unwrap_or_else(|(p, d)| panic!("types yüklenmeli: {}: {}", p.display(), d.message));
+    let genisletici = Expander::new(&set, true).unwrap();
+    let mut prog: Option<Program> = None;
+    for (i, src) in kaynaklar.iter().enumerate() {
+        let p = parse_with_file(src, &genisletici, i as u32).unwrap_or_else(|d| panic!("dosya {i} ayrışmalı: {}", d.message));
+        let info = FileInfo { module: format!("m{i}"), path: format!("src/m{i}.erkin"), layer: p.layers.first().map(|(l, _)| l.clone()) };
+        match &mut prog {
+            None => {
+                let mut p = p;
+                p.files = vec![info];
+                prog = Some(p);
+            }
+            Some(q) => {
+                q.decls.extend(p.decls);
+                q.statics.extend(p.statics);
+                q.functions.extend(p.functions);
+                q.files.push(info);
+            }
+        }
+    }
+    run_program_hooks(&set, prog.unwrap(), katman)
+}
+
+/// Kontrat teşhisi: E0045, `dosya`daki `satır:sütun`, mesaj parçaları.
+fn cok_red(kaynaklar: &[&str], katman: u64, dosya: u32, konum: (u32, u32), parcalar: &[&str]) {
+    let e = cok_dosya(kaynaklar, katman).expect_err("teşhis bekleniyordu");
+    assert_eq!(e.code, "E0045", "types teşhisi: {}", e.message);
+    let sp = e.span.unwrap_or_else(|| panic!("konum olmalı: {}", e.message));
+    assert_eq!((sp.file, sp.line, sp.col), (dosya, konum.0, konum.1), "konum: {}", e.message);
+    for p in parcalar {
+        assert!(e.message.contains(p), "mesaj `{p}` içermeli: {}", e.message);
+    }
+    assert!(!e.message.contains('$'), "iç önek görünmemeli: {}", e.message);
+}
+
+#[test]
+fn cok_dosya_katman_dosya_basina() {
+    // @metal dosyası türsüz parametreyi kabul eder, @sys dosyası reddeder; config sys (1).
+    let metal = "@metal\nfn f(a) { return a }\n";
+    let sys = "@sys\nfn g(b) -> u64 { return b }\n";
+    cok_dosya(&[metal, "@metal\nfn g(b) { return b }\n"], 1).expect("iki @metal dosyası türsüz parametreyi kabul etmeli");
+    // "fn g(b) -> u64": `b` 6. sütunda; teşhis dosya 1'de.
+    cok_red(&[metal, sys], 1, 1, (2, 6), &["`b` parametresinin türü yazılmalı"]);
+    // Ters sıra: @sys dosyası 0, @metal dosyası 1 → teşhis dosya 0'da.
+    cok_red(&["@sys\nfn h(b) -> u64 { return b }\n", metal], 1, 0, (2, 6), &["`b` parametresinin türü"]);
+    // Katmansız dosya config katmanını alır: config metal (0) iken türsüz parametre geçer.
+    cok_dosya(&["fn f(a) { return a }\n", "fn g(b) { return b }\n"], 0).expect("config metal: katmansız dosyalar türsüz parametre alır");
+    cok_red(&["fn f(a) -> u64 { return a }\n", metal], 1, 0, (1, 6), &["`a` parametresinin türü"]);
+}
+
+#[test]
+fn cok_dosya_pub_struct_baska_dosyada() {
+    let a = "@sys\npub struct Ad { a: u8, b: u64 }\n";
+    let giris = "@sys\nfn f(p: *Ad) -> u64 { return p.b }\n";
+    cok_dosya(&[giris, a], 1).expect("pub struct başka dosyada kullanılabilmeli");
+}
+
+#[test]
+fn cok_dosya_ozel_struct_baska_dosyada() {
+    let a = "@sys\nstruct Ad { a: u8 }\n";
+    // "fn f(p: *Ad) -> u64": `Ad` 10. sütunda (dosya 0).
+    let giris = "@sys\nfn f(p: *Ad) -> u64 { return 0 }\n";
+    cok_red(&[giris, a], 1, 0, (2, 10), &["`Ad` yapısı başka bir dosyaya özel", "`pub struct Ad`"]);
+}
+
+#[test]
+fn cok_dosya_ayni_ozel_struct_iki_dosyada() {
+    // Aynı adlı iki özel yapı çakışmaz; her dosya kendi yerleşimini görür: dosya 0'da `b` ofset 8,
+    // dosya 1'de 0.
+    let d0 = "@sys\nstruct Ad { a: u8, b: u64 }\nfn f(p: *Ad) -> u64 { return p.b }\n";
+    let d1 = "@sys\nstruct Ad { b: u64 }\nfn g(p: *Ad) -> u64 { return p.b }\n";
+    let out = cok_dosya(&[d0, d1], 1).expect("iki dosyada aynı adlı özel yapı çakışmamalı");
+    let f = format!("{:?}", out.functions[0].body);
+    let g = format!("{:?}", out.functions[1].body);
+    assert!(f.contains("Int(8,"), "dosya 0'da `b` ofset 8 olmalı: {f}");
+    assert!(!g.contains("Int(8,"), "dosya 1'de `b` ofset 0 olmalı: {g}");
+    // Kendi özel yapısı başka dosyanın aynı adlı pub yapısından önce gelir.
+    let p1 = "@sys\npub struct Ad { b: u64 }\n";
+    let out = cok_dosya(&[d0, p1], 1).expect("kendi özel yapısı önce gelmeli");
+    assert!(format!("{:?}", out.functions[0].body).contains("Int(8,"), "dosya 0 kendi `Ad`'ını görmeli");
+}
+
+#[test]
+fn cok_dosya_pub_struct_cakismasi() {
+    let d0 = "@sys\npub struct Ad { a: u8 }\n";
+    let d1 = "@sys\n\npub struct Ad { b: u64 }\n";
+    // İkinci bildirim dosya 1, satır 3; konum `struct` kelimesi değil bildirimin başı.
+    let e = cok_dosya(&[d0, d1], 1).expect_err("iki dosyada aynı pub struct teşhis olmalı");
+    assert_eq!(e.code, "E0045", "{}", e.message);
+    assert!(e.message.contains("`Ad` iki dosyada `pub struct`"), "{}", e.message);
+    assert_eq!(e.span.map(|s| (s.file, s.line)), Some((1, 3)), "konum ikinci bildirim: {}", e.message);
+}

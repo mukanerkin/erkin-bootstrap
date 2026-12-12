@@ -185,14 +185,16 @@ pub enum MetaFn {
     PeekSymbol,
     SkipNewlines,
     NameText,
-    // M5: dosya başına katman ve ilk değerli static (yalnız `program` kancasında).
+    // M5: dosya başına katman, ilk değerli static, dosya ve `pub` bilgisi (yalnız `program` kancasında).
     LayerOf,
     StaticData,
+    FileOf,
+    IsPub,
 }
 
 impl MetaFn {
     /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
-    pub const ALL: [MetaFn; 57] = [
+    pub const ALL: [MetaFn; 59] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -250,6 +252,8 @@ impl MetaFn {
         MetaFn::NameText,
         MetaFn::LayerOf,
         MetaFn::StaticData,
+        MetaFn::FileOf,
+        MetaFn::IsPub,
     ];
 
     /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
@@ -312,6 +316,8 @@ impl MetaFn {
             MetaFn::NameText => "name_text",
             MetaFn::LayerOf => "layer_of",
             MetaFn::StaticData => "static_data",
+            MetaFn::FileOf => "file_of",
+            MetaFn::IsPub => "is_pub",
         }
     }
 
@@ -346,7 +352,9 @@ impl MetaFn {
             | MetaFn::MapKeys
             | MetaFn::Parent
             | MetaFn::SkipNewlines
-            | MetaFn::LayerOf => 1,
+            | MetaFn::LayerOf
+            | MetaFn::FileOf
+            | MetaFn::IsPub => 1,
             MetaFn::ExpectWord
             | MetaFn::ExpectSymbol
             | MetaFn::PeekWord
@@ -399,7 +407,7 @@ mod tests {
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
         }
-        assert_eq!(MetaFn::ALL.len(), 57, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 2 M5 işlevi olmalı");
+        assert_eq!(MetaFn::ALL.len(), 59, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 4 M5 işlevi olmalı");
     }
 
     #[test]
@@ -426,7 +434,7 @@ mod tests {
     #[test]
     fn yeni_metafn_adlari_m5() {
         // M5 00-ortak sözleşmesi: (ad, arity)
-        for (ad, arity) in [("layer_of", 1), ("static_data", 3)] {
+        for (ad, arity) in [("layer_of", 1), ("static_data", 3), ("file_of", 1), ("is_pub", 1)] {
             let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");

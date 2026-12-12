@@ -814,8 +814,8 @@ impl Host<'_, '_, '_> {
     }
 
     fn replace(&mut self, h: u64, x: u64) -> Result<(), Diagnostic> {
-        let (hk, span, up) = match self.node(h) {
-            Some((n, sp)) => (n.kind, sp, n.parent),
+        let (hk, span, up, public) = match self.node(h) {
+            Some((n, sp)) => (n.kind, sp, n.parent, n.public),
             None => return Err(self.bad("replace", "düğüm", h)),
         };
         let g = hk.group();
@@ -858,6 +858,10 @@ impl Host<'_, '_, '_> {
         }
         // `h` yerinde kalır: üst düğümü değişmez, yeni çocuklar `h`'yi üst düğüm bilir.
         n.parent = up;
+        // Üst seviye öğenin yerine kurulan öğe (`static_buf`, `static_data`) `pub` bayrağını devralır.
+        if g == Group::Top {
+            n.public |= public;
+        }
         let kids = n.kids.iter().copied().chain(n.ty).collect::<Vec<_>>();
         self.set_node(h, n, nspan);
         self.adopt(&kids, h);
@@ -969,6 +973,15 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
                 },
             }
         }
+        // Düğümün dosyası (`Span.file`; tek dosyada 0).
+        MetaFn::FileOf => match host.node(a[0]) {
+            Some((_, sp)) => Ok(sp.file as u64),
+            None => Err(host.bad(fname, "düğüm", a[0])),
+        },
+        MetaFn::IsPub => match host.node(a[0]) {
+            Some((n, _)) if matches!(n.kind, Kind::Fn | Kind::Static | Kind::Decl) => Ok(n.public as u64),
+            _ => Err(host.bad(fname, "fn, static ya da decl düğümü", a[0])),
+        },
         MetaFn::StaticData => {
             let name = host.name_arg(f, a[0], mem)?;
             let bytes = match host.item(a[2]) {
@@ -1901,5 +1914,55 @@ fn main() { return 0 }
         assert_eq!(e.code, "E0050", "boyuttan fazla bayt reddedilmeli: {}", e.message);
         let e = kos(static_data_kancasi(0, &[]), src).unwrap_err();
         assert_eq!(e.code, "E0050", "sıfır boyut reddedilmeli: {}", e.message);
+    }
+
+    #[test]
+    fn file_of_ve_is_pub() {
+        // Dönüş değeri `file_of(fn) * 10 + is_pub(fn)`.
+        let mut body = Vec::new();
+        for k in 0..3 {
+            let donus = ch(ch(ch(p(0), k), 1), 0);
+            let deger = bin(IrOp::Add, bin(IrOp::Mul, mc(MetaFn::FileOf, vec![ch(p(0), k)]), i(10)), mc(MetaFn::IsPub, vec![ch(p(0), k)]));
+            body.push(drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![deger])])));
+        }
+        body.push(ret(i(0)));
+        let c = || kanca(0, 0, body.clone(), &[]);
+        let mut prog = parse(UC_FN).unwrap();
+        prog.functions[1].span.file = 2;
+        prog.functions[1].public = true;
+        prog.functions[2].span.file = 1;
+        prog.files = vec![dosya("p", None), dosya("b", None), dosya("c", None)];
+        let out = run_program_hooks(&set_of(vec![c()], vec![true]), prog, 0).unwrap();
+        assert_eq!(donusler(&out), vec![0, 21, 10], "file_of span.file, is_pub pub bayrağı olmalı");
+        // Tek dosyada file_of 0.
+        let out = run_program_hooks(&set_of(vec![c()], vec![true]), parse(UC_FN).unwrap(), 0).unwrap();
+        assert_eq!(donusler(&out), vec![0, 0, 0], "tek dosyada file_of 0, pub yok");
+        // is_pub yalnız fn, static ve decl düğümünde.
+        let c = kanca(0, 0, vec![drop_(mc(MetaFn::IsPub, vec![ch(ch(p(0), 0), 1)])), ret(i(0))], &[]);
+        let e = kos(c, UC_FN).unwrap_err();
+        assert_eq!(e.code, "E0050", "blok düğümünün pub bayrağı yok: {}", e.message);
+        assert!(e.message.contains("is_pub"), "mesaj işlevi anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn ust_seviye_replace_pub_korur() {
+        // `types` türlü static'i `static_buf`/`static_data` ile değiştirir; `pub` kaybolmamalı.
+        let src = "pub static t: u64\nstatic u: u64\nfn main() { return 0 }";
+        let c = |f: MetaFn| {
+            let mut body = Vec::new();
+            for k in 0..2 {
+                let yeni = match f {
+                    MetaFn::StaticBuf => mc(f, vec![ch(p(0), k), i(8)]),
+                    _ => mc(f, vec![ch(p(0), k), i(8), mc(MetaFn::List, vec![])]),
+                };
+                body.push(drop_(mc(MetaFn::Replace, vec![ch(p(0), k), yeni])));
+            }
+            body.push(ret(i(0)));
+            kanca(0, 0, body, &[])
+        };
+        for f in [MetaFn::StaticBuf, MetaFn::StaticData] {
+            let out = kos(c(f), src).unwrap();
+            assert_eq!((out.statics[0].public, out.statics[1].public), (true, false), "`{}` ile değiştirmede pub korunmalı", f.name());
+        }
     }
 }
