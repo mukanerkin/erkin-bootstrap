@@ -407,6 +407,29 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         }
     }
 
+    /// `bind_jumps(blok, kir, devam)`: bloktaki (iç içe `if` gövdeleri dahil) bütün `break`'ler
+    /// `goto kir`, `continue`'lar `goto devam` olur; konumları korunur. Genişletme kipinde blok
+    /// kurulmuş bir deyim listesidir, program kipinde düğüm ağacı. İç döngünün `lower`'ı önce
+    /// koştuğu için onun deyimleri zaten `goto`'dur; burada yalnız kalanlar bağlanır.
+    fn bind_jumps(&mut self, f: MetaFn, h: u64, kir: &str, devam: &str) -> Result<(), Diagnostic> {
+        let idx = self.index(h);
+        match idx.and_then(|i| self.arena.get_mut(i)) {
+            Some((Item::Block(v), _)) => {
+                bind_stmts(v, kir, devam);
+                Ok(())
+            }
+            Some((Item::Stmt(st), _)) => {
+                bind_stmts(std::slice::from_mut(st), kir, devam);
+                Ok(())
+            }
+            Some((Item::Node(n), _)) if n.kind.is_stmt() => {
+                program::bind_node_jumps(self, h, kir, devam);
+                Ok(())
+            }
+            _ => Err(self.bad(f.name(), "blok", h)),
+        }
+    }
+
     /// Program kancasının adları `p` önekiyle genişletmelerinkinden ayrılır.
     fn fresh(&self, tag: char) -> String {
         let n = self.counter.get();
@@ -430,6 +453,23 @@ pub(crate) fn user_name(n: &str) -> &str {
     let tail = ad.strip_prefix('p').unwrap_or(ad);
     let fresh = tail.len() > 1 && matches!(tail.as_bytes()[0], b'L' | b'v') && tail[1..].bytes().all(|b| b.is_ascii_digit());
     if fresh { n } else { ad }
+}
+
+/// Deyim listesindeki `break`/`continue`'ları (iç içe `if` gövdeleri dahil) etiketlere bağlar.
+fn bind_stmts(stmts: &mut [Stmt], kir: &str, devam: &str) {
+    for st in stmts {
+        match st {
+            Stmt::Break(span) => *st = Stmt::Goto { name: kir.to_string(), span: *span },
+            Stmt::Continue(span) => *st = Stmt::Goto { name: devam.to_string(), span: *span },
+            Stmt::If { then, els, .. } => {
+                bind_stmts(then, kir, devam);
+                if let Some(e) = els {
+                    bind_stmts(e, kir, devam);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Metni `adr`'ye NUL ile bitirerek yazar; `max - 1` baytta keser (`max` 0 ise hiçbir şey
@@ -672,7 +712,13 @@ impl MetaHost for Host<'_, '_, '_> {
             }
             MetaFn::LetBuf => {
                 let name = self.name_arg(f, a[0], mem)?;
-                Ok(self.alloc(Item::Stmt(Stmt::LetBuf { name, size: a[1], span: at })))
+                Ok(self.alloc(Item::Stmt(Stmt::LetBuf { name, size: a[1], size_const: None, span: at })))
+            }
+            MetaFn::BindJumps => {
+                let kir = self.label_arg(f, a[1], mem)?;
+                let devam = self.label_arg(f, a[2], mem)?;
+                self.bind_jumps(f, a[0], &kir, &devam)?;
+                Ok(0)
             }
             // `static` deyim değil üst seviye öğedir; yalnız düğüm ağacına konabilir.
             MetaFn::StaticBuf => match self.layer {
@@ -789,6 +835,37 @@ mod tests {
         .unwrap();
         let Some(Item::Block(v)) = h.item(b) else { panic!("blok bekleniyordu: {:?}", h.item(b)) };
         assert_eq!(v.len(), 2, "iç blok düzleşmeli: {v:?}");
+    }
+
+    #[test]
+    fn bind_jumps_birim() {
+        // Genişletme kipi: blok [if c { break }, continue] → [if c { goto kir }, goto devam]; iç
+        // içe bloklar dahil. Dönüş 0; bloktaki öteki deyimler değişmez.
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let b = h.alloc(Item::Block(vec![
+            Stmt::If { cond: Expr::Name("c".into(), AT), then: vec![Stmt::Break(Span::new(2, 5))], els: Some(vec![Stmt::Return { value: Expr::Int(1, AT), span: AT }]), span: AT },
+            Stmt::Continue(Span::new(3, 1)),
+            Stmt::Label { name: "x".into(), span: AT },
+        ]));
+        let kir = kos(&mut h, &[], mc(MetaFn::NewLabel, vec![])).unwrap();
+        let r = kos(&mut h, &["devam"], mc(MetaFn::BindJumps, vec![i(b), i(kir), s(0)])).unwrap();
+        assert_eq!(r, 0, "bind_jumps 0 döner");
+        let Some(Item::Label(kir_adi)) = h.item(kir).cloned() else { panic!("etiket bekleniyordu") };
+        let Some(Item::Block(v)) = h.item(b) else { panic!("blok bekleniyordu") };
+        assert_eq!(
+            v,
+            &vec![
+                Stmt::If { cond: Expr::Name("c".into(), AT), then: vec![Stmt::Goto { name: kir_adi.clone(), span: Span::new(2, 5) }], els: Some(vec![Stmt::Return { value: Expr::Int(1, AT), span: AT }]), span: AT },
+                Stmt::Goto { name: "devam".into(), span: Span::new(3, 1) },
+                Stmt::Label { name: "x".into(), span: AT },
+            ],
+            "break → goto kir, continue → goto devam (konumlar korunur)"
+        );
+        // Blok olmayan tutamaç E0050.
+        let e = kos(&mut h, &["a", "b"], mc(MetaFn::BindJumps, vec![mc(MetaFn::Int, vec![i(1)]), s(0), s(1)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "blok yerine ifade E0050: {}", e.message);
+        assert!(e.message.contains("bind_jumps"), "mesaj işlevi anmalı: {}", e.message);
     }
 
     #[test]
@@ -1076,7 +1153,7 @@ mod tests {
         let mut h = yeni(&c);
         let b = kos(&mut h, &["t"], mc(MetaFn::LetBuf, vec![s(0), i(16)])).unwrap();
         assert!(
-            matches!(h.item(b), Some(Item::Stmt(Stmt::LetBuf { name, size: 16, span })) if name == "t" && *span == AT),
+            matches!(h.item(b), Some(Item::Stmt(Stmt::LetBuf { name, size: 16, size_const: None, span })) if name == "t" && *span == AT),
             "let_buf(\"t\", 16) → Stmt::LetBuf olmalı: {:?}", h.item(b)
         );
         let e = kos(&mut h, &["u"], mc(MetaFn::StaticBuf, vec![s(0), i(8)])).unwrap_err();

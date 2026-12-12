@@ -11,10 +11,14 @@
 //! görünürlüğüyle çözer (kendi adları, kendi `pub` adları, `use` ettiği dosyaların `pub`
 //! adları) ve görünürlük hatalarını adıyla reddeder (E0056–E0063). Kontrat genişletmelerinin
 //! ürettiği `$..` adlarına dokunulmaz. Tek dosyalı projede hiçbir ad değişmez.
+//!
+//! B1.5: `const` adları da aynı ad tablosuna girer (aynı görünürlük kuralları); birleştirmeden
+//! sonra `resolve_consts` her `const` başvurusunu değeriyle değiştirir ve tanımları siler.
+//! Böylece `program` kancaları ve `lower` `const` görmez, yerinde tamsayı literali görür.
 
 use erkin_core::config::Layer;
 use erkin_core::lower::BUILTINS;
-use erkin_syntax::ast::{Expr, FileInfo, Form, Program, Stmt, StaticInit};
+use erkin_syntax::ast::{ConstValue, Expr, FileInfo, Form, Program, Stmt, StaticInit, TypeExpr, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::{parse_with_file, FormHost};
 use erkin_syntax::span::Span;
@@ -235,13 +239,17 @@ impl Renamer<'_, '_> {
 
     fn stmt(&self, s: &mut Stmt) -> Result<(), Diagnostic> {
         match s {
-            Stmt::Let { name, value, span, .. } => {
+            Stmt::Let { name, ty, value, span } => {
+                self.opt_ty(ty)?;
                 if let Some(v) = value {
                     self.expr(v)?;
                 }
                 self.name(name, *span)
             }
-            Stmt::LetBuf { name, span, .. } => self.name(name, *span),
+            Stmt::LetBuf { name, size_const, span, .. } => {
+                self.size(size_const)?;
+                self.name(name, *span)
+            }
             Stmt::Assign { name, value, span } => {
                 self.expr(value)?;
                 self.name(name, *span)
@@ -260,8 +268,8 @@ impl Renamer<'_, '_> {
                     None => Ok(()),
                 }
             }
-            // Etiketler ayrı, fonksiyon kapsamlı ad alanıdır; `raw` adı yoktur.
-            Stmt::Label { .. } | Stmt::Goto { .. } | Stmt::Raw { .. } => Ok(()),
+            // Etiketler ayrı, fonksiyon kapsamlı ad alanıdır; `raw`, `break`, `continue` adsızdır.
+            Stmt::Label { .. } | Stmt::Goto { .. } | Stmt::Raw { .. } | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
         }
     }
 
@@ -292,7 +300,41 @@ impl Renamer<'_, '_> {
                 self.expr(base)?;
                 self.expr(index)
             }
-            Expr::Cast { expr, .. } => self.expr(expr),
+            Expr::Cast { expr, ty, .. } => {
+                self.expr(expr)?;
+                self.ty(ty)
+            }
+        }
+    }
+
+    /// Boyut yerindeki `const` adı global bir addır.
+    fn size(&self, size: &mut Option<(String, Span)>) -> Result<(), Diagnostic> {
+        match size {
+            Some((n, at)) => {
+                *n = self.m.global(self.file, n, *at)?;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Tür ifadesinde yalnız `[T; AD]` boyutu bir addır; tür adları kontratın ad alanıdır.
+    fn ty(&self, t: &mut TypeExpr) -> Result<(), Diagnostic> {
+        match t {
+            TypeExpr::Name(..) | TypeExpr::Array(..) => Ok(()),
+            TypeExpr::Ptr(e, _) => self.ty(e),
+            TypeExpr::ArrayConst(e, n, at) => {
+                self.ty(e)?;
+                *n = self.m.global(self.file, n, *at)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn opt_ty(&self, t: &mut Option<TypeExpr>) -> Result<(), Diagnostic> {
+        match t {
+            Some(t) => self.ty(t),
+            None => Ok(()),
         }
     }
 
@@ -300,7 +342,8 @@ impl Renamer<'_, '_> {
     /// bir addır (yapı ya da alan adı), dokunulmaz.
     fn form(&self, f: &mut Form) -> Result<(), Diagnostic> {
         match f {
-            Form::Int(..) | Form::Name(..) | Form::Type(..) => Ok(()),
+            Form::Int(..) | Form::Name(..) => Ok(()),
+            Form::Type(t) => self.ty(t),
             Form::Expr(e) => self.expr(e),
             Form::List(v, _) => v.iter_mut().try_for_each(|f| self.form(f)),
             Form::Block(b, _) => self.stmts(b),
@@ -439,7 +482,8 @@ pub fn load_project_sources(
     let included: Vec<usize> = (0..files.len()).filter(|&i| progs[i].is_some()).collect();
     if included.len() == 1 {
         // Tek dosya: hiçbir ad değişmez, dosya tablosu boş kalır.
-        let program = progs[0].take().expect("giriş dosyası ayrıştırıldı");
+        let mut program = progs[0].take().expect("giriş dosyası ayrıştırıldı");
+        resolve_consts(&mut program).map_err(|d| (files[0].path.clone(), d))?;
         return Ok(Sources { program, paths: files.into_iter().map(|s| s.path).collect(), modules: resolved });
     }
 
@@ -450,7 +494,12 @@ pub fn load_project_sources(
     for &i in &included {
         let prog = progs[i].as_ref().expect("dahil edilen dosya ayrıştırıldı");
         let fail = |d| (files[i].path.clone(), d);
-        let tops = prog.statics.iter().map(|s| (&s.name, s.public, s.span)).chain(prog.functions.iter().map(|f| (&f.name, f.public, f.span)));
+        let tops = prog
+            .statics
+            .iter()
+            .map(|s| (&s.name, s.public, s.span))
+            .chain(prog.functions.iter().map(|f| (&f.name, f.public, f.span)))
+            .chain(prog.consts.iter().map(|c| (&c.name, c.public, c.name_span)));
         for (name, is_pub, span) in tops {
             let list = defs.entry(name.clone()).or_default();
             if list.iter().any(|d| d.file == i) || BUILTINS.contains(&name.as_str()) {
@@ -473,7 +522,12 @@ pub fn load_project_sources(
     // Belirsizlik: dosyanın özel adı, `use` ettiği dosyanın `pub` adıyla aynı.
     for &i in &included {
         let prog = progs[i].as_ref().expect("dahil edilen dosya ayrıştırıldı");
-        let tops = prog.statics.iter().map(|s| (&s.name, s.public, s.span)).chain(prog.functions.iter().map(|f| (&f.name, f.public, f.span)));
+        let tops = prog
+            .statics
+            .iter()
+            .map(|s| (&s.name, s.public, s.span))
+            .chain(prog.functions.iter().map(|f| (&f.name, f.public, f.span)))
+            .chain(prog.consts.iter().map(|c| (&c.name, c.public, c.name_span)));
         for (name, is_pub, span) in tops {
             if is_pub {
                 continue;
@@ -493,6 +547,7 @@ pub fn load_project_sources(
         expansions: Vec::new(),
         uses: Vec::new(),
         files: Vec::new(),
+        consts: Vec::new(),
     };
     let mut infos = Vec::new();
     for (i, src) in files.iter().enumerate() {
@@ -504,11 +559,21 @@ pub fn load_project_sources(
             continue;
         };
         infos.push(FileInfo { module: src.module.clone(), path: shown, layer: file_layer(&prog).map_err(fail)? });
+        for c in &mut prog.consts {
+            if !c.public {
+                c.name = merger.private_name(i, &c.name);
+            }
+            if let ConstValue::Name(n, at) = &mut c.value {
+                *n = merger.global(i, n, *at).map_err(fail)?;
+            }
+        }
         for s in &mut prog.statics {
             if !s.public {
                 s.name = merger.private_name(i, &s.name);
             }
             let r = Renamer { m: &merger, file: i, locals: HashSet::new() };
+            r.size(&mut s.size_const).map_err(fail)?;
+            r.opt_ty(&mut s.ty).map_err(fail)?;
             match &mut s.init_expr {
                 Some(StaticInit::Scalar(e)) => r.expr(e).map_err(fail)?,
                 Some(StaticInit::List(es, _)) => r.exprs(es).map_err(fail)?,
@@ -522,6 +587,10 @@ pub fn load_project_sources(
             for p in &mut f.params {
                 *p = merger.local(i, p);
             }
+            for t in &mut f.param_types {
+                r.opt_ty(t).map_err(fail)?;
+            }
+            r.opt_ty(&mut f.ret).map_err(fail)?;
             r.stmts(&mut f.body).map_err(fail)?;
             if !f.public {
                 f.name = merger.private_name(i, &f.name);
@@ -537,9 +606,242 @@ pub fn load_project_sources(
         out.decls.append(&mut prog.decls);
         out.expansions.append(&mut prog.expansions);
         out.uses.append(&mut prog.uses);
+        out.consts.append(&mut prog.consts);
     }
     out.files = infos;
+    if let Err(d) = resolve_consts(&mut out) {
+        let path = files.get(d.span.map_or(0, |s| s.file as usize)).map_or_else(|| files[0].path.clone(), |f| f.path.clone());
+        return Err((path, hide_prefixes(d, &out.files)));
+    }
     Ok(Sources { program: out, paths: files.into_iter().map(|s| s.path).collect(), modules: resolved })
+}
+
+/// Çözülmüş `const` değeri: `-literal` ise `neg`.
+#[derive(Clone, Copy)]
+struct ConstVal {
+    neg: bool,
+    value: u64,
+}
+
+/// `const` tanımlarını (birleşik programın adlarıyla) değerleriyle değiştirir ve listeyi boşaltır.
+/// Kancalardan önce koşar: ifadedeki ad `Expr::Int` (ya da `-literal`) olur; `static ad[AD]`,
+/// `let ad[AD]` ve `[T; AD]` boyutu sayıya çevrilir. Atama ve `&` E0036, `const` ile aynı adlı
+/// yerel ya da üst seviye ad E0008, değer zinciri döngüsü ya da `const` olmayan ad E0072,
+/// sıfırdan büyük olmayan boyut E0039.
+fn resolve_consts(prog: &mut Program) -> Result<(), Diagnostic> {
+    let defs = std::mem::take(&mut prog.consts);
+    // Ad tablosu: aynı ad iki kez, ya da bir `fn`/`static`/yerleşikle aynı ad E0008.
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    for (i, c) in defs.iter().enumerate() {
+        let taken = BUILTINS.contains(&c.name.as_str())
+            || prog.statics.iter().any(|s| s.name == c.name)
+            || prog.functions.iter().any(|f| f.name == c.name);
+        if taken || index.insert(&c.name, i).is_some() {
+            return Err(diag::duplicate_name(&c.name, c.name_span));
+        }
+    }
+    // Değerler: zincir izlenir; ziyaret edilen tekrar görülürse döngü.
+    let mut table: HashMap<String, ConstVal> = HashMap::new();
+    for c in &defs {
+        let mut seen = vec![c.name.as_str()];
+        let mut cur = c;
+        let v = loop {
+            match &cur.value {
+                ConstValue::Int(v, _) => break ConstVal { neg: false, value: *v },
+                ConstValue::Neg(v, _) => break ConstVal { neg: true, value: *v },
+                ConstValue::Name(n, at) => {
+                    let Some(&j) = index.get(n.as_str()) else {
+                        return Err(diag::const_bad_value(&cur.name, *at));
+                    };
+                    if seen.contains(&n.as_str()) {
+                        return Err(diag::const_cycle(&c.name, c.name_span));
+                    }
+                    seen.push(n);
+                    cur = &defs[j];
+                }
+            }
+        };
+        table.insert(c.name.clone(), v);
+    }
+    if table.is_empty() {
+        return Ok(());
+    }
+    let r = ConstSubst { table: &table };
+    for s in &mut prog.statics {
+        if let Some((n, at)) = s.size_const.take() {
+            s.size = Some(r.size(&n, at)?);
+        }
+        if let Some(t) = &mut s.ty {
+            r.ty(t)?;
+        }
+        match &mut s.init_expr {
+            Some(StaticInit::Scalar(e)) => r.expr(e)?,
+            Some(StaticInit::List(es, _)) => es.iter_mut().try_for_each(|e| r.expr(e))?,
+            None => {}
+        }
+    }
+    for f in &mut prog.functions {
+        for (p, at) in f.params.iter().zip(&f.param_spans) {
+            if table.contains_key(p) {
+                return Err(diag::duplicate_name(p, *at));
+            }
+        }
+        for t in f.param_types.iter_mut().flatten() {
+            r.ty(t)?;
+        }
+        if let Some(t) = &mut f.ret {
+            r.ty(t)?;
+        }
+        r.stmts(&mut f.body)?;
+    }
+    for d in &mut prog.decls {
+        r.form(&mut d.form)?;
+    }
+    Ok(())
+}
+
+/// `resolve_consts`'ın gezgini: `table` birleşik programın `const` adlarıdır.
+struct ConstSubst<'t> {
+    table: &'t HashMap<String, ConstVal>,
+}
+
+impl ConstSubst<'_> {
+    /// Değerin ifade biçimi, başvurunun konumuyla: `-literal` yazıldığı gibi `-literal` kalır.
+    fn value(&self, v: ConstVal, at: Span) -> Expr {
+        let int = Expr::Int(v.value, at);
+        if v.neg {
+            Expr::Unary { op: UnOp::Neg, expr: Box::new(int), span: at }
+        } else {
+            int
+        }
+    }
+
+    /// Boyut: sıfırdan büyük, eksi olmayan bir `const` değeri.
+    fn size(&self, name: &str, at: Span) -> Result<u64, Diagnostic> {
+        match self.table.get(name) {
+            Some(v) if !v.neg && v.value > 0 => Ok(v.value),
+            _ => Err(diag::size_needs_const(name, at)),
+        }
+    }
+
+    fn ty(&self, t: &mut TypeExpr) -> Result<(), Diagnostic> {
+        match t {
+            TypeExpr::Name(..) | TypeExpr::Array(..) => Ok(()),
+            TypeExpr::Ptr(e, _) => self.ty(e),
+            TypeExpr::ArrayConst(e, n, at) => {
+                self.ty(e)?;
+                let len = self.size(n, *at)?;
+                let elem = std::mem::replace(e, Box::new(TypeExpr::Name(String::new(), *at)));
+                *t = TypeExpr::Array(elem, len, *at);
+                Ok(())
+            }
+        }
+    }
+
+    fn stmts(&self, stmts: &mut [Stmt]) -> Result<(), Diagnostic> {
+        stmts.iter_mut().try_for_each(|s| self.stmt(s))
+    }
+
+    fn stmt(&self, s: &mut Stmt) -> Result<(), Diagnostic> {
+        match s {
+            Stmt::Let { name, ty, value, span } => {
+                if self.table.contains_key(name) {
+                    return Err(diag::duplicate_name(name, *span));
+                }
+                if let Some(t) = ty {
+                    self.ty(t)?;
+                }
+                match value {
+                    Some(v) => self.expr(v),
+                    None => Ok(()),
+                }
+            }
+            Stmt::LetBuf { name, size, size_const, span } => {
+                if self.table.contains_key(name) {
+                    return Err(diag::duplicate_name(name, *span));
+                }
+                if let Some((n, at)) = size_const.take() {
+                    *size = self.size(&n, at)?;
+                }
+                Ok(())
+            }
+            Stmt::Assign { name, value, span } => {
+                if self.table.contains_key(name) {
+                    return Err(diag::const_is_value(name, *span));
+                }
+                self.expr(value)
+            }
+            Stmt::Set { place, value, .. } => {
+                self.expr(place)?;
+                self.expr(value)
+            }
+            Stmt::Return { value, .. } => self.expr(value),
+            Stmt::Expr(e) => self.expr(e),
+            Stmt::If { cond, then, els, .. } => {
+                self.expr(cond)?;
+                self.stmts(then)?;
+                match els {
+                    Some(e) => self.stmts(e),
+                    None => Ok(()),
+                }
+            }
+            Stmt::Label { .. } | Stmt::Goto { .. } | Stmt::Raw { .. } | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
+        }
+    }
+
+    fn expr(&self, e: &mut Expr) -> Result<(), Diagnostic> {
+        match e {
+            Expr::Int(..) | Expr::Str(..) => Ok(()),
+            Expr::Name(n, at) => {
+                if let Some(&v) = self.table.get(n.as_str()) {
+                    *e = self.value(v, *at);
+                }
+                Ok(())
+            }
+            Expr::AddrOf(n, at) if self.table.contains_key(n.as_str()) => Err(diag::const_is_value(n, *at)),
+            Expr::AddrOf(..) => Ok(()),
+            Expr::AddrOfPlace { place, span } => {
+                if let Some(n) = place_root(place).filter(|n| self.table.contains_key(*n)) {
+                    return Err(diag::const_is_value(n, *span));
+                }
+                self.expr(place)
+            }
+            Expr::Call { args, .. } | Expr::QualCall { args, .. } => args.iter_mut().try_for_each(|a| self.expr(a)),
+            Expr::Unary { expr, .. } => self.expr(expr),
+            Expr::Binary { lhs, rhs, .. } => {
+                self.expr(lhs)?;
+                self.expr(rhs)
+            }
+            Expr::Field { base, .. } => self.expr(base),
+            Expr::Index { base, index, .. } => {
+                self.expr(base)?;
+                self.expr(index)
+            }
+            Expr::Cast { expr, ty, .. } => {
+                self.expr(expr)?;
+                self.ty(ty)
+            }
+        }
+    }
+
+    fn form(&self, f: &mut Form) -> Result<(), Diagnostic> {
+        match f {
+            Form::Int(..) | Form::Name(..) => Ok(()),
+            Form::Type(t) => self.ty(t),
+            Form::Expr(e) => self.expr(e),
+            Form::List(v, _) => v.iter_mut().try_for_each(|f| self.form(f)),
+            Form::Block(b, _) => self.stmts(b),
+        }
+    }
+}
+
+/// `&a.f[i]` zincirinin kökündeki ad.
+fn place_root(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Name(n, _) => Some(n),
+        Expr::Field { base, .. } | Expr::Index { base, .. } => place_root(base),
+        _ => None,
+    }
 }
 
 /// Teşhis metnindeki iç önekleri (`$<modül>$`) siler: kullanıcı kendi yazdığı adı görür.

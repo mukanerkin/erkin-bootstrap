@@ -198,11 +198,14 @@ pub enum MetaFn {
     FileText,
     /// `uses_file(i, j)`: i. dosya j. dosyayı görür mü (kendisi ya da `use`).
     UsesFile,
+    /// B1.5: `bind_jumps(blok, kir, devam)`: bloktaki bağlanmamış `break`'leri `goto kir`,
+    /// `continue`'ları `goto devam` yapar (iç içe bloklar dahil); her kancada.
+    BindJumps,
 }
 
 impl MetaFn {
     /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
-    pub const ALL: [MetaFn; 61] = [
+    pub const ALL: [MetaFn; 62] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -264,6 +267,7 @@ impl MetaFn {
         MetaFn::IsPub,
         MetaFn::FileText,
         MetaFn::UsesFile,
+        MetaFn::BindJumps,
     ];
 
     /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
@@ -330,6 +334,7 @@ impl MetaFn {
             MetaFn::IsPub => "is_pub",
             MetaFn::FileText => "file_text",
             MetaFn::UsesFile => "uses_file",
+            MetaFn::BindJumps => "bind_jumps",
         }
     }
 
@@ -391,7 +396,7 @@ impl MetaFn {
             | MetaFn::LetBuf
             | MetaFn::StaticBuf
             | MetaFn::UsesFile => 2,
-            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store | MetaFn::NameText | MetaFn::StaticData | MetaFn::FileText => 3,
+            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store | MetaFn::NameText | MetaFn::StaticData | MetaFn::FileText | MetaFn::BindJumps => 3,
         }
     }
 }
@@ -420,7 +425,7 @@ mod tests {
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
         }
-        assert_eq!(MetaFn::ALL.len(), 61, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 işlevi olmalı");
+        assert_eq!(MetaFn::ALL.len(), 62, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 işlevi olmalı");
     }
 
     #[test]
@@ -442,6 +447,14 @@ mod tests {
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
         }
+    }
+
+    #[test]
+    fn yeni_metafn_adlari_b15() {
+        // B1.5 00-ortak sözleşmesi: bind_jumps(blok, kir, devam).
+        let f = MetaFn::from_name("bind_jumps").expect("`bind_jumps` tanınmalı");
+        assert_eq!((f.name(), f.arity()), ("bind_jumps", 3), "ad ve arity sözleşmedeki gibi olmalı");
+        assert!(MetaFn::ALL.contains(&f), "ALL listesinde olmalı");
     }
 
     #[test]

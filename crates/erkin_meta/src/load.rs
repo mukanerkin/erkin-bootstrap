@@ -76,7 +76,9 @@ impl HostFactory for NoFormsFactory {
 type Err = (PathBuf, Diagnostic);
 
 /// Çekirdek kelimeleri; bir kontrat bunları sahiplenemez (yerleşik adlar da dahil).
-const CORE_WORDS: [&str; 13] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as", "use", "pub"];
+const CORE_WORDS: [&str; 16] = [
+    "fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as", "use", "pub", "const", "break", "continue",
+];
 
 fn is_core_word(w: &str) -> bool {
     CORE_WORDS.contains(&w) || BUILTINS.contains(&w)

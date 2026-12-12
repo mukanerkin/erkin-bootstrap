@@ -44,6 +44,10 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     let mut statics = Vec::new();
     for s in &prog.statics {
         no_type(&s.ty)?;
+        // Birleştirme `const` boyutlarını çözer; çözülmemiş ad kaldıysa sessizce 0 sayılmaz.
+        if let Some((n, at)) = &s.size_const {
+            return Err(diag::size_needs_const(n, *at));
+        }
         let size = s.size.unwrap_or(0);
         if size == 0 {
             return Err(diag::static_size_zero(&s.name, s.span));
@@ -337,6 +341,7 @@ fn stmt_span(s: &Stmt) -> Span {
         | Stmt::Label { span, .. }
         | Stmt::Goto { span, .. }
         | Stmt::Raw { span, .. } => *span,
+        Stmt::Break(span) | Stmt::Continue(span) => *span,
         Stmt::Expr(e) => expr_span(e),
     }
 }
@@ -422,7 +427,10 @@ impl FnCx<'_> {
                 self.locals.insert(name.clone(), slot);
                 self.emit(Inst::StoreLocal(slot));
             }
-            Stmt::LetBuf { name, size, span } => {
+            Stmt::LetBuf { name, size, size_const, span } => {
+                if let Some((n, at)) = size_const {
+                    return Err(diag::size_needs_const(n, *at));
+                }
                 self.fresh(name, *span)?;
                 // ⌈N/8⌉ ardışık yuva; yuvalar yığında aşağı doğru dizildiği için en
                 // düşük adres son yuvadır. Bildirim noktasında hepsi sıfırlanır (döngüde
@@ -509,6 +517,9 @@ impl FnCx<'_> {
                 }
                 self.emit(Inst::Raw(out));
             }
+            // Döngü kontratı (`meta.bind_jumps`) bağlamadıysa döngü dışındadır.
+            Stmt::Break(span) => return Err(diag::jump_outside_loop("break", *span)),
+            Stmt::Continue(span) => return Err(diag::jump_outside_loop("continue", *span)),
         }
         Ok(())
     }
@@ -966,6 +977,17 @@ fn main() {
  label a
  goto a
 }").is_ok());
+    }
+
+    #[test]
+    fn break_dongu_disinda_e0073() {
+        // Kontratsız `break`/`continue` kancalardan sonra kalır: E0073, konum kelimenin yeri.
+        let e = lower_src("fn main() {\n if 1 {\n  break\n }\n return 0\n}").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0073", Some(Span::new(3, 3))), "break E0073: {}", e.message);
+        assert!(e.message.contains("while"), "ipucu `while`'ı anmalı: {}", e.message);
+        let e = lower_src("fn main() {\n continue\n}").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0073", Some(Span::new(2, 2))), "continue E0073: {}", e.message);
+        assert!(e.message.contains("continue"), "mesaj kelimeyi anmalı: {}", e.message);
     }
 
     #[test]

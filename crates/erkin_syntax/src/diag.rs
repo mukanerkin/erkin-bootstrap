@@ -474,6 +474,75 @@ pub fn meta_not_code_fn(contract: &str, func: &str, span: Span) -> Diagnostic {
     at("E0045", format!("`{contract}` kontratı: `meta.{func}` sayı kodu işlevi değil"), span)
 }
 
+// ---- B1.5: yazım kolaylıkları (E0071–E0073) ----
+
+/// `''`: karakter sabiti boş.
+pub fn char_empty(span: Span) -> Diagnostic {
+    at("E0071", "boş karakter sabiti: tırnakların arasında tek bir karakter olmalı (`'a'`)".to_string(), span)
+}
+
+/// `'a` satır ya da dosya sonunda kapanmadı.
+pub fn char_unterminated(span: Span) -> Diagnostic {
+    at("E0071", "kapanmamış karakter sabiti: `'` aynı satırda kapanmalı".to_string(), span)
+}
+
+/// `'ab'`: birden fazla karakter.
+pub fn char_too_long(span: Span) -> Diagnostic {
+    at("E0071", "karakter sabiti tek karakter alır; birden fazlası için dize (`\"..\"`) kullan".to_string(), span)
+}
+
+/// `'ü'`, `'\t'` (sekme karakterinin kendisi): tek basılabilir ASCII baytı değil.
+pub fn char_not_byte(c: char, span: Span) -> Diagnostic {
+    at(
+        "E0071",
+        format!("karakter sabiti tek bir basılabilir ASCII baytı (0x20–0x7E) ya da kaçış olmalı; `{}` değil", c.escape_debug()),
+        span,
+    )
+}
+
+/// `const X = <işlem>`: değer tamsayı, karakter, `-tamsayı` ya da başka bir `const` adı olmalı.
+pub fn const_bad_value(name: &str, span: Span) -> Diagnostic {
+    at(
+        "E0072",
+        format!("`{name}` const değeri tamsayı literali, karakter sabiti, `-literal` ya da başka bir `const` adı olmalı (çekirdek hesap yapmaz)"),
+        span,
+    )
+}
+
+/// `const A = B`, `const B = A`: çözülemeyen zincir.
+pub fn const_cycle(name: &str, span: Span) -> Diagnostic {
+    at("E0072", format!("`{name}` const değeri kendine dayanıyor: `const` döngüsü"), span)
+}
+
+/// Kontrat dosyasında `const`.
+pub fn const_in_contract(span: Span) -> Diagnostic {
+    at("E0072", "`const` kontrat dosyasında yazılamaz; yalnız uygulama dosyalarının üst seviyesinde".to_string(), span)
+}
+
+/// Fonksiyon gövdesinde `const`.
+pub fn const_not_top_level(span: Span) -> Diagnostic {
+    at("E0072", "`const` yalnız üst seviyede yazılır (fonksiyon gövdesinde değil)".to_string(), span)
+}
+
+/// `W = 3`, `&W`: `const` bir değerdir.
+pub fn const_is_value(name: &str, span: Span) -> Diagnostic {
+    at("E0036", format!("`{name}` bir `const`; değeri derlemede yerine konur: atanamaz ve `&` alınamaz"), span)
+}
+
+/// `static b[x]`, `let b[x]`, `[T; x]`: boyut adı bir `const` değil (ya da sıfırdan büyük değil).
+pub fn size_needs_const(name: &str, span: Span) -> Diagnostic {
+    at("E0039", format!("boyut olarak yazılan `{name}` sıfırdan büyük değerli bir `const` olmalı"), span)
+}
+
+/// Kancalardan sonra kalan `break`/`continue`.
+pub fn jump_outside_loop(word: &str, span: Span) -> Diagnostic {
+    at(
+        "E0073",
+        format!("`{word}` bir döngünün içinde değil; ipucu: `while`/`for` config.erkin'deki `contracts` listesinde mi?"),
+        span,
+    )
+}
+
 // ---- B0: meta-VM'in program kipi (`target = vm`, E0065–E0070) ----
 // `func`: hatanın olduğu fonksiyonun kullanıcıya görünen adı (iç önek gizlenmiş).
 
@@ -791,6 +860,31 @@ mod tests {
             assert_eq!(d.code, kod, "yanlış kod: {}", d.message);
             assert_eq!(d.message, metin, "taşınan metin değişmemeli");
             assert_eq!(d.span, konum, "konum korunmalı: {}", d.message);
+        }
+    }
+
+    #[test]
+    fn yeni_teshis_kodlari_b15() {
+        let s = Span::new(3, 8);
+        let durumlar = [
+            (char_empty(s), "E0071", vec!["boş"]),
+            (char_unterminated(s), "E0071", vec!["kapanmamış"]),
+            (char_too_long(s), "E0071", vec!["tek"]),
+            (char_not_byte('ü', s), "E0071", vec!["ü", "bayt"]),
+            (const_bad_value("W", s), "E0072", vec!["`W`", "tamsayı"]),
+            (const_cycle("A", s), "E0072", vec!["`A`", "döngü"]),
+            (const_in_contract(s), "E0072", vec!["kontrat"]),
+            (const_not_top_level(s), "E0072", vec!["üst seviye"]),
+            (const_is_value("W", s), "E0036", vec!["`W`", "const"]),
+            (size_needs_const("n", s), "E0039", vec!["`n`", "const"]),
+            (jump_outside_loop("break", s), "E0073", vec!["`break`", "while", "for", "contracts"]),
+        ];
+        for (d, kod, parcalar) in durumlar {
+            assert_eq!(d.code, kod, "yanlış kod: {}", d.message);
+            for p in parcalar {
+                assert!(d.message.contains(p), "{kod} mesajı `{p}` içermeli: {}", d.message);
+            }
+            assert_eq!(d.span, Some(s), "{kod} konum taşımalı");
         }
     }
 
