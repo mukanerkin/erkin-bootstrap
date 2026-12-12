@@ -5,13 +5,28 @@
 //! `to:` ve `as:` tek token, her biri en fazla bir kez, `with`'ten önce. `with`'ten sonra
 //! `anahtar:değer` öğeleri gelir; aralarında `and` kelimesi ya da `,` (ayrı token ya da öğenin
 //! sonunda) durur. Anahtarlar: `layer`, `target`, `profile`, `contracts`, `args`. Çok parçalı
-//! değer kabuğun tırnağıyla tek token gelir (`args:"a b"`); `args` burada boşluklardan bölünür,
-//! `contracts` ise build'de. `check` çıktı üretmediği için `to:`/`as:` almaz; `args` yalnız `run`'da.
+//! değer kabuğun tırnağıyla tek token gelir (`args:"input:a.txt, repeat:5"`) ve `split_list` ile
+//! virgüllerden bölünür; `args` burada, `contracts` build'de. `check` çıktı üretmediği için
+//! `to:`/`as:` almaz; `args` yalnız `run`'da.
 
 use std::path::PathBuf;
 
 /// Config'i ezen `with` anahtarları (`profil < config < komut`).
 pub const CONFIG_KEYS: [&str; 4] = ["layer", "target", "profile", "contracts"];
+
+/// Çok parçalı değeri virgüllerden böler, her öğenin kenar boşluklarını kırpar. Öğe içindeki
+/// boşluk korunur; öğe içinde virgül olamaz (bilinen sınır). Yalnız boşluktan oluşan değer boş
+/// listedir; boş öğe (`a,,b`, `a, `) `Err` döner.
+pub fn split_list(value: &str) -> Result<Vec<String>, ()> {
+    if value.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let items: Vec<String> = value.split(',').map(|i| i.trim().to_string()).collect();
+    if items.iter().any(String::is_empty) {
+        return Err(());
+    }
+    Ok(items)
+}
 
 /// `compile`, `run` ve `check` komutlarının ortak argümanları.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,7 +176,8 @@ fn parse_with(items: &[String], out: &mut BuildArgs) -> Result<bool, String> {
         }
         seen.push(key.to_string());
         if key == "args" {
-            out.args = value.split_whitespace().map(str::to_string).collect();
+            out.args = split_list(value)
+                .map_err(|_| format!("`args:{value}` içinde boş öğe var; öğeler virgülle ayrılır (örnek: `args:\"a, b\"`)"))?;
         } else if value.is_empty() && key != "contracts" {
             return Err(format!("`{key}:` bir değer bekliyor"));
         } else {
@@ -196,7 +212,7 @@ mod tests {
     #[test]
     fn yeni_bicim_ayristirilir() {
         let got = parse_args(&s(&[
-            "run", ".", "to:out", "as:x", "with", "target:x86_64-linux-elf", "and", "layer:sys,", "args:a b",
+            "run", ".", "to:out", "as:x", "with", "target:x86_64-linux-elf", "and", "layer:sys,", "args:a, b",
         ]));
         // `run` `to:` almaz ama bu ayrıştırıcının değil build'in işi (E0021); burada alanlar sınanır.
         assert_eq!(
@@ -287,13 +303,26 @@ mod tests {
             Ok(Command::Run(BuildArgs { with: vec![kv("contracts", "")], ..build("x") }))
         );
         assert_eq!(
-            parse_args(&s(&["run", "x", "with", "args:  -n   5 a,b ", ",", "contracts:while for"])),
+            parse_args(&s(&["run", "x", "with", "args: input:girdi.txt ,repeat:5, iki kelime ", ",", "contracts:while, for"])),
             Ok(Command::Run(BuildArgs {
-                with: vec![kv("contracts", "while for")],
-                args: vec!["-n".into(), "5".into(), "a,b".into()],
+                with: vec![kv("contracts", "while, for")],
+                args: vec!["input:girdi.txt".into(), "repeat:5".into(), "iki kelime".into()],
                 ..build("x")
             }))
         );
+        assert_eq!(
+            parse_args(&s(&["run", "x", "with", "args:  "])),
+            Ok(Command::Run(build("x"))),
+            "yalnız boşluk argümansızdır"
+        );
+    }
+
+    #[test]
+    fn args_bos_oge_reddedilir() {
+        for bad in ["args:a,,b", "args:a, ", "args:,a"] {
+            let e = parse_args(&s(&["run", "x", "with", bad])).unwrap_err();
+            assert!(e.contains("boş öğe"), "{bad}: {e}");
+        }
     }
 
     #[test]

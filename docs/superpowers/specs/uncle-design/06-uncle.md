@@ -8,7 +8,7 @@
 
 ```
 uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with anahtar:değer (and|,) anahtar:değer ...]
-uncle run . as:ornek with layer:sys and args:"girdi.txt -n 5"
+uncle run . as:ornek with layer:sys and args:"input:girdi.txt, repeat:5"
 ```
 
 - `<kaynak>` bir proje dizinidir (`.` dahil); giriş noktası

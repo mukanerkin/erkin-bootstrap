@@ -193,10 +193,7 @@ impl Overrides {
                     }
                 }
                 "contracts" => {
-                    let items: Vec<&str> = v.split_whitespace().collect();
-                    if items.iter().any(|i| i.contains(',')) {
-                        return Err(bad());
-                    }
+                    let items = crate::cli::split_list(v).map_err(|_| bad())?;
                     let cfg = parse_config(&format!("contracts = [{}]", items.join(", "))).map_err(|_| bad())?;
                     if cfg.contracts.len() != items.len() {
                         return Err(bad());

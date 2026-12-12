@@ -4,7 +4,7 @@
 //!
 //! Başlıklar: `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: a b`,
 //! `// girdi: …` (stdin), `// hedef: x86_64-linux-elf|vm`. Kaçışlar `\n`, `\t`, `\\`. `argumanlar`
-//! kaçış çözüldükten sonra boşluklardan bölünür; tek argümanda boşluk olamaz (bilinen sınır).
+//! kaçış çözüldükten sonra virgüllerden bölünür, öğeler kırpılır; öğe içinde virgül olamaz.
 
 use crate::build::{build_file, exit_code, resolve_project, write_atomic, Overrides};
 use erkin_syntax::diag::{self, Diagnostic};
@@ -17,7 +17,7 @@ use std::process::{Command, Output, Stdio};
 struct Expect {
     exit: Option<String>,
     stdout: Option<Vec<u8>>,
-    /// `// argumanlar:` — kaçışlar çözüldükten sonra boşluklardan bölünür.
+    /// `// argumanlar:` — kaçışlar çözüldükten sonra virgüllerden bölünür (`cli::split_list`).
     args: Vec<String>,
     /// `// girdi:` — stdin'e yazılır; yoksa stdin boştur.
     stdin: Option<Vec<u8>>,
@@ -50,7 +50,8 @@ fn read_headers(src: &str) -> Result<Expect, String> {
             "beklenen-stdout" => e.stdout = Some(unescape(raw)),
             "argumanlar" => {
                 let text = String::from_utf8_lossy(&unescape(raw)).into_owned();
-                e.args = text.split_whitespace().map(str::to_string).collect();
+                e.args = crate::cli::split_list(&text)
+                    .map_err(|_| format!("`argumanlar` başlığında boş öğe var: `{}`", text.trim()))?;
             }
             "girdi" => e.stdin = Some(unescape(raw)),
             _ => e.target = Some(value.trim().to_string()),

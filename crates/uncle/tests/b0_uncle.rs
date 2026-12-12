@@ -86,12 +86,53 @@ const ARGC_PROG: &str = "@sys\nfn main() {\n    return argc()\n}\n";
 #[test]
 fn run_argumanlari_gecer() {
     let p = proje("run-args", "sys", "", ARGV_PROG);
-    let o = uncle(&p, &["run", "p", "with", "args:a bc"]);
+    let o = uncle(&p, &["run", "p", "with", "args:a, bc"]);
     assert_eq!(o.status.code(), Some(3), "argc 3 ve argv doğru olmalı: {}", out(&o));
     // Öteki öğelerle birlikte, `and` ve sondaki virgül ayırıcısıyla.
-    let o = uncle(&p, &["run", "p", "as:q", "with", "layer:sys,", "args:a bc", "and", "target:x86_64-linux-elf"]);
+    let o = uncle(&p, &["run", "p", "as:q", "with", "layer:sys,", "args:a,bc", "and", "target:x86_64-linux-elf"]);
     assert_eq!(o.status.code(), Some(3), "ayırıcılarla da geçmeli: {}", out(&o));
     assert!(p.join("cache/q").is_file(), "`as:q` cache/q yazmalı");
+}
+
+/// argc 2 ve `argv(1) = "x y"` ise 2 döndürür: öğe içindeki boşluk korunur, kenarlar kırpılır.
+const BOSLUKLU_PROG: &str = "\
+@sys
+fn main() {
+    if argc() != 2 {
+        return 100
+    }
+    let a = argv(1)
+    if load8(a) != 120 {
+        return 101
+    }
+    if load8(a + 1) != 32 {
+        return 102
+    }
+    if load8(a + 2) != 121 {
+        return 103
+    }
+    if load8(a + 3) != 0 {
+        return 104
+    }
+    return argc()
+}
+";
+
+#[test]
+fn run_oge_icinde_bosluk_korunur() {
+    let p = proje("run-bosluk", "sys", "", BOSLUKLU_PROG);
+    let o = uncle(&p, &["run", "p", "with", "args:  x y  "]);
+    assert_eq!(o.status.code(), Some(2), "tek öğe, içindeki boşlukla geçmeli: {}", out(&o));
+}
+
+#[test]
+fn run_bos_oge_reddedilir() {
+    let p = proje("run-bosoge", "sys", "", ARGC_PROG);
+    for bad in ["args:a,,b", "args:a, "] {
+        let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
+        assert!(err.contains("boş öğe"), "{bad}: {err}");
+    }
+    assert!(!p.join("cache").exists(), "derlenmemeli");
 }
 
 #[test]
@@ -167,14 +208,16 @@ fn contracts_ezilir() {
     let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:"]), "boş kontrat listesi");
     assert!(err.contains("E0006"), "kontratsız `while` E0006 olmalı: {err}");
     // Çok parçalı liste config'in yerine geçer.
-    let o = uncle(&p, &["run", "p", "with", "contracts:for while"]);
-    assert_eq!(o.status.code(), Some(5), "`contracts:\"for while\"` ile koşmalı: {}", out(&o));
+    let o = uncle(&p, &["run", "p", "with", "contracts:for, while"]);
+    assert_eq!(o.status.code(), Some(5), "`contracts:\"for, while\"` ile koşmalı: {}", out(&o));
     // Komuttan gelen bulunamayan kontrat config dosyasını göstermez.
     let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:yok"]), "bulunamayan kontrat");
     assert!(err.contains("E0046") && err.contains("`yok`"), "E0046 ve ad bekleniyordu: {err}");
     assert!(!err.contains("-->"), "komuttan gelen kontratın konumu config'i göstermemeli: {err}");
-    let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:a,b"]), "virgüllü kontrat");
-    assert!(err.starts_with("hata[E0021]"), "virgüllü değer E0021 olmalı: {err}");
+    for bad in ["contracts:while,,for", "contracts:while, ", "contracts:while for"] {
+        let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
+        assert!(err.starts_with("hata[E0021]"), "{bad}: E0021 olmalı: {err}");
+    }
 }
 
 // ---- uncle test başlıkları ----
@@ -204,11 +247,17 @@ fn main() {
 #[test]
 fn test_argumanlar_basligi() {
     let p = proje("t-args", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "args", &format!("// argumanlar: a bc\n// beklenen-cikis: 3\n{ARGV_PROG}"));
+    test_dosyasi(&p, "args", &format!("// argumanlar: a, bc\n// beklenen-cikis: 3\n{ARGV_PROG}"));
+    test_dosyasi(&p, "bosluk", &format!("// argumanlar:  x y \n// beklenen-cikis: 2\n{BOSLUKLU_PROG}"));
     test_dosyasi(&p, "bos", &format!("// beklenen-cikis: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(0), "iki test geçmeli: {}", out(&o));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("2/2 geçti"), "{}", out(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("3/3 geçti"), "{}", out(&o));
+    test_dosyasi(&p, "bosoge", &format!("// argumanlar: a,,b\n// beklenen-cikis: 4\n{ARGC_PROG}"));
+    let o = uncle(&p, &["test", "p"]);
+    assert_eq!(o.status.code(), Some(1), "boş öğe testi düşürmeli: {}", out(&o));
+    let s = String::from_utf8_lossy(&o.stdout);
+    assert!(s.contains("HATA bosoge") && s.contains("`argumanlar`") && s.contains("boş öğe"), "{s}");
 }
 
 #[test]

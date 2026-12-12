@@ -627,15 +627,18 @@ Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kayna�
 |---|---|
 | `uncle new <ad>` | Proje iskeleti (merhaba dünya + test) |
 | `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`) |
-| `uncle run <kaynak> [as:<ad>] [with ... and args:"a b"]` | `cache/<ad>`'a derler, `args` ile çalıştırır (`argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal) |
+| `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal) |
 | `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak); çıkış 0 |
-| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: a b` (boşluklardan bölünür), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (B0: `vm` testi koşmaz, `atlandı <ad>: vm hedefi henüz yok` diye listelenir; başka değer testi düşürür); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
+| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (B0: `vm` testi koşmaz, `atlandı <ad>: vm hedefi henüz yok` diye listelenir; başka değer testi düşürür); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
 
 **Komut biçimi (B0):** `to:` ve `as:` tek token, `with`'ten önce, her biri bir kez (`check` almaz,
 `run` `to:` almaz). `with`'ten sonra `anahtar:değer` öğeleri; aralarında `and` ya da `,` (ayrı token ya da
 öğenin sonunda: `layer:sys,`). Anahtarlar `layer`, `target`, `profile`, `contracts` (config'i ezer;
-`contracts:"a b"` listenin yerine geçer, `contracts:""` boş liste) ve `args` (yalnız `run`). Çok parçalı
-değer kabuğun tırnağıyla gelir, uncle boşluklardan böler; tek argümanda boşluk olamaz. Bilinmeyen ya da
+`contracts:"while, for"` listenin yerine geçer, `contracts:""` boş liste) ve `args` (yalnız `run`; öğeler
+programa olduğu gibi geçer, uncle isimleri çözmez: `args:"input:a.txt, repeat:5"` → `argv(1)` =
+`input:a.txt`, `argv(2)` = `repeat:5`). Çok parçalı değer kabuğun tırnağıyla gelir; uncle onu virgüllerden
+böler ve öğelerin kenar boşluklarını kırpar (öğe içinde boşluk olabilir, virgül olamaz). Boş öğe
+(`a,,b`, `a, `) hatadır; boş değer (`args:""`) boş listedir. Bilinmeyen ya da
 tekrarlanan anahtar, eksik/fazla ayırıcı ve eski biçim (`to out`, `with -layer:sys`) CLI hatasıdır
 (`hata: …`, ipuçlu); geçersiz değer konumsuz E0021.
 
