@@ -1,0 +1,169 @@
+// zig_arac — Zig kitabı Kısım 4 mini-projesi `satirisle.zig`'in Erkin sürümü.
+// stdin'i satır satır okur, her satırı sayıya çevirir; boş, negatif ve bozuk satırları atlayıp
+// raporlar, sonunda geçerli/atlanan/toplam ve tamsayı ortalamayı yazar.
+//
+// Uyarlama: Zig'in hata kümesi (`error{ BosSatir, Negatif }` + `parseInt` hataları) sayı koduna
+// iner; `@errorName` yerine `hata_adi`. `std.fmt.parseInt(i64, s, 10)` burada yazıldı (`parse_i64`):
+// başta bir `+` ya da `-`, rakamlar arasında `_` serbest (başta/sonda değil), rakam dışı →
+// InvalidCharacter, i64 taşması → Overflow. `lib/text`'teki `dec_to_i64` `+` ve `_` kabul etmez
+// ve taşmayı geçersizden ayırmaz, bu yüzden kullanılmadı. Satırlar `lib/io` `line_next` ile okunur.
+// Doğrulanmayan sınır: 4095 bayttan uzun satırda Zig `StreamTooLong` ile durur; port satırın
+// ilk 4095 baytını işleyip devam eder.
+@sys
+use io
+
+fn TAMAM() -> u64 {
+    return 0
+}
+fn BOS_SATIR() -> u64 {
+    return 1
+}
+fn NEGATIF() -> u64 {
+    return 2
+}
+fn GECERSIZ_KARAKTER() -> u64 {
+    return 3
+}
+fn TASMA() -> u64 {
+    return 4
+}
+
+fn hata_adi(h: u64) -> *u8 {
+    if h == BOS_SATIR() {
+        return "BosSatir"
+    }
+    if h == NEGATIF() {
+        return "Negatif"
+    }
+    if h == GECERSIZ_KARAKTER() {
+        return "InvalidCharacter"
+    }
+    return "Overflow"
+}
+
+fn kirpilir_mi(c: u8) -> u64 {
+    return c == 32 || c == 9 || c == 13
+}
+
+// `std.fmt.parseInt(i64, s[0..n], 10)`: TAMAM ise değer `out`'a yazılır.
+fn parse_i64(s: *u8, n: u64, out: *i64) -> u64 {
+    let i: u64 = 0
+    let negatif: u64 = 0
+    if n > 0 && (s[0] == 43 || s[0] == 45) {
+        negatif = s[0] == 45
+        i = 1
+    }
+    if i == n {
+        return GECERSIZ_KARAKTER()
+    }
+    if s[i] == 95 || s[n - 1] == 95 {
+        return GECERSIZ_KARAKTER()
+    }
+    // Büyüklük u64'te birikir; sınır pozitifte 2^63 - 1, negatifte 2^63.
+    let sinir: u64 = 9223372036854775807
+    if negatif {
+        sinir = sinir + 1
+    }
+    let v: u64 = 0
+    let durum: u64 = TAMAM()
+    while i < n && durum == TAMAM() {
+        let c: u8 = s[i]
+        if c != 95 {
+            if c < 48 || c > 57 {
+                durum = GECERSIZ_KARAKTER()
+            } else {
+                let d: u64 = (c - 48) as u64
+                if v > (sinir - d) / 10 {
+                    durum = TASMA()
+                } else {
+                    v = v * 10 + d
+                }
+            }
+        }
+        i = i + 1
+    }
+    if durum != TAMAM() {
+        return durum
+    }
+    if negatif {
+        out[0] = (0 - v) as i64
+    } else {
+        out[0] = v as i64
+    }
+    return TAMAM()
+}
+
+// Bir satırı sayıya çevirir. Boş satır ve negatif sayı bizim için hatadır.
+fn satiri_isle(ham: *u8, n: u64, out: *i64) -> u64 {
+    let bas: u64 = 0
+    let son: u64 = n
+    while bas < son && kirpilir_mi(ham[bas]) {
+        bas = bas + 1
+    }
+    while son > bas && kirpilir_mi(ham[son - 1]) {
+        son = son - 1
+    }
+    if son == bas {
+        return BOS_SATIR()
+    }
+    let deger: i64 = 0
+    let h: u64 = parse_i64(ham + bas, son - bas, &deger)
+    if h != TAMAM() {
+        return h
+    }
+    if deger < 0 {
+        return NEGATIF()
+    }
+    out[0] = deger
+    return TAMAM()
+}
+
+fn main() -> u64 {
+    let r: LineReader
+    line_init(&r, 0)
+    let satir: [u8; 4096]
+
+    let toplam: i64 = 0
+    let gecerli: u32 = 0
+    let atlanan: u32 = 0
+    let satir_no: u32 = 0
+
+    let n: i64 = line_next(&r, &satir, 4096)
+    while n != -1 {
+        if n < 0 {
+            n = 4095
+        }
+        satir_no = satir_no + 1
+        let deger: i64 = 0
+        let h: u64 = satiri_isle(&satir, n as u64, &deger)
+        if h != TAMAM() {
+            print("satir ")
+            print_u64(satir_no)
+            print(" atlandi (")
+            print(hata_adi(h))
+            print("): \"")
+            print_n(&satir, n as u64)
+            print("\"\n")
+            atlanan = atlanan + 1
+        } else {
+            toplam = toplam + deger
+            gecerli = gecerli + 1
+        }
+        n = line_next(&r, &satir, 4096)
+    }
+
+    print("---\n")
+    print("gecerli: ")
+    print_u64(gecerli)
+    print(", atlanan: ")
+    print_u64(atlanan)
+    print(", toplam: ")
+    print_i64(toplam)
+    newline()
+    if gecerli > 0 {
+        print("ortalama (yaklasik): ")
+        print_i64(toplam / (gecerli as i64))
+        newline()
+    }
+    return 0
+}

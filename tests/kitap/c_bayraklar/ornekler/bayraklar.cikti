@@ -1,0 +1,4 @@
+0x00 | guc=0 bagli=0 hata=0 mesgul=0
+0x03 | guc=1 bagli=1 hata=0 mesgul=0
+0x09 | guc=1 bagli=0 hata=0 mesgul=1
+0x0D | guc=1 bagli=0 hata=1 mesgul=1

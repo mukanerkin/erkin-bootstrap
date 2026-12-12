@@ -1,0 +1,23 @@
+// c_cli — C kitabı Kısım 0 mini-projesi `selamla.c`'nin Erkin sürümü.
+// Komut satırındaki her argümanı selamlar; argüman yoksa kullanım yazar ve 1 ile çıkar.
+//
+// Uyarlama: C kullanım satırında `argv[0]`'ı basar; uncle'da `argv(0)` derlenen ikilinin
+// `cache/` yoludur (vm'de de), bu yüzden program adı sabit `c_cli` yazılır. Argümanlar `args`
+// modülünden değil doğrudan `argv`'den okunur: C `ad:değer` biçimini ayırt etmez, her argümanı
+// selamlar.
+@sys
+use io
+
+fn main() -> u64 {
+    let n: u64 = argc()
+    if n < 2 {
+        print("Kullanım: c_cli <isim> [isim2 ...]\n")
+        return 1
+    }
+    for i in 1..n {
+        print("Merhaba, ")
+        print(argv(i))
+        print("!\n")
+    }
+    return 0
+}

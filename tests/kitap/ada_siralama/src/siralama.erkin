@@ -1,0 +1,78 @@
+// siralama — Ada kitabı Kısım 8 `siralama.ads` + `siralama.adb`'nin Erkin sürümü: sözleşmeli
+// kabarcık sıralaması ve ikili arama.
+//
+// Uyarlama:
+// - `Tamsayi_Dizisi` (Positive range <>, 1 tabanlı) → `d: *i32` + eleman sayısı `n`; Ada indeksi
+//   `I` Erkin'de `d[I - 1]`. Konum Ada'daki gibi 1 tabanlıdır.
+// - `out` parametreleri (`Bulundu`, `Konum`) → işaretçi.
+// - `with Pre`/`with Post` (GNAT `-gnata` ile çalışma anında denetlenir) elle denetlenir: bozulursa
+//   stderr'e GNAT'ın `Assertion_Error` mesajı biçiminde yazılır ve program 1 ile biter
+//   (yakalanmamış istisna). Kanıt yok, yalnız çalışma anı denetimi.
+@sys
+use io
+
+fn sozlesme_bozuldu(neresi: *u8) -> u64 {
+    eprint("\nraised ADA.ASSERTIONS.ASSERTION_ERROR : failed ")
+    eprint(neresi)
+    eprint("\n")
+    syscall(60, 1)
+    return 0
+}
+
+pub fn siralanmis_mi(d: *i32, n: u64) -> u64 {
+    let i: u64 = 1
+    while i < n {
+        if d[i - 1] > d[i] {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+// with Post => Siralanmis_Mi (D)
+pub fn sirala(d: *i32, n: u64) -> u64 {
+    // Ada: for I in First .. Last - 1; for J in First .. Last - 1 - (I - First)
+    if n > 1 {
+        for i in 1..n {
+            for j in 1..n - (i - 1) {
+                if d[j - 1] > d[j] {
+                    let gecici: i32 = d[j - 1]
+                    d[j - 1] = d[j]
+                    d[j] = gecici
+                }
+            }
+        }
+    }
+    if siralanmis_mi(d, n) == 0 {
+        sozlesme_bozuldu("postcondition from siralama.ads:7")
+    }
+    return 0
+}
+
+// with Pre => Siralanmis_Mi (D), Post => (if Bulundu then D (Konum) = Deger)
+pub fn ikili_ara(d: *i32, n: u64, deger: i32, bulundu: *u64, konum: *u64) -> u64 {
+    if siralanmis_mi(d, n) == 0 {
+        sozlesme_bozuldu("precondition from siralama.ads:11")
+    }
+    let alt: i64 = 1
+    let ust: i64 = n as i64
+    bulundu[0] = 0
+    konum[0] = 0
+    while alt <= ust && bulundu[0] == 0 {
+        let orta: i64 = (alt + ust) / 2
+        let v: i32 = d[orta - 1]
+        if v == deger {
+            bulundu[0] = 1
+            konum[0] = orta as u64
+        } else if v < deger {
+            alt = orta + 1
+        } else {
+            ust = orta - 1
+        }
+    }
+    if bulundu[0] && d[konum[0] - 1] != deger {
+        sozlesme_bozuldu("postcondition from siralama.ads:12")
+    }
+    return 0
+}

@@ -1,0 +1,6 @@
+satir 3 atlandi (BosSatir): ""
+satir 4 atlandi (InvalidCharacter): "abc"
+satir 5 atlandi (Negatif): "-5"
+---
+gecerli: 3, atlanan: 3, toplam: 60
+ortalama (yaklasik): 20

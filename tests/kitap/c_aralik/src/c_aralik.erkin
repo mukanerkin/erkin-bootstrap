@@ -1,0 +1,56 @@
+// c_aralik — C kitabı Kısım 9 mini-projesi: `aralik` modülünün test sürücüsü `test_aralik.c`'nin
+// Erkin sürümü. Aynı denetimler `tests/*.erkin` altında `uncle test` testleri olarak da durur.
+//
+// Uyarlama: `KONTROL(k)` makrosu `kontrol(kosul, ifade, satir)` fonksiyonudur; makronun `#k`
+// metni ve `__LINE__` elle verilir (satırlar `test_aralik.c`'den). `INT_MAX` = 2147483647 literal.
+// Makefile'ın `san` ve `kapsam` hedeflerinin (sanitizer, gcov) karşılığı yok.
+@sys
+use io, aralik
+
+static gecen: u64
+static kalan: u64
+
+fn kontrol(kosul: u64, ifade: *u8, satir: u64) -> u64 {
+    if kosul {
+        gecen = gecen + 1
+    } else {
+        kalan = kalan + 1
+        print("  BASARISIZ: ")
+        print(ifade)
+        print(" (satir ")
+        print_u64(satir)
+        print(")\n")
+    }
+    return 0
+}
+
+fn main() -> u64 {
+    // kenetle
+    kontrol(kenetle(5, 0, 10) == 5, "kenetle(5, 0, 10) == 5", 13)
+    kontrol(kenetle(-3, 0, 10) == 0, "kenetle(-3, 0, 10) == 0", 14)
+    kontrol(kenetle(99, 0, 10) == 10, "kenetle(99, 0, 10) == 10", 15)
+    kontrol(kenetle(0, 0, 10) == 0, "kenetle(0, 0, 10) == 0", 16)
+    kontrol(kenetle(10, 0, 10) == 10, "kenetle(10, 0, 10) == 10", 17)
+
+    // iceride_mi
+    kontrol(iceride_mi(5, 0, 10) == 1, "iceride_mi(5, 0, 10) == true", 20)
+    kontrol(iceride_mi(0, 0, 10) == 1, "iceride_mi(0, 0, 10) == true", 21)
+    kontrol(iceride_mi(-1, 0, 10) == 0, "iceride_mi(-1, 0, 10) == false", 22)
+    kontrol(iceride_mi(11, 0, 10) == 0, "iceride_mi(11, 0, 10) == false", 23)
+
+    // guvenli_orta — normal + taşma senaryosu
+    kontrol(guvenli_orta(4, 8) == 6, "guvenli_orta(4, 8) == 6", 26)
+    kontrol(guvenli_orta(0, 0) == 0, "guvenli_orta(0, 0) == 0", 27)
+    kontrol(guvenli_orta(2147483647, 2147483647) == 2147483647, "guvenli_orta(INT_MAX, INT_MAX) == INT_MAX", 28)
+    kontrol(guvenli_orta(2147483646, 2147483647) == 2147483646, "guvenli_orta(INT_MAX - 1, INT_MAX) == INT_MAX - 1", 29)
+
+    print("Sonuc: ")
+    print_u64(gecen)
+    print(" gecti, ")
+    print_u64(kalan)
+    print(" kaldi\n")
+    if kalan == 0 {
+        return 0
+    }
+    return 1
+}

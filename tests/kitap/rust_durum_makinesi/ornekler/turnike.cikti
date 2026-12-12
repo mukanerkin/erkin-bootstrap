@@ -1,0 +1,9 @@
+It → ⚠️  Kilitli! Önce jeton at.
+JetonAt → ✅ (Acik)
+JetonAt → ⚠️  Zaten açık! Jeton israf oldu.
+It → ✅ (Kilitli)
+JetonAt → ✅ (Acik)
+It → ✅ (Kilitli)
+
+📊 Özet: 2 jeton, 2 geçiş
+Son durum: Kilitli

@@ -1,0 +1,141 @@
+// metin_araclari/utf8 — Rust'ın `&str`/`char` olarak hazır verdiği UTF-8 çözme, kodlama, Unicode
+// boşluk ve büyük/küçük harf eşlemesi. Rust kitabındaki kütüphanede karşılığı yok: Erkin'de
+// dizeler bayt dizisidir, bu yardımcılar `sayim` ve `donusum`'un "Unicode-doğru" olması için.
+//
+// Kapsam (uyarlama): büyük/küçük harf eşlemesi ASCII, Latin-1 Ek (U+0080–U+00FF) ve Latin
+// Genişletilmiş-A (U+0100–U+017F) için Rust'ın (Unicode'un yerelsiz) kuralıyla birebir; özel
+// durumlar: `ß` → `SS`, `ŉ` → `ʼN`, `ſ` → `S`, `ÿ` → `Ÿ`, `µ` → `Μ`, `ı` → `I`, `İ` küçülünce
+// `i` + U+0307. Bu aralığın dışındaki harfler (Yunanca, Kiril …) değişmeden kalır; Rust onları da
+// eşlerdi. Geçersiz UTF-8 baytı tek baytlık "karakter" sayılır (Rust'ta `&str` geçersiz olamaz).
+@sys
+
+// `s[i..]`'deki karakteri çözer: kod noktası `cp`'ye, bayt uzunluğu döner (NUL'da 0).
+pub fn utf8_coz(s: *u8, i: u64, cp: *u64) -> u64 {
+    let b: u64 = s[i]
+    if b == 0 {
+        cp[0] = 0
+        return 0
+    }
+    let n: u64 = 1
+    let v: u64 = b
+    if (b & 224) == 192 {
+        n = 2
+        v = b & 31
+    } else if (b & 240) == 224 {
+        n = 3
+        v = b & 15
+    } else if (b & 248) == 240 {
+        n = 4
+        v = b & 7
+    }
+    for k in 1..n {
+        let c: u64 = s[i + k]
+        if (c & 192) != 128 {
+            // Bozuk dizi: ilk bayt tek başına.
+            cp[0] = b
+            return 1
+        }
+        v = (v << 6) | (c & 63)
+    }
+    cp[0] = v
+    return n
+}
+
+// Kod noktasını `out`'a UTF-8 yazar; bayt sayısı döner.
+pub fn utf8_yaz(cp: u64, out: *u8) -> u64 {
+    if cp < 128 {
+        out[0] = cp as u8
+        return 1
+    }
+    if cp < 2048 {
+        out[0] = (192 | (cp >> 6)) as u8
+        out[1] = (128 | (cp & 63)) as u8
+        return 2
+    }
+    if cp < 65536 {
+        out[0] = (224 | (cp >> 12)) as u8
+        out[1] = (128 | ((cp >> 6) & 63)) as u8
+        out[2] = (128 | (cp & 63)) as u8
+        return 3
+    }
+    out[0] = (240 | (cp >> 18)) as u8
+    out[1] = (128 | ((cp >> 12) & 63)) as u8
+    out[2] = (128 | ((cp >> 6) & 63)) as u8
+    out[3] = (128 | (cp & 63)) as u8
+    return 4
+}
+
+// Unicode White_Space (Rust `char::is_whitespace`).
+pub fn utf8_bosluk_mu(cp: u64) -> u64 {
+    if cp == 32 || (cp >= 9 && cp <= 13) || cp == 133 || cp == 160 || cp == 5760 {
+        return 1
+    }
+    if (cp >= 8192 && cp <= 8202) || cp == 8232 || cp == 8233 || cp == 8239 || cp == 8287 || cp == 12288 {
+        return 1
+    }
+    return 0
+}
+
+// Latin Genişletilmiş-A çiftlerinde büyük harf mi: çift-tek düzeni bloğa göre değişir.
+fn ext_a_buyuk_mu(cp: u64) -> u64 {
+    if (cp >= 313 && cp <= 328) || (cp >= 377 && cp <= 382) {
+        return (cp & 1) == 1
+    }
+    return (cp & 1) == 0
+}
+
+// U+0100–U+017F içinde basit çifti olan harf mi (özel durumlar hariç)?
+fn ext_a_ciftli(cp: u64) -> u64 {
+    return cp >= 256 && cp <= 382 && cp != 304 && cp != 305 && cp != 312 && cp != 329 && cp != 376
+}
+
+// `char::to_uppercase`: sonucu `out`'a UTF-8 yazar, bayt sayısı döner.
+pub fn utf8_buyuk_yaz(cp: u64, out: *u8) -> u64 {
+    if (cp >= 97 && cp <= 122) || (cp >= 224 && cp <= 254 && cp != 247) {
+        return utf8_yaz(cp - 32, out)
+    }
+    if cp == 181 {
+        return utf8_yaz(924, out)
+    }
+    if cp == 223 {
+        out[0] = 83
+        out[1] = 83
+        return 2
+    }
+    if cp == 255 {
+        return utf8_yaz(376, out)
+    }
+    if cp == 305 {
+        return utf8_yaz(73, out)
+    }
+    if cp == 329 {
+        let n: u64 = utf8_yaz(700, out)
+        out[n] = 78
+        return n + 1
+    }
+    if cp == 383 {
+        return utf8_yaz(83, out)
+    }
+    if ext_a_ciftli(cp) && ext_a_buyuk_mu(cp) == 0 {
+        return utf8_yaz(cp - 1, out)
+    }
+    return utf8_yaz(cp, out)
+}
+
+// `char::to_lowercase`: sonucu `out`'a UTF-8 yazar, bayt sayısı döner.
+pub fn utf8_kucuk_yaz(cp: u64, out: *u8) -> u64 {
+    if (cp >= 65 && cp <= 90) || (cp >= 192 && cp <= 222 && cp != 215) {
+        return utf8_yaz(cp + 32, out)
+    }
+    if cp == 304 {
+        out[0] = 105
+        return 1 + utf8_yaz(775, out + 1)
+    }
+    if cp == 376 {
+        return utf8_yaz(255, out)
+    }
+    if ext_a_ciftli(cp) && ext_a_buyuk_mu(cp) {
+        return utf8_yaz(cp + 1, out)
+    }
+    return utf8_yaz(cp, out)
+}
