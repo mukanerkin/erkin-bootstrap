@@ -206,6 +206,9 @@ serbesttir (`a` `b`'yi, `b` `a`'yı kullanabilir; dosyalar arası özyineleme ol
 2. `$ERKIN_HOME/lib/<yol>.erkin` (yoksa `~/.erkin/lib/<yol>.erkin`)
 3. `$UNCLE_LIB_DIR/<yol>.erkin` (yoksa `<uncle ikilisinin dizini>/lib/<yol>.erkin`)
 
+Resmi kütüphane (`text`, `io`, `args`, `rand`, `time`) uncle ile gelmez; `erkin-contracts` deposundadır ve
+`~/.erkin`'e (ya da `$ERKIN_HOME`'a) klonlanınca 2. kademeden bulunur (bkz. **Resmi paketler**).
+
 Hiçbirinde yoksa E0056; mesaj aranan bütün yolları sırayla listeler. **Proje kazanır:** aynı yol hem projede hem
 kütüphanede varsa projedeki seçilir. Sessiz kalmasın diye `uncle check` kütüphaneden gelen ve kütüphanedekini ezen
 her modül için `modül <yol> → <dosya>` satırı basar (kontrat satırlarından sonra; proje dosyası köke göreli,
@@ -473,6 +476,10 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
 
 ### Kurulumla gelen kontratlar
 
+uncle ile yalnız temel döngü ve tür kontratları gelir: `while`, `for`, `types` (depoda `contracts/`, kurulum
+kademesi). Çekirdek dışı resmi kontratlar (`match`, `enum`) ve Erkin ile yazılmış kütüphane (`lib/`) ayrı bir depodadır;
+bkz. **Resmi paketler** aşağıda.
+
 - `contracts/while.erkin`: `while <koşul> { <gövde> }` (varsayılan biçim; etiket + `if_not_goto` + `goto`).
 - `contracts/for.erkin`: `for i in a..b { <gövde> }`; `a` dahil, `b` hariç; `b` döngü başında **bir kez** değerlendirilip
   üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
@@ -482,6 +489,28 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
   `for`'da sayacı artıran adıma (sonra koşula) gider. İç döngü önce açıldığı için `break` yalnız en içteki döngüden
   çıkar; `match` kolundaki `break` dıştaki döngüye bağlanır. Döngü dışında kalan `break`/`continue` E0073.
   `break` kullanmayan döngünün ikilisi B1.5 öncesiyle bayt bayt aynıdır.
+- `contracts/types.erkin` (M4-2, M4-3): tamsayı türleri, yapılar, diziler, işaretçiler; aşağıda **`types` kontratı**.
+
+Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez; hiçbir şeyi değiştirmeyen bir `program` kancası da
+(bkz. `bayt_ozdes_m4`) (aynı program `contracts = []` ve `contracts = [while, for]`
+ile bayt bayt aynı ikiliyi üretir).
+
+### Resmi paketler (`erkin-contracts`)
+
+`match` ve `enum` kontratları ile kütüphane (`text`, `io`, `args`, `rand`, `time`) uncle ile gelmez;
+[`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) deposundadır. Depo `contracts/` ve `lib/`
+dizinleriyle uncle'ın kullanıcı kademesinin düzenindedir, bu yüzden kurulum tek klondur:
+
+```bash
+git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin
+```
+
+Başka yere klonlanırsa `ERKIN_HOME` klonun yoluna ayarlanır. uncle paketleri `$ERKIN_HOME/contracts/<ad>.erkin` ve
+`$ERKIN_HOME/lib/<yol>.erkin`'de bulur (arama sıraları yukarıda); bunun için uncle'da hiçbir özel durum yoktur.
+`match` ve `enum` `uses [while]` der; `while` kurulumdan gelir. Bu depoda paketler `paketler/erkin-contracts` git
+submodule'üdür; testler onu `ERKIN_HOME` olarak verir (klonlanmamışsa `git submodule update --init` öneren
+hatayla düşerler).
+
 - `contracts/match.erkin` (B1.5, `keywords [match]`): tamsayı eşleme deyimi.
 
   ```
@@ -522,12 +551,6 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
   ```
   contracts = [enum, match, types, while, for]
   ```
-
-- `contracts/types.erkin` (M4-2, M4-3): tamsayı türleri, yapılar, diziler, işaretçiler; aşağıda **`types` kontratı**.
-
-Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez; hiçbir şeyi değiştirmeyen bir `program` kancası da
-(bkz. `bayt_ozdes_m4`) (aynı program `contracts = []` ve `contracts = [while, for]`
-ile bayt bayt aynı ikiliyi üretir).
 
 ### `types` kontratı (M4-2, M4-3)
 

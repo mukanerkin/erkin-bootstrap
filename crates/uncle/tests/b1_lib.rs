@@ -12,6 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod common;
+
 /// Depo kökü (`crates/uncle` iki seviye yukarıda).
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -31,16 +33,18 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// Kütüphane artık kopyalanmaz: uncle `lib` kademesinden (`UNCLE_LIB_DIR` = depo kökündeki `lib/`) bulur.
-/// Beş modülün yerinde olduğunu doğrular ve dizini döner.
+/// Kütüphane uncle ile gelmez: `erkin-contracts`'tadır ve uncle onu kullanıcı kademesinden
+/// (`$ERKIN_HOME/lib`, `ERKIN_HOME` = `paketler/erkin-contracts`) bulur.
+/// Beş modülün yerinde olduğunu doğrular ve `ERKIN_HOME` olacak dizini döner.
 fn kutuphane_dizini() -> PathBuf {
-    let lib = std::fs::canonicalize(root().join("lib")).expect("depo kökünde lib/ olmalı");
+    let home = common::paketler();
+    let lib = home.join("lib");
     let sayi = std::fs::read_dir(&lib)
         .unwrap()
         .filter(|e| e.as_ref().unwrap().path().extension().and_then(|x| x.to_str()) == Some("erkin"))
         .count();
     assert_eq!(sayi, 5, "lib/ altında beş modül bekleniyordu (text, io, args, rand, time)");
-    lib
+    home
 }
 
 /// `<geçici>/p` projesi: `src/p.erkin` = `main`, kütüphane `use` ile `lib` kademesinden,
@@ -65,8 +69,8 @@ fn calistir(p: &Path, hedef: &str, args: Option<&str>, girdi: &[u8]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(p.parent().unwrap())
         .env("UNCLE_CONTRACTS_DIR", contracts)
-        .env("ERKIN_HOME", temp_dir("home"))
-        .env("UNCLE_LIB_DIR", kutuphane_dizini())
+        .env("ERKIN_HOME", kutuphane_dizini())
+        .env_remove("UNCLE_LIB_DIR")
         .args(&a)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -787,4 +791,14 @@ fn main() -> u64 {
 "#,
     );
     assert_eq!(s, "artan pozitif makul\n", "monoton saat artar, duvar saati makul aralıkta");
+}
+
+/// Submodule klonlanmamışsa (git dizini boş bırakır) testler sessizce geçmez: yardımcı
+/// `git submodule update --init` öneren adlandırılmış bir hatayla düşer.
+#[test]
+#[should_panic(expected = "klonlanmamış; depo kökünde `git submodule update --init` çalıştırın")]
+fn paketler_klonlanmamissa_adiyla_duser() {
+    let kok = temp_dir("bos-kok");
+    std::fs::create_dir_all(kok.join("paketler/erkin-contracts")).unwrap();
+    common::paketler_kokte(&kok);
 }

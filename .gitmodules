@@ -1,0 +1,3 @@
+[submodule "paketler/erkin-contracts"]
+	path = paketler/erkin-contracts
+	url = git@github.com:mukanerkin/erkin-contracts.git

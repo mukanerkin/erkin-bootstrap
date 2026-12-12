@@ -20,6 +20,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod common;
+
 fn root() -> PathBuf {
     std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
 }
@@ -140,8 +142,8 @@ fn kos(proje: &Path, ad: &str, kok: &str, o: &Ornek, hedef: &str) -> Option<Stri
     let mut child = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(&p)
         .env("UNCLE_CONTRACTS_DIR", root().join("contracts"))
-        .env("UNCLE_LIB_DIR", root().join("lib"))
-        .env("ERKIN_HOME", p.parent().unwrap().join("erkin-home"))
+        .env_remove("UNCLE_LIB_DIR")
+        .env("ERKIN_HOME", common::paketler())
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -315,8 +317,8 @@ fn kitap_projelerinin_uncle_testleri() {
         let out = Command::new(env!("CARGO_BIN_EXE_uncle"))
             .current_dir(p.parent().unwrap())
             .env("UNCLE_CONTRACTS_DIR", root().join("contracts"))
-            .env("UNCLE_LIB_DIR", root().join("lib"))
-            .env("ERKIN_HOME", p.parent().unwrap().join("erkin-home"))
+            .env_remove("UNCLE_LIB_DIR")
+            .env("ERKIN_HOME", common::paketler())
             .args(["test", p.file_name().unwrap().to_str().unwrap()])
             .stdin(Stdio::null())
             .output()

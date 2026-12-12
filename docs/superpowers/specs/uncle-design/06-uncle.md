@@ -47,6 +47,15 @@ proje/
 ve `profiles/` dizinleri. Örnek kontratlar buradadır, hiçbir projeye
 kendiliğinden girmez.
 
+**Resmi paketler (2026-12-13 kararı):** kurulumla yalnız temel döngü ve tür
+kontratları gelir (`while`, `for`, `types`). Çekirdek dışı resmi kontratlar
+(`match`, `enum`, sonra HTTP, PostgreSQL, model kontratları…) ve Erkin ile
+yazılmış kütüphane (`lib/`) ayrı `erkin-contracts` deposundadır. Depo
+`contracts/` ve `lib/` dizinleriyle kullanıcı kademesinin düzenindedir:
+`git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin` (ya da
+`ERKIN_HOME`) hepsini kurar. erkin-lang deposunda `paketler/erkin-contracts`
+git submodule'üdür.
+
 **`uncle test` biçimi — mühendis önerisi:** `tests/` altındaki her `.erkin`
 dosyası bir programdır; beklentisini başındaki yorumda yazar:
 
@@ -66,7 +75,8 @@ erkin-lang/
 │  ├─ erkin_core/          çekirdek AST + IR, doğrulama, teşhis kataloğu
 │  ├─ erkin_meta/          meta-VM + meta API + kontrat yükleme (M3)
 │  └─ erkin_x86_64/        komut kodlayıcı, ELF64 yazıcı
-├─ contracts/              kurulumla gelen örnek kontratlar (M3+)
+├─ contracts/              kurulumla gelen kontratlar (while, for, types)
+├─ paketler/erkin-contracts/  resmi paketler (git submodule): match, enum, lib/
 ├─ profiles/               örnek profiller (M5+)
 ├─ tests/                  uçtan uca testler (Erkin programları)
 └─ docs/

@@ -16,6 +16,25 @@ cargo build --release
 ./target/release/uncle run examples/cat with args:"README.md"
 ```
 
+## Kurulum
+
+uncle ile yalnız temel döngü ve tür kontratları gelir (`while`, `for`, `types`). `match`, `enum`
+ve Erkin ile yazılmış kütüphane (`text`, `io`, `args`, `rand`, `time`) resmi paket deposu
+[erkin-contracts](https://github.com/mukanerkin/erkin-contracts)'tadır; uncle onları
+`~/.erkin` (ya da `$ERKIN_HOME`) altında arar:
+
+```bash
+git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin
+```
+
+Bu depoyu geliştirirken paketler `paketler/erkin-contracts` submodule'üdür; testlerden önce:
+
+```bash
+git submodule update --init
+```
+
+## Kullanım
+
 Komutlar isimli yazılır: `to:<dizin>`, `as:<ad>`, `with anahtar:değer and anahtar:değer`
 (ör. `uncle compile . to:out as:ornek with layer:sys`). `args:"…"` programın argümanlarıdır ve
 yalnız `run`'da verilir.

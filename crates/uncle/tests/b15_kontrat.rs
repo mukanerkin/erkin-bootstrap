@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod common;
+
 /// Depo kökü (`crates/uncle` iki seviye yukarıda).
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -23,15 +25,14 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
-/// Kurulum dizinleri depodaki `contracts/` ve `lib/`; kullanıcı dizini boş bir geçici dizin.
+/// Kurulum kontratları (`while`, `for`, `types`) depodaki `contracts/`; `match`, `enum` ve
+/// kütüphane kullanıcı kademesinden: `ERKIN_HOME` = `paketler/erkin-contracts`.
 fn uncle(args: &[&str]) -> Output {
-    let home = temp_dir("home");
     let contracts = std::fs::canonicalize(root().join("contracts")).expect("depo kökünde contracts/ olmalı");
-    let lib = std::fs::canonicalize(root().join("lib")).expect("depo kökünde lib/ olmalı");
     Command::new(env!("CARGO_BIN_EXE_uncle"))
         .env("UNCLE_CONTRACTS_DIR", contracts)
-        .env("UNCLE_LIB_DIR", lib)
-        .env("ERKIN_HOME", home)
+        .env_remove("UNCLE_LIB_DIR")
+        .env("ERKIN_HOME", common::paketler())
         .args(args)
         .output()
         .unwrap()
@@ -840,8 +841,8 @@ fn derle(proje: &Path, kontratlar: &Path) -> Vec<u8> {
     kopyala(proje, &dir);
     let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .env("UNCLE_CONTRACTS_DIR", kontratlar)
-        .env("UNCLE_LIB_DIR", root().join("lib"))
-        .env("ERKIN_HOME", temp_dir("home"))
+        .env_remove("UNCLE_LIB_DIR")
+        .env("ERKIN_HOME", common::paketler())
         .arg("compile")
         .arg(&dir)
         .output()
