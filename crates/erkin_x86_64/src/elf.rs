@@ -18,6 +18,13 @@ const PHDR_SIZE: u64 = 56;
 const PHSLOTS: u64 = 3;
 /// Başlıkların toplam boyutu (0xE8); metin hemen ardından başlar.
 const HEADERS_SIZE: u64 = EHDR_SIZE + PHDR_SIZE * PHSLOTS;
+/// İlk değerli veri segmenti varken bir yuva daha ayrılır (0x120). Veri yoksa
+/// düzen bugünküyle birebir aynı kalsın diye yalnız o zaman kullanılır.
+const HEADERS_SIZE_DATA: u64 = EHDR_SIZE + PHDR_SIZE * (PHSLOTS + 1);
+
+fn headers_size(has_data: bool) -> u64 {
+    if has_data { HEADERS_SIZE_DATA } else { HEADERS_SIZE }
+}
 
 const PT_LOAD: u32 = 1;
 const PF_X: u32 = 1;
@@ -28,28 +35,42 @@ const PF_R: u32 = 4;
 pub struct Layout {
     pub text_vaddr: u64,
     pub rodata_vaddr: u64,
+    /// İlk değerli veri segmenti (yoksa BSS ile aynı adres; kullanılmaz).
+    pub data_vaddr: u64,
     pub bss_vaddr: u64,
 }
 
 /// Rodata'nın dosyadaki (= BASE'e göre bellekteki) ofseti.
-fn rodata_offset(text_len: usize) -> u64 {
-    (HEADERS_SIZE + text_len as u64).div_ceil(PAGE) * PAGE
+fn rodata_offset(text_len: usize, has_data: bool) -> u64 {
+    (headers_size(has_data) + text_len as u64).div_ceil(PAGE) * PAGE
+}
+
+/// Bir sonraki sayfa sınırı.
+fn page_up(x: u64) -> u64 {
+    x.div_ceil(PAGE) * PAGE
+}
+
+/// Veri segmentli yerleşim: metin, rodata, veri (rodatadan sonraki sayfa
+/// sınırında), BSS (veriden sonraki sayfa sınırında). `data_len == 0` ise
+/// `layout` ile aynıdır.
+pub fn layout_data(text_len: usize, rodata_len: usize, data_len: usize) -> Layout {
+    let has_data = data_len > 0;
+    let ro = rodata_offset(text_len, has_data);
+    let data = page_up(ro + rodata_len as u64);
+    let bss = if has_data { page_up(data + data_len as u64) } else { data };
+    Layout {
+        text_vaddr: BASE + headers_size(has_data),
+        rodata_vaddr: BASE + ro,
+        data_vaddr: BASE + data,
+        bss_vaddr: BASE + bss,
+    }
 }
 
 /// Metin başlıklarla birlikte ilk sayfada başlar; rodata metnin bittiği
 /// yerden sonraki 0x1000 sınırına hizalanır (dosyada ve bellekte aynı ofset).
 /// BSS, rodatanın bittiği yerden sonraki 0x1000 sınırına yerleşir.
 pub fn layout(text_len: usize, rodata_len: usize) -> Layout {
-    let ro = rodata_offset(text_len);
-    Layout {
-        text_vaddr: BASE + HEADERS_SIZE,
-        rodata_vaddr: BASE + ro,
-        bss_vaddr: BASE + bss_offset(ro, rodata_len),
-    }
-}
-
-fn bss_offset(ro_off: u64, rodata_len: usize) -> u64 {
-    (ro_off + rodata_len as u64).div_ceil(PAGE) * PAGE
+    layout_data(text_len, rodata_len, 0)
 }
 
 /// Program başlığı; `filesz` dosyadaki, `memsz` bellekteki boyuttur.
@@ -69,9 +90,21 @@ fn phdr(out: &mut Vec<u8>, flags: u32, offset: u64, filesz: u64, memsz: u64) {
 /// Rodata boşsa sıfır boyutlu `PT_LOAD` yazılmaz; yerleşim (BSS adresi dahil)
 /// yine de aynı hizalama kuralıyla hesaplanır.
 pub fn write_elf(text: &[u8], rodata: &[u8], bss_len: u64, entry: u64) -> Vec<u8> {
-    let ro_off = rodata_offset(text.len());
+    write_elf_data(text, rodata, &[], bss_len, entry)
+}
+
+/// `write_elf` + ilk değerli veri: `data` boş değilse dosyadan yüklenen `R|W`
+/// bir segment rodatadan sonraki sayfa sınırına yazılır, BSS ondan sonra gelir.
+/// `data` boşsa çıktı `write_elf` ile bayt bayt aynıdır.
+pub fn write_elf_data(text: &[u8], rodata: &[u8], data: &[u8], bss_len: u64, entry: u64) -> Vec<u8> {
+    let has_data = !data.is_empty();
+    let lay = layout_data(text.len(), rodata.len(), data.len());
+    let ro_off = lay.rodata_vaddr - BASE;
+    let data_off = lay.data_vaddr - BASE;
+    let bss_off = lay.bss_vaddr - BASE;
+    let headers = headers_size(has_data);
     let has_rodata = !rodata.is_empty();
-    let phnum: u64 = 1 + has_rodata as u64 + (bss_len > 0) as u64;
+    let phnum: u64 = 1 + has_rodata as u64 + has_data as u64 + (bss_len > 0) as u64;
     let mut out = Vec::with_capacity(ro_off as usize + rodata.len());
 
     // ELF başlığı
@@ -92,21 +125,29 @@ pub fn write_elf(text: &[u8], rodata: &[u8], bss_len: u64, entry: u64) -> Vec<u8
     out.extend_from_slice(&0u16.to_le_bytes()); // e_shstrndx
 
     // Program başlıkları: metin (R|X, başlıkları da kapsar), rodata (R).
-    let text_size = HEADERS_SIZE + text.len() as u64;
+    let text_size = headers + text.len() as u64;
     phdr(&mut out, PF_R | PF_X, 0, text_size, text_size);
     if has_rodata {
         phdr(&mut out, PF_R, ro_off, rodata.len() as u64, rodata.len() as u64);
     }
+    if has_data {
+        // Veri: dosyadan yüklenir, yazılabilir, çalıştırılamaz (W^X).
+        phdr(&mut out, PF_R | PF_W, data_off, data.len() as u64, data.len() as u64);
+    }
     if bss_len > 0 {
         // BSS: dosyada bayt yok (filesz 0), bellekte sıfırlı. p_offset, p_vaddr
         // ile sayfa içinde uyumlu olsun diye vaddr − BASE alınır.
-        phdr(&mut out, PF_R | PF_W, bss_offset(ro_off, rodata.len()), 0, bss_len);
+        phdr(&mut out, PF_R | PF_W, bss_off, 0, bss_len);
     }
-    out.resize(HEADERS_SIZE as usize, 0); // kullanılmayan program başlığı yuvaları
+    out.resize(headers as usize, 0); // kullanılmayan program başlığı yuvaları
 
     out.extend_from_slice(text);
     out.resize(ro_off as usize, 0); // rodata'ya kadar sıfır dolgu
     out.extend_from_slice(rodata);
+    if has_data {
+        out.resize(data_off as usize, 0); // veriye kadar sıfır dolgu
+        out.extend_from_slice(data);
+    }
     out
 }
 
@@ -308,6 +349,84 @@ mod tests {
         a.code[disp_at..disp_at + 4].copy_from_slice(&disp.to_le_bytes());
         let elf = write_elf(&a.code, &[], 8, l.text_vaddr);
         assert_eq!(calistir(&elf, "bss7"), Some(7), "BSS'e yazılan 7 geri okunup çıkış kodu olmalı");
+    }
+
+    // ---- M5 Görev 2: ilk değerli static için veri segmenti ----
+    // Beklenen değerler elle: veri segmenti varken 4 yuva → başlıklar 64 + 4*56 = 288 = 0x120.
+    // 10 bayt metin → 0x12A, sonraki sayfa sınırı 0x1000 (rodata); rodata 4 bayt → 0x1004,
+    // sonraki sınır 0x2000 (veri); veri 8 bayt → 0x2008, sonraki sınır 0x3000 (BSS).
+
+    #[test]
+    fn ilk_degersiz_duzen_ayni() {
+        // Veri boşken yeni giriş eski girişle bayt bayt aynı ve yerleşim değişmez.
+        let eski = write_elf(&[0xC3; 10], b"abc\0", 64, BASE + 0xE8);
+        let yeni = write_elf_data(&[0xC3; 10], b"abc\0", &[], 64, BASE + 0xE8);
+        assert_eq!(eski, yeni, "veri segmenti yokken ikili bugünküyle aynı olmalı");
+        let l = layout_data(10, 4, 0);
+        assert_eq!(l.text_vaddr, BASE + 0xE8, "veri yokken metin 0xE8'de kalmalı");
+        assert_eq!(l.rodata_vaddr, BASE + 0x1000, "veri yokken rodata adresi değişmemeli");
+        assert_eq!(l.bss_vaddr, BASE + 0x2000, "veri yokken BSS adresi değişmemeli");
+    }
+
+    #[test]
+    fn veri_segmenti_basliklari() {
+        let veri: Vec<u8> = (1..=8).collect();
+        let e = write_elf_data(&[0xC3; 10], b"abc\0", &veri, 0, BASE + 0x120);
+        assert_eq!(u16_at(&e, 56), 3, "metin + rodata + veri: e_phnum 3");
+        let ph = phdr(&e, 2);
+        assert_eq!(u32_at(&e, ph), 1, "veri segmenti PT_LOAD olmalı");
+        assert_eq!(u32_at(&e, ph + 4), 6, "veri segmenti R|W (6) olmalı");
+        assert_eq!(u64_at(&e, ph + 8), 0x2000, "veri p_offset rodatadan sonraki sayfa sınırı (0x2000) olmalı");
+        assert_eq!(u64_at(&e, ph + 16), BASE + 0x2000, "veri p_vaddr BASE + 0x2000 olmalı");
+        assert_eq!(u64_at(&e, ph + 32), 8, "veri p_filesz 8 olmalı");
+        assert_eq!(u64_at(&e, ph + 40), 8, "veri p_memsz 8 olmalı");
+        assert_eq!(u64_at(&e, ph + 48), 0x1000, "veri p_align 0x1000 olmalı");
+        assert_eq!(&e[0x2000..0x2008], &veri[..], "ilk değerler dosyada 0x2000 ofsetinde olmalı");
+        assert_eq!(e.len(), 0x2008, "dosya veri segmentinin sonunda bitmeli");
+        assert_eq!(&e[0x120..0x12A], [0xC3; 10], "veri varken metin 0x120 ofsetinde olmalı (64 + 4*56)");
+        assert_eq!(u64_at(&e, phdr(&e, 0) + 32), 0x120 + 10, "metin segmenti dört yuvalık başlıkları kapsamalı");
+        let l = layout_data(10, 4, 8);
+        assert_eq!(l.text_vaddr, BASE + 0x120, "veri varken metin başlıklardan (0x120) sonra başlamalı");
+        assert_eq!(l.rodata_vaddr, BASE + 0x1000, "rodata 0x1000'de olmalı");
+        assert_eq!(l.data_vaddr, BASE + 0x2000, "veri 0x2000'de olmalı");
+        assert_eq!(l.bss_vaddr, BASE + 0x3000, "BSS veri segmentinden sonraki sınırda (0x3000) olmalı");
+    }
+
+    #[test]
+    fn veri_rodata_bos() {
+        // Başlıklar+metin 0x121 → rodata ofseti 0x1000 (boş) → veri 0x1000'de.
+        let e = write_elf_data(&[0xC3], &[], &[7; 8], 0, BASE + 0x120);
+        assert_eq!(u16_at(&e, 56), 2, "rodata boş, veri var: e_phnum 2");
+        let ph = phdr(&e, 1);
+        assert_eq!(u32_at(&e, ph + 4), 6, "ikinci segment veri (R|W) olmalı");
+        assert_eq!(u64_at(&e, ph + 8), 0x1000, "veri p_offset 0x1000 olmalı");
+        assert_eq!(&e[0x1000..0x1008], [7; 8], "ilk değerler 0x1000'de olmalı");
+    }
+
+    #[test]
+    fn veri_ve_bss_birlikte() {
+        let e = write_elf_data(&[0xC3; 10], b"abc\0", &[9; 8], 16, BASE + 0x120);
+        assert_eq!(u16_at(&e, 56), 4, "metin + rodata + veri + BSS: e_phnum 4");
+        let flags: Vec<u32> = (0..4).map(|i| u32_at(&e, phdr(&e, i) + 4)).collect();
+        assert_eq!(flags, [5, 4, 6, 6], "bayraklar [R|X, R, R|W, R|W] olmalı");
+        let veri = phdr(&e, 2);
+        let bss = phdr(&e, 3);
+        assert_eq!(u64_at(&e, veri + 16), BASE + 0x2000, "veri 0x2000'de olmalı");
+        assert_eq!(u64_at(&e, veri + 32), 8, "veri p_filesz 8 olmalı");
+        assert_eq!(u64_at(&e, bss + 8), 0x3000, "BSS p_offset 0x3000 olmalı");
+        assert_eq!(u64_at(&e, bss + 16), BASE + 0x3000, "BSS veri segmentinden sonra 0x3000'de olmalı");
+        assert_eq!(u64_at(&e, bss + 32), 0, "BSS p_filesz 0 olmalı");
+        assert_eq!(u64_at(&e, bss + 40), 16, "BSS p_memsz 16 olmalı");
+        assert_eq!(e.len(), 0x2008, "BSS dosyada yer tutmamalı");
+    }
+
+    #[test]
+    fn wx_korunur() {
+        let e = write_elf_data(&[0xC3; 10], b"abc\0", &[1; 8], 16, BASE + 0x120);
+        for i in 0..u16_at(&e, 56) as usize {
+            let f = u32_at(&e, phdr(&e, i) + 4);
+            assert!(!(f & 2 != 0 && f & 1 != 0), "segment {i} hem yazılabilir hem çalıştırılabilir (W^X ihlali)");
+        }
     }
 
     /// ELF'i geçici dizine yazıp çalıştırır, çıkış kodunu döndürür.

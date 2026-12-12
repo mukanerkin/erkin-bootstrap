@@ -52,7 +52,7 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
             return Err(diag::duplicate_name(&s.name, s.span));
         }
         g.statics.insert(&s.name, statics.len());
-        statics.push(Static { name: s.name.clone(), size });
+        statics.push(Static { name: s.name.clone(), size, init: None });
     }
     for (id, f) in prog.functions.iter().enumerate() {
         if g.defined(&f.name) {
@@ -897,7 +897,7 @@ fn main() {
     fn static_okuma_adres() {
         let m = lower_src("static b[8]
 fn main() { return b }").unwrap();
-        assert_eq!(m.statics, vec![Static { name: "b".into(), size: 8 }]);
+        assert_eq!(m.statics, vec![Static { name: "b".into(), size: 8, init: None }]);
         assert_eq!(m.functions[0].body, vec![Inst::AddrStatic(0), Inst::Return]);
     }
 
