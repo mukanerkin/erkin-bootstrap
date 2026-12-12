@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M4-2)
+# Erkin dil tanımı (M4-3)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -49,12 +49,14 @@ reddedilir:
 | `e.ad` | ifade; atama hedefi `e.ad = v` | E0053 (`.` alan erişimi) |
 | `e[i]` | ifade; atama hedefi `e[i] = v` | E0053 (`[]` indeks) |
 | `e as T` | ifade | E0053 (`as` dönüşümü) |
+| `&ad.f`, `&ad[i]`, `&ad.f[i].g` | ifade: alan/eleman adresi (M4-3) | E0053 (`&` alan/indeks adresi) |
 | `a / b`, `a % b` | ikili işleç | E0006 |
 | üst seviye kontrat kelimesi (`sabit X = 1`) | dosya düzeyi; kontratın `parse` kancası okur | E0054 (kelime ve kontrat) |
 
 Tür ifadesi: `T := ad | *T | [T; N]` (N tamsayı literali). Yeni belirteçler `:`, `->`, `;` (yalnız `[T; N]`
 içinde), `.`, `[`, `]`. İpuçları *config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?* der.
-`a.f(…)` (yöntem çağrısı) çekirdekte yoktur (E0006). Kontrat dosyasında `meta.x(…)`/`base.x(…)` eskisi gibidir;
+`&` bir ad ya da adla başlayan alan/indeks zinciri alır (`&a.b[2]`); zincirin anlamını kontrat verir, yalnız adlı
+`&x` çekirdekte anlamlıdır. `a.f(…)` (yöntem çağrısı) çekirdekte yoktur (E0006). Kontrat dosyasında `meta.x(…)`/`base.x(…)` eskisi gibidir;
 `0..10` aralığı (for kontratı) `.` alan erişimi sayılmaz.
 
 ### İfadeler ve öncelik
@@ -74,7 +76,7 @@ Tamsayı (ondalık, `0x…`, `0b…`; u64 sınırı), dize (`"…"`; kaçışlar
 | 8 | `+ -` | |
 | 9 | `* / %` | `/ %` yalnız okunur (yukarıda) |
 | 10 | `e as T` | soldan, tekrarlanabilir: `-x as u32` = `(-x) as u32` |
-| 11 | tekli `-` `~` `&ad` | |
+| 11 | tekli `-` `~` `&ad` | `&ad.f`, `&ad[i]`: bütün zincirin adresi |
 | 12 | sonek `e.ad` `e[i]` | en sıkı |
 
 Aynı seviyede soldan birleşir. Bu C'den farklıdır: bit işleçleri karşılaştırmadan sıkıdır, bu yüzden
@@ -211,7 +213,7 @@ contract div {
 | `if` | `if` | 0: koşul, 1: `block`, 2: `block` (else varsa) | — |
 | `label` · `goto` | | — | ad |
 | `raw` | `raw` | — (opak) | — |
-| `int` · `str` · `name` · `addr` | | — | sayı / — / ad / ad |
+| `int` · `str` · `name` · `addr` | | — (`&ad.f`/`&ad[i]`: `addr` adsız, 0: zincir) | sayı / — / ad / ad |
 | `call` | çağrı | argümanlar | ad |
 | `unary` · `binary` | | 0 (,1): işlenenler | işleç (`-` `~` / `+` … `/` `%`) |
 | `field` | `e.ad` | 0: taban | ad = alan |
@@ -264,8 +266,10 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | Grup | Çağrı | Döndürür |
 |---|---|---|
 | okuma | `parse_expr(cur)` `parse_block(cur)` `parse_ident(cur)` | ifade · blok · ad |
-| | `expect_word(cur, "in")` `expect_symbol(cur, "..")` | 0 (uymazsa E0005, kullanıcının kaynağında) |
+| | `expect_word(cur, "in")` `expect_symbol(cur, "..")` | 0 (uymazsa E0005, kullanıcının kaynağında). Semboller: işleçler, `=`, `{ } ( ) [ ] ,` (M4-3) |
 | | `peek_word(cur, "else")` | 1/0, tüketmez |
+| okuma (M4-3) | `peek_symbol(cur, "}")` | 1/0, tüketmez; `expect_symbol` ile aynı küme |
+| | `skip_newlines(cur)` | 0; satır sonlarını atlar (çok satırlı gövdeler) |
 | bağlam | `declared(ad)` | 1/0: ad, açılmakta olan fonksiyonda daha önce parametre ya da `let` olarak (genişletmeden dönenler dahil) bildirildi mi |
 | kurma | `int(v)` `name(ad)` `binary("<", a, b)` `call("f", liste)` | ifade |
 | | `let(ad, e)` `assign(ad, e)` `expr_stmt(e)` `label(l)` `goto(l)` `if_not_goto(e, l)` `return(e)` | deyim |
@@ -283,6 +287,7 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | | `parent(h)` (M4-1b) | üst düğüm; kök, henüz yerleştirilmemiş öğe ve `parent(0)` 0 |
 | sayı kodları (M4-1b) | `kind(h)` `kind_code("ad")` | düğüm türü kodu (aşağıda); `kind(0)` 0, düğüm olmayan tutamaç E0050, bilinmeyen ad E0045 |
 | | `op(h)` `op_code("+")` | işleç kodu (aşağıda); `unary`/`binary` dışı E0050, bilinmeyen işleç E0045 |
+| ad (M4-3) | `name_text(h, adr, max)` | adlı öğenin (ad, etiket, ad ifadesi, adlı düğüm) metnini `adr`'ye NUL ile yazar, `max − 1` baytta keser; yazılan uzunluk. Adsız öğe E0050, geçersiz adres E0045. Her kancada çalışır |
 | tablo (M4-1b) | `map_keys(m)` | anahtarların `list`'i, **ekleme sırasıyla**; tamsayı anahtar sayı, metin anahtar `name` tutamacı olarak; var olan anahtara `map_set` sırayı değiştirmez |
 
 "Yalnız `program`" satırındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045. Sayı kodu işlevleri ve
@@ -327,21 +332,22 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
   üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
   yani art arda iki `for i` döngüsü yazılabilir.
 
-- `contracts/types.erkin` (M4-2): tamsayı türleri; aşağıda **`types` kontratı**.
+- `contracts/types.erkin` (M4-2, M4-3): tamsayı türleri, yapılar, diziler, işaretçiler; aşağıda **`types` kontratı**.
 
 Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez; hiçbir şeyi değiştirmeyen bir `program` kancası da
 (bkz. `bayt_ozdes_m4`) (aynı program `contracts = []` ve `contracts = [while, for]`
 ile bayt bayt aynı ikiliyi üretir).
 
-### `types` kontratı (M4-2)
+### `types` kontratı (M4-2, M4-3)
 
-`contracts = [types]` tür işaretlerini (`: T`, `-> T`, `e as T`) ve `/` `%`'yi anlamlandırır; türlü programı
+`contracts = [types]` tür işaretlerini (`: T`, `-> T`, `e as T`), `/` `%`'yi, `struct` bildirimini, `e.f`, `e[i]` ve
+`&e.f`/`&e[i]`'yi anlamlandırır; türlü programı
 türsüz çekirdeğe çevirir ve işaretleri siler. Tamamen Erkin ile, `program` kancasında yazılmıştır
 (`uses [while, for]`). Tür işareti olmayan bir `@metal` program `contracts = []` ve `[types]` ile bayt bayt aynı
 ikiliyi verir.
 
-**Türler:** `u8 u16 u32 u64 i8 i16 i32 i64 word`. `word` türü yazılmamış her şeydir (64 bit, işaretsiz davranır).
-İşaretçi `*T`, dizi `[T; N]` ve bilinmeyen adlar teşhistir (işaretçi ve dizi M4-3'te).
+**Türler:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, işaretçi `*T`, dizi `[T; N]` (N > 0) ve `struct` adları. `word`
+türü yazılmamış her şeydir (64 bit, işaretsiz davranır). `T` her tür olabilir. Bilinmeyen ad teşhistir.
 
 **Kanonik biçim:** her türlü değer 64 bitte tutulur; işaretsizler sıfırla, işaretliler işaretle genişletilmiş.
 
@@ -381,9 +387,49 @@ sayılır: `-1 as u8` → 255), hedef dar işaretsizse `& maske`, dar işaretliy
 `let z: u8 = -1` teşhis; `0xFFFFFFFF` `u32`'ye sığar, `i32`'ye sığmaz.
 
 **Yerleşiklerin türleri:** `load8/16/32/64 → u8/u16/u32/u64`; `syscall → i64`; `argc → u64`; `argv → word`;
-`len → u64`; `udiv urem sdiv srem sar slt sle → word`; `&x` ve dize → `word`. Yerleşiklerin argümanları her
-tamsayıyı alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). Türsüz `let x = e`, `e`'nin türünü alır;
+`len → u64`; `udiv urem sdiv srem sar slt sle → word`; dize literali ve `argv → *u8` (M4-3; `*u8 → word` örtük
+olduğundan `load8("..")` bozulmaz). Yerleşiklerin argümanları her tamsayıyı ve işaretçiyi alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). Türsüz `let x = e`, `e`'nin türünü alır;
 `let ad[N]` `word`'dür.
+
+**Yapılar (M4-3):**
+
+```
+struct IndexHeader {
+    magic: u32,
+    version: u32
+    count: u32
+}
+```
+
+Yalnız üst seviyede. Alanlar `,` ya da satır sonuyla ayrılır, son ayırıcı isteğe bağlıdır. Yapılar birbirini
+tanımdan önce anabilir; kendini değerle içeremez (`*Ad` olur). Kontratın `parse` kancası bildirimi
+`[ad, [[alan, tür], …]]` biçimine okur, `program` kancası yerleşimi hesaplayıp bildirimi siler.
+
+**Yerleşim (C kuralı):** tamsayının boyutu hizasıdır (1/2/4/8); `*T` 8/8; `[T; N]` boyutu N × boyut(T), hizası
+hiza(T). Her alan kendi hizasına yuvarlanır; yapının hizası en büyük alan hizası, boyutu bunun katı. Örnek:
+`struct S { a: u8, b: u32, c: u16 }` → a@0, b@4, c@8, boyut 12.
+
+**Yer:**
+- `let h: H` (değersiz, H yapı ya da dizi) → `let h[boyut]`: yığında sıfırlı tampon, `h`'nin değeri adresidir.
+- Değersiz skaler `let x: u32` → `let x = 0`.
+- `static h: H` → `static h[boyut]`. Türlü skaler `static s: u32` → `static s[8]`; okuma `loadN(s)` (işaretlide
+  işaretle genişletme), atama `s = v` → `storeN(s, v)`.
+
+**Erişim:**
+- `e.f`: `e` yapı (yerel, static, iç içe alan) ya da yapıya işaretçi (otomatik). Adres = taban + ofset.
+- `e[i]`: `e` dizi, `*T` ya da `*[T; N]` (eleman indekslenir: `pa[i]` ile `a[i]` aynı adres). Adres =
+  taban + i × boyut(eleman); `i` her tamsayı; sınır denetimi yok.
+- Sonuç skalerse okumada `loadN` (u8/u16/u32 sıfırla, i8/i16/i32 işaretle genişletilir), atamada (`e.f = v`,
+  `e[i] = v`) `storeN` kullanılır; yapı ya da diziyse sonuç adresin kendisidir (zincir: `a.b[3].c`).
+- `&h` (yapı/dizi yerel ya da static, türlü skaler static) → `*H`, adın kendisine çevrilir. `&x` (skaler yerel
+  ya da parametre) → `*T`. `&e.f`, `&e[i]` → alan/eleman işaretçisi.
+
+**İşaretçiler:**
+- Örtük: `*[T; N] → *T`; her işaretçi → `word`; literal `0` → her işaretçi (başka literal ve karşılaştırma
+  sonucu dönüşmez); `@metal`'de `word → *T`.
+- `p + n`, `p - n` (n tamsayı) n × boyut(T) ilerler (`*[T; N]`'de bütün dizi). `== != < <= > >=` aynı türden iki
+  işaretçi arasında (işaretsiz). Başka aritmetik (`n + p`, `p - q`, `p * 2`, kaydırma, tekli işleç) teşhis.
+- `as`: işaretçi ↔ işaretçi, işaretçi ↔ tamsayı/`word`; dar hedefte kırpılır.
 
 **Katmanlar** (`meta.layer()`, dosyanın `@katman`'ı):
 
@@ -391,6 +437,7 @@ tamsayıyı alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). 
 |---|---|---|
 | parametre ve dönüş türü | isteğe bağlı (yazılmazsa `word`) | **her** `fn`'de zorunlu (`fn main() -> u64` dahil) |
 | `word → T` | örtük (dar türe kırpılır) | `as` ister |
+| işaretçi aritmetiği (`p + n`), tamsayı ↔ işaretçi `as` | serbest | `@sys` serbest; `@app`, `@script` yasak (`p[i]` serbest) |
 
 **Teşhisler** (hepsi E0045, *"`types` kontratı: …"*):
 
@@ -401,15 +448,33 @@ tamsayıyı alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). 
 | sığmayan literal | literal ya da `-literal` | *"`256` literali `u8` türüne sığmıyor"* |
 | `@sys`+'ta türsüz parametre | parametre adı | *"`a` parametresinin türü yazılmalı …"* |
 | `@sys`+'ta türsüz dönüş | fonksiyon | *"`f` fonksiyonunun dönüş türü yazılmalı …"* (dönüş, parametrelerden önce denetlenir) |
-| bilinmeyen tür adı | tür işareti | *"bilinmeyen tür adı `u33` …"*; işaretçi/dizi: *"`*u8` türü henüz yok …"* |
-| türlü `static`, değersiz türlü `let` | tanım | *"`x`: değersiz türlü `let` M4-3'te gelecek …"* |
+| bilinmeyen tür adı | tür adı (`*u33`'te `u33`) | *"bilinmeyen tür adı `u33` …"* |
+| bilinmeyen alan | `field` düğümü | *"`yok` alanı `H` yapısında yok"* |
+| alan erişimi yapı olmayan değerde | `field` düğümü | *"`.f` alan erişimi yapı olmayan değerde: türü `u32` …"* |
+| indeks dizi/işaretçi olmayan değerde | `index` düğümü | *"indeks dizi ya da işaretçi olmayan değerde: türü `u32`"* |
+| indeks tamsayı değil | indeks ifadesi | *"indeks tamsayı olmalı; türü `*u8`"* |
+| aynı alan iki kez / boş yapı / yapı adı tekrarı (ya da yerleşik tür adı) | bildirim (`struct` kelimesi) | adı anar |
+| kendini değerle içeren yapı | bildirim | *"`S` yapısı kendini değerle içeriyor …; alanı işaretçi yap: `*S`"* |
+| `struct` içinde `fn` | bildirim | *"`struct` içinde metot yok …"* |
+| `[T; 0]` | tür işareti | *"dizi uzunluğu sıfırdan büyük olmalı"* |
+| yapı/dizi kopyalama, değerle argüman (türsüz parametre ve yerleşik dahil) | değer ifadesi | *"`S` değeri kopyalanamaz ve değerle geçirilemez; işaretçi kullan (`&ad`, `*S`)"* |
+| yapı/dizi parametre / dönüş türü | parametre / fonksiyon | *"`s` parametresi `S` değeriyle geçirilemez …; işaretçi kullan: `s: *S`"* |
+| yapı/diziyle aritmetik, karşılaştırma; yapı/dizi `as` | ikili / `cast` düğümü | türü anar, işaretçi önerir |
+| işaretçiyle izinsiz işlem (`p * 2`, `n + p`, `p - q`, kaydırma) | ikili düğüm | *"… işaretçide yalnız `p + n`, `p - n` ve aynı türden karşılaştırma var"* |
+| `@app`/`@script`'te işaretçi aritmetiği | ikili düğüm | *"işaretçi aritmetiği `@app` ve `@script` katmanında yasak; `p[i]` indeksini kullan"* |
+| `@app`/`@script`'te tamsayı ↔ işaretçi `as` | `cast` düğümü | *"tamsayı ↔ işaretçi `as` dönüşümü `@app` ve `@script` katmanında yasak"* |
+| uyumsuz işaretçiler | değer ifadesi | *"`*[u32; 4]` değeri `*u8` türüne örtük dönüşmez; `as *u8` yaz"* |
 
-M4-2'de **yok** (M4-3): türlü `static s: u64` ve değersiz `let x: u32` kontratın kendi teşhisiyle reddedilir
-(E0045, konum tanımın kendisi, mesaj adı ve "M4-3"ü anar: *"`s`: türlü `static` M4-3'te gelecek …"*);
-`e.ad`, `e[i]`, `struct` çekirdeğe kalır (E0053).
+Tür adları mesajlarda yazıldığı gibi görünür: `*u8`, `[u32; 64]`, `*[u8; 4]`, `IndexHeader`.
 
-**Hız:** takımın en büyük programında (`tests/m42/donusum`, 49 satır) kanca 40 268 adım koşar; `uncle check`
-debug'da ≈24 ms, release'te ≈7 ms (süreç başlatma dahil).
+M4'te **yok** (teşhis): bütün yapıyı/diziyi atama ya da kopyalama, yapı/diziyi değerle parametre ya da dönüş
+olarak geçirme, yapı/diziyle aritmetik, `struct` içinde metot, ilk değerli `static` (çekirdek `= değer` okumaz).
+
+
+
+**Hız:** `tests/m43/sha256` (207 satır, `contracts = [types, while, for]`) üzerinde kanca 266 373 adım koşar;
+`uncle check` debug'da ≈65 ms, release'te ≈10 ms (süreç başlatma dahil). `tests/m42/donusum` (49 satır) M4-2'de
+40 268, M4-3'te 57 212 adımdır (bileşik tür denetimleri). `m43` takımı (81 test) debug'da ≈0,7 sn.
 
 ### Açılan kodda hata
 

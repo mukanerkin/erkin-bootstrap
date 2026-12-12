@@ -262,3 +262,38 @@ fn app_isaretci_aritmetigi() {
     let k = kos("@app\nfn f(p: *u32) -> u32 {\n    return p[1]\n}\nfn main() -> u64 {\n    let a: [u32; 2]\n    a[1] = 7\n    return f(&a) as u64\n}\n");
     assert_eq!(k, 7, "@app'te p[i] serbest olmalı");
 }
+
+// ── Görev 3: Görev 2'nin "test edilmedi" dediği dört durum ──
+
+#[test]
+fn skaler_static_adresi() {
+    // `&s` (türlü skaler static) → `*u32`; adın kendisi adrestir, okuma/yazma aynı belleği görür.
+    let k = kos("@sys\nstatic s: u32\nfn main() -> u64 {\n    let p: *u32 = &s\n    p[0] = 41\n    s = s + 1\n    return p[0] as u64\n}\n");
+    assert_eq!(k, 42, "&s ile yazılan değer s ile okunmalı, s'ye yazılan p ile");
+}
+
+#[test]
+fn yapi_donen_fonksiyon_teshis() {
+    let e = teshis("@sys\nstruct S { a: u8 }\nfn f() -> S {\n    return 0\n}\nfn main() -> u64 {\n    return 0\n}\n");
+    assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
+    assert!(e.contains("`f`") && e.contains("`S`") && e.contains("işaretçi"), "mesaj fonksiyonu, türü ve işaretçi önerisini anmalı: {e}");
+    assert!(e.contains("tur.erkin:3:1\n"), "konum fonksiyon olmalı: {e}");
+}
+
+#[test]
+fn yapi_ile_karsilastirma_teshis() {
+    let e = teshis("@sys\nstruct S { a: u8 }\nfn main() -> u64 {\n    let h: S\n    if h == 0 {\n        return 1\n    }\n    return 0\n}\n");
+    assert!(e.contains("`S`") && e.contains("işaretçi"), "mesaj yapı adını ve işaretçi önerisini anmalı: {e}");
+    assert!(e.contains("tur.erkin:5:8\n"), "konum ikili düğüm olmalı: {e}");
+    let e = teshis("@sys\nfn main() -> u64 {\n    let a: [u8; 4]\n    let x = a + 1\n    return 0\n}\n");
+    assert!(e.contains("`[u8; 4]`"), "mesaj dizi türünü yazıldığı gibi anmalı: {e}");
+    assert!(e.contains("tur.erkin:4:13\n"), "konum ikili düğüm olmalı: {e}");
+}
+
+#[test]
+fn yapiyi_word_parametreye_gecirme_teshis() {
+    // Türsüz (`word`) parametre de yapıyı değerle alamaz: işaretçi önerilir, konum argüman.
+    let e = teshis("@metal\nstruct S { a: u8 }\nfn g(x) {\n    return x\n}\nfn main() {\n    let h: S\n    return g(h)\n}\n");
+    assert!(e.contains("`S`") && e.contains("işaretçi"), "mesaj yapı adını ve işaretçi önerisini anmalı: {e}");
+    assert!(e.contains("tur.erkin:8:14\n"), "konum argüman olmalı: {e}");
+}
