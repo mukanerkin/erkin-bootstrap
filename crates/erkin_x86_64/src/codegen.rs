@@ -4,7 +4,7 @@
 //! `add rsp, 8*n` ile temizler, dönüş değeri `rax`'tadır. Parametre `i`
 //! (n parametre) `[rbp + 16 + 8*(n-1-i)]`, yerel `j` `[rbp - 8*(j+1)]` adresindedir.
 
-use crate::elf::{layout, write_elf};
+use crate::elf::{layout_data, write_elf_data};
 use crate::encode::{Asm, Cond, Reg};
 use erkin_core::ir::{BinOp, Function, Inst, Module};
 
@@ -31,8 +31,10 @@ fn emit_start(a: &mut Asm, save_rsp: bool) -> (usize, Option<usize>) {
     (at, slot)
 }
 
-/// BSS yamaları: (disp32 konumu, BSS içi ofset).
+/// Static yamaları: (disp32 konumu, segment içi ofset). Ofsetin en üst biti
+/// (`DATA_BIT`) hedefin veri segmenti olduğunu, değilse BSS olduğunu belirtir.
 type BssPatches = Vec<(usize, u64)>;
+const DATA_BIT: u64 = 1 << 63;
 
 /// Bir fonksiyonu yayar. Çağrı, dize ve BSS yamaları dışarıda çözülür;
 /// etiket atlamaları fonksiyon sonunda burada yamalanır.
@@ -235,12 +237,26 @@ fn emit_bin(a: &mut Asm, op: BinOp) {
 
 /// Modülü çalıştırılabilir ELF64 baytlarına çevirir.
 pub fn compile(module: &Module) -> Vec<u8> {
-    // BSS düzeni: static'ler sırayla, 8'e hizalı; `uses_args` ise en sonda 8 baytlık yuva.
+    // Düzen: ilk değerli static'ler veri segmentinde, ilk değersizler BSS'te;
+    // her biri tanım sırasıyla, 8'e hizalı. `uses_args` ise BSS sonunda 8 baytlık yuva.
     let mut static_offsets = Vec::new();
     let mut bss_len = 0u64;
+    let mut data = Vec::new();
     for s in &module.statics {
-        static_offsets.push(bss_len);
-        bss_len += s.size.div_ceil(8) * 8;
+        let rounded = s.size.div_ceil(8) * 8;
+        match &s.init {
+            Some(init) => {
+                assert!(init.len() as u64 <= s.size, "ilk değer static boyunu aşıyor (lower bunu önceden yakalamalı)");
+                static_offsets.push(DATA_BIT | data.len() as u64);
+                let at = data.len();
+                data.resize(at + rounded as usize, 0);
+                data[at..at + init.len()].copy_from_slice(init);
+            }
+            None => {
+                static_offsets.push(bss_len);
+                bss_len += rounded;
+            }
+        }
     }
     let args_slot = bss_len;
     if module.uses_args {
@@ -274,7 +290,7 @@ pub fn compile(module: &Module) -> Vec<u8> {
         rodata.extend_from_slice(s);
         rodata.push(0);
     }
-    let lay = layout(a.code.len(), rodata.len());
+    let lay = layout_data(a.code.len(), rodata.len(), data.len());
     for (at, id) in strs {
         let target = lay.rodata_vaddr + offsets[id] as u64;
         let next = lay.text_vaddr + at as u64 + 4;
@@ -282,12 +298,12 @@ pub fn compile(module: &Module) -> Vec<u8> {
         a.code[at..at + 4].copy_from_slice(&disp.to_le_bytes());
     }
     for (at, off) in bss {
-        let target = lay.bss_vaddr + off;
+        let target = if off & DATA_BIT != 0 { lay.data_vaddr + (off & !DATA_BIT) } else { lay.bss_vaddr + off };
         let next = lay.text_vaddr + at as u64 + 4;
         let disp = (target as i64 - next as i64) as i32;
         a.code[at..at + 4].copy_from_slice(&disp.to_le_bytes());
     }
-    write_elf(&a.code, &rodata, bss_len, lay.text_vaddr)
+    write_elf_data(&a.code, &rodata, &data, bss_len, lay.text_vaddr)
 }
 
 #[cfg(test)]
@@ -391,7 +407,7 @@ mod tests {
         Module {
             functions: vec![Function { name: "main".into(), params: 0, locals, labels, body }],
             strings: vec![],
-            statics: statics.into_iter().enumerate().map(|(i, size)| Static { name: format!("s{i}"), size }).collect(),
+            statics: statics.into_iter().enumerate().map(|(i, size)| Static { name: format!("s{i}"), size, init: None }).collect(),
             main: 0,
             uses_args,
         }
@@ -633,6 +649,93 @@ mod tests {
         assert_eq!(u16::from_le_bytes(elf[56..58].try_into().unwrap()), 1, "static ve dize yoksa yalnız metin segmenti olmalı (sıfır boyutlu rodata yazılmaz)");
     }
 
+
+    // ---- M5 Görev 2: ilk değerli static ----
+
+    fn ilk_degerli(size: u64, init: Vec<u8>) -> Static {
+        Static { name: "t".into(), size, init: Some(init) }
+    }
+
+    fn u16_at(b: &[u8], o: usize) -> u16 {
+        u16::from_le_bytes(b[o..o + 2].try_into().unwrap())
+    }
+    fn u64_at(b: &[u8], o: usize) -> u64 {
+        u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+    }
+
+    #[test]
+    fn ilk_degersiz_static_duzeni_ayni() {
+        // Metin küçük, rodata boş → BSS 0x401000; giriş 0x4000E8; iki segment; dosya 0x1000 uzunlukta.
+        let m = modul(vec![Inst::AddrStatic(0), Inst::Load(Width::W8), Inst::Return], 0, 0, vec![8], false);
+        let elf = compile(&m);
+        assert_eq!(u64_at(&elf, 24), 0x4000E8, "ilk değersiz static'te giriş 0x4000E8 kalmalı");
+        assert_eq!(u16_at(&elf, 56), 2, "metin + BSS: e_phnum 2");
+        assert_eq!(u64_at(&elf, 64 + 56 + 16), 0x401000, "BSS 0x401000'de kalmalı");
+        assert_eq!(u64_at(&elf, 64 + 56 + 32), 0, "BSS dosyada yer tutmamalı");
+        assert_eq!(elf.len(), 0x1000, "dosya bugünkü gibi rodata ofsetine (0x1000) kadar doldurulmalı");
+    }
+
+    #[test]
+    fn ilk_deger_okunur_x86() {
+        let mut m = tek_main(
+            vec![Inst::AddrStatic(0), Inst::PushInt(7), Inst::Bin(BinOp::Add), Inst::Load(Width::W8), Inst::Return],
+            0,
+            0,
+        );
+        m.statics = vec![ilk_degerli(8, (1..=8).collect())];
+        let elf = compile(&m);
+        assert_eq!(u64_at(&elf, 24), 0x400120, "veri segmenti varken giriş 0x400120 (64 + 4*56) olmalı");
+        assert_eq!(calistir(&elf).1, 8, "load8(t + 7) ilk değer 8'i okumalı");
+    }
+
+    #[test]
+    fn ilk_deger_yazilabilir_x86() {
+        let mut m = tek_main(
+            vec![
+                Inst::AddrStatic(0), Inst::PushInt(9), Inst::Store(Width::W8),
+                Inst::AddrStatic(0), Inst::Load(Width::W8), Inst::Return,
+            ],
+            0,
+            0,
+        );
+        m.statics = vec![ilk_degerli(8, (1..=8).collect())];
+        assert_eq!(calistir(&compile(&m)).1, 9, "ilk değerli static'e yazılabilmeli");
+    }
+
+    #[test]
+    fn ilk_deger_eksik_baytlar_sifir_x86() {
+        // size 16, init [5] → t[0] = 5, t[15] = 0; çıkış 5 + 0.
+        let mut m = tek_main(
+            vec![
+                Inst::AddrStatic(0), Inst::Load(Width::W8),
+                Inst::AddrStatic(0), Inst::PushInt(15), Inst::Bin(BinOp::Add), Inst::Load(Width::W8),
+                Inst::Bin(BinOp::Add), Inst::Return,
+            ],
+            0,
+            0,
+        );
+        m.statics = vec![ilk_degerli(16, vec![5])];
+        assert_eq!(calistir(&compile(&m)).1, 5, "ilk değerin kalan baytları sıfır olmalı");
+    }
+
+    #[test]
+    fn ilk_degerli_ve_bss_ve_argc_x86() {
+        // s0 BSS (8), t ilk değerli (3 → 8'e yuvarlanır), u ilk değerli; argc yuvası BSS'te.
+        // s0 = 70; çıkış = s0 + t[2] + u[0] + argc = 70 + 3 + 4 + 1 = 78.
+        let body = vec![
+            Inst::AddrStatic(0), Inst::PushInt(70), Inst::Store(Width::W64),
+            Inst::AddrStatic(0), Inst::Load(Width::W64),
+            Inst::AddrStatic(1), Inst::PushInt(2), Inst::Bin(BinOp::Add), Inst::Load(Width::W8), Inst::Bin(BinOp::Add),
+            Inst::AddrStatic(2), Inst::Load(Width::W8), Inst::Bin(BinOp::Add),
+            Inst::Argc, Inst::Bin(BinOp::Add), Inst::Return,
+        ];
+        let mut m = modul(body, 0, 0, vec![8], true);
+        m.statics.push(ilk_degerli(3, vec![1, 2, 3]));
+        m.statics.push(Static { name: "u".into(), size: 8, init: Some(vec![4]) });
+        let elf = compile(&m);
+        assert_eq!(u16_at(&elf, 56), 3, "metin + veri + BSS (rodata boş): e_phnum 3");
+        assert_eq!(calistir(&elf).1, 78, "static'ler ve argc yuvası çakışmamalı");
+    }
 
     #[test]
     fn let_tampon_calisir() {

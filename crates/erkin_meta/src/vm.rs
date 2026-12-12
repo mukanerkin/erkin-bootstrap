@@ -176,8 +176,14 @@ impl Vm {
         data.resize(align8(data.len()), 0);
         let mut static_addrs = Vec::new();
         for st in &module.statics {
-            static_addrs.push(data.len() as u64);
-            data.resize(data.len() + align8(st.size as usize), 0);
+            let at = data.len();
+            static_addrs.push(at as u64);
+            data.resize(at + align8(st.size as usize), 0);
+            // İlk değerli static: baytlar başa kopyalanır, kalanı sıfır kalır.
+            if let Some(init) = &st.init {
+                assert!(init.len() as u64 <= st.size, "ilk değer static boyunu aşıyor (lower bunu önceden yakalamalı)");
+                data[at..at + init.len()].copy_from_slice(init);
+            }
         }
         let labels = module
             .functions
@@ -386,7 +392,7 @@ mod tests {
         Module {
             functions,
             strings: strings.into_iter().map(|s| s.to_vec()).collect(),
-            statics: statics.into_iter().map(|size| Static { name: "s".into(), size }).collect(),
+            statics: statics.into_iter().map(|size| Static { name: "s".into(), size, init: None }).collect(),
             main: 0,
             uses_args: false,
         }
@@ -504,6 +510,20 @@ mod tests {
         ];
         let m = modul(vec![func("f", 0, 0, 0, body)], vec![], vec![8, 16]);
         assert_eq!(kos(m, 0, &[]).unwrap(), 7, "iki static birbirinin üstüne yazmamalı");
+    }
+
+    #[test]
+    fn ilk_deger_vm() {
+        let body = vec![
+            Inst::AddrStatic(1), Inst::PushInt(7), Inst::Bin(BinOp::Add), Inst::Load(Width::W8),
+            Inst::AddrStatic(1), Inst::PushInt(9), Inst::Bin(BinOp::Add), Inst::Load(Width::W8),
+            Inst::Bin(BinOp::Add),
+            Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::Bin(BinOp::Add), Inst::Return,
+        ];
+        let mut m = modul(vec![func("f", 0, 0, 0, body)], vec![b"x"], vec![8]);
+        m.statics.push(Static { name: "t".into(), size: 16, init: Some((1..=8).collect()) });
+        // t[7] = 8, t[9] = 0 (eksik bayt), s0 = 0 → 8.
+        assert_eq!(kos(m, 0, &[]).unwrap(), 8, "VM ilk değerleri belleğe kopyalamalı, kalanı sıfır");
     }
 
     #[test]

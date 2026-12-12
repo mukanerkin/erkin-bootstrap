@@ -18,11 +18,13 @@ pub struct Module {
     pub uses_args: bool,
 }
 
-/// BSS'te yer alan, sıfırlı `static` alanı.
+/// `static` alanı. `init` yoksa BSS'te sıfırlı durur; varsa ilk değerli veri
+/// segmentindedir (`init.len() <= size`, kalan baytlar sıfır).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Static {
     pub name: String,
     pub size: u64,
+    pub init: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
