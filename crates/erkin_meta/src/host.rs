@@ -321,6 +321,20 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     /// Tablo anahtarı. Dize sabitleri adres olduğundan metin sayılmaz; metin anahtarı
     /// ad (`meta.name`, `parse_ident`, `new_name`) ya da etiket tutamacıyla verilir.
+    /// Adı olan öğenin (ad, etiket, ad ifadesi, adlı düğüm) adı; değilse `None`.
+    fn item_name(&self, h: u64) -> Option<String> {
+        if h & TAG == 0 {
+            return None;
+        }
+        match self.item(h) {
+            Some(Item::Name(n, _))
+            | Some(Item::Label(n))
+            | Some(Item::Expr(Expr::Name(n, _)))
+            | Some(Item::Node(Node { name: Some(n), .. })) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
     fn map_key(&self, f: MetaFn, k: u64) -> Result<MapKey, Diagnostic> {
         if k & TAG == 0 {
             return Ok(MapKey::Int(k));
@@ -492,7 +506,11 @@ impl MetaHost for Host<'_, '_, '_> {
             }
             MetaFn::ListLen => Ok(self.list(f, a[0])?.len() as u64),
             MetaFn::Error => {
-                let msg = self.string(f, a[1], mem, "dize")?;
+                let mut msg = self.string(f, a[1], mem, "dize")?;
+                // `{ad}` yer tutucusu: tutamaç adı olan bir öğeyse onun adıyla değişir.
+                if let Some(ad) = self.item_name(a[0]) {
+                    msg = msg.replace("{ad}", &ad);
+                }
                 let span = self.entry(a[0]).map(|(_, s)| *s).unwrap_or(at);
                 Err(diag::contract_error(self.contract, &msg, Some(span)))
             }
@@ -728,6 +746,19 @@ mod tests {
         assert_eq!(e.code, "E0045", "meta.error E0045 vermeli");
         assert!(e.message.contains("deneme") && e.message.contains("gövde boş olamaz"), "mesaj kontratı ve metni taşımalı: {}", e.message);
         assert_eq!(e.span, Some(AT), "konum tutamacın konumu olmalı");
+    }
+
+    #[test]
+    fn hata_mesajinda_ad_yer_tutucusu() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let ad = mc(MetaFn::Name, vec![s(1)]);
+        let e = kos(&mut h, &["`{ad}` tanımsız; {ad} yine", "sayac"], mc(MetaFn::Error, vec![ad, s(0)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "meta.error E0045 vermeli");
+        assert!(e.message.contains("`sayac` tanımsız; sayac yine"), "{{ad}} her geçişte adla değişmeli: {}", e.message);
+        // Adsız öğede metin olduğu gibi kalır.
+        let e = kos(&mut h, &["`{ad}` adsız"], mc(MetaFn::Error, vec![mc(MetaFn::Int, vec![i(1)]), s(0)])).unwrap_err();
+        assert!(e.message.contains("`{ad}` adsız"), "adsız öğede yer tutucu kalmalı: {}", e.message);
     }
 
     #[test]

@@ -60,6 +60,8 @@ pub struct FnDef {
     pub params: Vec<String>,
     /// `params` ile aynı uzunlukta; işaretsiz parametre `None`.
     pub param_types: Vec<Option<TypeExpr>>,
+    /// `params` ile aynı uzunlukta; her parametre adının konumu.
+    pub param_spans: Vec<Span>,
     /// `-> T`
     pub ret: Option<TypeExpr>,
     pub body: Vec<Stmt>,

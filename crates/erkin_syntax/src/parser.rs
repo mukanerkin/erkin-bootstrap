@@ -434,9 +434,12 @@ impl<'h> Parser<'h> {
         self.expect(Tok::LParen, "`(`")?;
         let mut params = Vec::new();
         let mut param_types = Vec::new();
+        let mut param_spans = Vec::new();
         if *self.peek() != Tok::RParen {
             loop {
-                params.push(self.name("parametre adı")?.0);
+                let (ad, at) = self.name("parametre adı")?;
+                params.push(ad);
+                param_spans.push(at);
                 param_types.push(self.type_mark()?);
                 if *self.peek() == Tok::Comma {
                     self.bump();
@@ -454,7 +457,7 @@ impl<'h> Parser<'h> {
         };
         self.declared = params.clone();
         let body = self.block()?;
-        Ok(FnDef { name, params, param_types, ret, body, span })
+        Ok(FnDef { name, params, param_types, param_spans, ret, body, span })
     }
 
     /// İsteğe bağlı `: T`.
@@ -924,6 +927,14 @@ mod tests {
         let p = parse("fn f(a, b) { return a }").unwrap();
         assert_eq!(p.functions[0].params, vec!["a".to_string(), "b".to_string()]);
         assert!(matches!(&p.functions[0].body[0], Stmt::Return { value: Expr::Name(n, _), .. } if n == "a"));
+    }
+
+    #[test]
+    fn parametre_konumlari() {
+        let p = parse("fn f(a, bc: u8) { return a }").unwrap();
+        let f = &p.functions[0];
+        assert_eq!(f.param_spans, vec![Span { line: 1, col: 6 }, Span { line: 1, col: 9 }], "her parametre kendi adının konumunu taşımalı");
+        assert_eq!(f.param_spans.len(), f.params.len(), "param_spans params ile aynı uzunlukta olmalı");
     }
 
     #[test]
