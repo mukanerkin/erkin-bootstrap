@@ -35,15 +35,15 @@ fn out(o: &Output) -> String {
 
 /// Kütüphane uncle ile gelmez: `erkin-contracts`'tadır ve uncle onu kullanıcı kademesinden
 /// (`$ERKIN_HOME/lib`, `ERKIN_HOME` = `paketler/erkin-contracts`) bulur.
-/// Beş modülün yerinde olduğunu doğrular ve `ERKIN_HOME` olacak dizini döner.
+/// Sınanan beş modülün yerinde olduğunu doğrular ve `ERKIN_HOME` olacak dizini döner.
 fn kutuphane_dizini() -> PathBuf {
     let home = common::paketler();
     let lib = home.join("lib");
-    let sayi = std::fs::read_dir(&lib)
-        .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().extension().and_then(|x| x.to_str()) == Some("erkin"))
-        .count();
-    assert_eq!(sayi, 5, "lib/ altında beş modül bekleniyordu (text, io, args, rand, time)");
+    // Kütüphane büyüdükçe (B2: buf, list, map, mem) sayı değil, bu testin sınadığı beş modülün
+    // varlığı denetlenir.
+    for m in ["text", "io", "args", "rand", "time"] {
+        assert!(lib.join(format!("{m}.erkin")).is_file(), "lib/{m}.erkin bulunamadı");
+    }
     home
 }
 
