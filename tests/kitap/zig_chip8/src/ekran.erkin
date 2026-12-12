@@ -1,0 +1,26 @@
+// 64×32 monokrom ekranı terminale çizer (başvurudaki `ekran.zig`): açık piksel `##`, kapalı iki
+// boşluk, her satırın sonunda `\n`. Bütün kare önce sabit bir tampona yazılır, sonra tek `write`
+// ile basılır (başvurunun 8 KiB'lık arabellekli yazıcısının karşılığı).
+@sys
+use cpu, io
+
+// 32 satır × (64 × 2 + 1) bayt.
+static KARE: [u8; 4128]
+
+pub fn ekran_ciz(c: *Cpu) -> u64 {
+    let k: u64 = 0
+    for y in 0..32 {
+        for x in 0..64 {
+            let ch: u8 = 32                             // ' '
+            if c.ekran[y * 64 + x] != 0 {
+                ch = 35                                 // '#'
+            }
+            KARE[k] = ch
+            KARE[k + 1] = ch
+            k = k + 2
+        }
+        KARE[k] = 10                                    // '\n'
+        k = k + 1
+    }
+    return print_n(&KARE, k)
+}
