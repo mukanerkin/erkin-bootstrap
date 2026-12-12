@@ -1,6 +1,20 @@
 # M5 — Thomas hazırlığı: çok dosyalı projeler ve ilk değerli tablolar — tasarım
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12)
+Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **M5 tamam** (2026-12-12)
+
+> **Durum (M5 tamam).** Bitiş ölçütü karşılandı (`80fc061`):
+> 1. `tests/m5/sha256_bolunmus` üç dosyada (`ozet` `@sys` + `pub static K: [u32; 64]` ilk değerli,
+>    `onaltilik`, giriş) tek dosyalı M4 sürümüyle aynı üç özeti basar, 0 ile çıkar; RW veri segmenti
+>    çalıştırılamaz (W^X), giriş 0x400120.
+> 2. `tests/m5/uc_dosya`: aynı adlı özel `fn`/`static` üç dosyada çakışmaz; `@metal` + `@sys` bir arada.
+> 3. Görünürlük hataları (E0055–E0064 ve yapılar için `use` denetimi) kod, dosya yolu ve konumla.
+> 4. M1–M4'ün 26 projesi bayt bayt aynı ikiliyi üretir; 767 test, 5 stres turu yeşil.
+>
+> **Tasarımdan sapmalar (ana oturum kararı):** bildirim (`Decl`) adları yeniden adlandırılmaz,
+> yapı görünürlüğünü `types` çözer; altı yeni meta API (`layer_of`, `static_data`, `file_of`,
+> `is_pub`, `file_text`, `uses_file`) yalnız `program` kancasında.
+> **Açık soru (Thomas tasarım turuna):** ilk değer listesi tek satırda olmak zorunda (satır sonu
+> deyimi bitirir); çok satırlı liste bir sözdizimi kararıdır.
 
 Üst belgeler: [uncle-design/](uncle-design/README.md) (§5 çekirdek dil, §6 uncle, §8 yol haritası),
 [m4-turler.md](m4-turler.md). Çelişirse üst belge kazanır; çelişki buraya yazılır.
