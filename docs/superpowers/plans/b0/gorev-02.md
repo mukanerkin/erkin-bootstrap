@@ -9,11 +9,12 @@
   - `to:`/`as:` tek token (`to:out`); değer boşsa ya da iki kez verilirse hata. `check`'te `to:`/`as:` hata (bugünkü gibi).
   - `with`'ten sonra öğeler `and` kelimesi ya da `,` ile ayrılır (`target:vm,` gibi token sonundaki virgül de ayırıcıdır). İlk öğeden önce ya da son öğeden sonra ayırıcı, art arda iki öğe arasında ayırıcı eksikliği hata.
   - Anahtarlar: `layer`, `target`, `profile`, `contracts`, `args`. Bilinmeyen anahtar ya da tekrar: hata (mevcut E0021 kurucusu ya da CLI hata metni; yeni teşhis kodu gerekmez, gerekiyorsa ana oturuma sor). Bu görevde değer denetimi bugünküyle aynı: `layer` geçerli katman; `target`/`profile` config'in kabul ettiği değerler (`vm` Görev 3'te eklenir; bu görevde `target:vm` bugünkü gibi E0021); `contracts:"a b"` config'teki listenin yerine geçer (`profil < config < komut`); boş `contracts:""` boş liste.
-  - Çok parçalı değer kabuğun tırnağıyla tek token gelir (`args:a b c`); uncle boşluklardan böler. Boş `args:""` → argümansız.
+  - Çok parçalı değer kabuğun tırnağıyla tek token gelir; uncle **virgüllerden** böler, öğelerin baş/son boşluğunu kırpar (`args:"input:girdi.txt, repeat:5"` → iki öğe; `contracts:"while, for"`). Boş öğe hata; `args:""` argümansız. Öğe içinde virgül olamaz (bilinen sınır).
+  - `args` öğeleri programa **olduğu gibi**, her biri bir argv girdisi olarak geçer (`argv(1)` = `input:girdi.txt`); uncle adları çözmez. İsimsiz öğe de olur.
   - `args` yalnız `run`'da; `argv(0)` ikilinin yolu (bugünkü gibi), ardından `args` sırayla. `compile`/`check`'te `args` hata.
   - **Eski biçim kaldırılır:** `to out`, `as ad`, `with -layer:sys` artık hata ve ipucu verir (ör. *"`to:out` biçimini kullan"*). Bütün mevcut testler ve belgeler yeni biçime çevrilir; yardım metni güncellenir.
 - `uncle test` başlıkları (mevcut `beklenen-cikis`, `beklenen-stdout` yanında, aynı kaçışlarla):
-  - `// argumanlar: a b c` → boşlukla bölünür (kaçış çözüldükten sonra boşluk ayırır; `\x20` gerekmez, tek argümanda boşluk desteklenmez — raporda belirt).
+  - `// argumanlar: input:girdi.txt, repeat:5` → `args` ile aynı kural (virgülle bölünür, kırpılır, öğeler olduğu gibi argv'ye).
   - `// girdi: …` → stdin'e yazılır; yoksa stdin boş kalır (bugün de `Command::output()` stdin'i miras vermez; bu davranış korunur ve testle sabitlenir).
   - `// hedef: x86_64-linux-elf` ya da `vm` → testin koşacağı hedef(ler)i sınırlar. Bu görevde yalnız makine kodu koşar: `hedef: vm` olan test bu görevde **koşmaz ve raporda "vm hedefi Görev 3'te" diye listelenir** (sessizce geçmez). Başka değer: test başarısız, mesaj başlığı anar.
   - Aynı başlık iki kez: test başarısız, mesaj başlığı anar.
@@ -22,13 +23,13 @@
 - [ ] **Adım 1: Başarısız testleri yaz**
 
 ```rust
-#[test] fn yeni_bicim_ayristirilir()     // cli birim: `run . to:out as:x with target:x86_64-linux-elf and layer:sys, args:"a b"` → alanlar doğru
+#[test] fn yeni_bicim_ayristirilir()     // cli birim: `run . to:out as:x with target:x86_64-linux-elf and layer:sys, args:"a, b c"` → alanlar doğru (args öğeleri `a`, `b c`)
 #[test] fn eski_bicim_ipucu_verir()      // `compile . to out` ve `with -layer:sys` → hata, ipucunda yeni biçim
 #[test] fn ayirici_hatalari()            // `with layer:sys target:x` (ayırıcı yok), `with and layer:sys`, `with layer:sys and` → hata
 #[test] fn bilinmeyen_ve_tekrar_anahtar() // `with targt:vm` ve iki `layer:` → hata, anahtar mesajda
-#[test] fn run_argumanlari_gecer()        // `uncle run p with args:"a bc"` → program argc 3, argv(2) "bc" (çıkış koduyla doğrula)
+#[test] fn run_argumanlari_gecer()        // `uncle run p with args:"input:x, bc"` → program argc 3, argv(1) "input:x", argv(2) "bc" (çıkış koduyla doğrula)
 #[test] fn run_bos_arguman_listesi()      // `uncle run p with args:""` → argc 1
-#[test] fn contracts_ezilir()             // config `contracts = [while]`, `with contracts:""` → `while` kullanan program E0006 ile reddedilir
+#[test] fn contracts_ezilir()             // config `contracts = [while]`, `with contracts:""` (ve `contracts:"while, for"` geçer) → `while` kullanan program E0006 ile reddedilir
 #[test] fn compile_args_reddedilir()     // `uncle compile p with args:"a"` → hata, çıkış 2
 #[test] fn test_argumanlar_basligi()      // `// argumanlar: x yz` + beklenen-cikis argc → geçer
 #[test] fn test_girdi_basligi()           // `// girdi: abc\n` + cat benzeri program + beklenen-stdout "abc\n" → geçer

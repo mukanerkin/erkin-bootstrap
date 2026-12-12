@@ -50,7 +50,7 @@ değildir, **bir hedeftir**: `target = vm`.
 - **Komut biçimi (kullanıcı kararı, 2026-12-12; bugünkü `to d` / `as ad` / `with -anahtar:değer` biçiminin yerini alır):**
 
   ```
-  uncle run . to:out as:ornek with target:vm and profile:aerospace and args:"girdi.txt -n 5"
+  uncle run . to:out as:ornek with target:vm and profile:aerospace and args:"input:girdi.txt, repeat:5"
   ```
 
   - `to:<dizin>`, `as:<ad>`; `with`'ten sonra `anahtar:değer` öğeleri, aralarında `and` ya da `,`
@@ -58,11 +58,16 @@ değildir, **bir hedeftir**: `target = vm`.
     belli olsun.
   - Anahtarlar: config anahtarları (`layer`, `target`, `profile`, `contracts`) ve `args`. Bilinmeyen anahtar,
     aynı anahtarın iki kez verilmesi, `and`/`,` eksikliği ya da fazlalığı CLI hatası (sessizce geçmez).
-  - Çok parçalı değer çift tırnakla gruplanır: `args:"a b c"`, `contracts:"while for"`. Kabuk tırnağı
-    kaldırır, uncle değeri boşluklardan böler. Bu yüzden tek bir argümanın içinde boşluk olamaz (bilinen sınır).
-    `&` kullanılmaz: kabukta komut ayırıcıdır.
-  - `args` yalnız `run`'da; programın argümanlarıdır (iki hedefte de), `argv(0)` program adıdır.
-    `compile`/`check`'te `args` hata.
+  - Çok parçalı değer çift tırnakla gruplanır: `args:"input:girdi.txt, repeat:5"`, `contracts:"while, for"`.
+    Kabuk tırnağı kaldırır, uncle değeri **virgüllerden** böler, öğelerin baş/son boşluğunu kırpar (öğe içinde
+    boşluk olabilir; virgül olamaz — bilinen sınır). Boş öğe hata; `args:""` argümansız. `&` kullanılmaz:
+    kabukta komut ayırıcıdır.
+  - **İsimli program argümanları (kullanıcı kararı):** `args` öğeleri `ad:değer` biçiminde verilir, böylece
+    program değeri sıraya göre değil adına göre bulur. uncle öğeleri **olduğu gibi**, her biri bir argv girdisi
+    olarak geçirir (`argv(1)` = `input:girdi.txt`); adla arama programın işidir ve Basamak 1'in Erkin
+    kütüphanesinde bir yardımcıyla gelir. Böylece derlenmiş ikili doğrudan çalıştırıldığında da aynı biçim
+    geçerlidir: `./ornek input:girdi.txt repeat:5`. İsimsiz öğe (`args:"girdi.txt"`) de olur.
+  - `args` yalnız `run`'da (iki hedefte de); `argv(0)` program adıdır. `compile`/`check`'te `args` hata.
   - Yalnız yeni biçim geçerlidir; eski biçim (`to out`, `with -layer:sys`) uncle'dan, testlerden ve belgelerden
     kaldırılır.
 - `uncle run <kaynak> with target:vm`: programı VM'de koşturur. `config.erkin`'de `target = vm` de yazılabilir
@@ -70,7 +75,7 @@ değildir, **bir hedeftir**: `target = vm`.
 - `uncle compile … with target:vm` ve config'te `target = vm` ile `compile`: **E0070** ("`vm` hedefi yalnız
   `run` ve `test` ile çalışır"). İleride taşınabilir `.e` biçimi bu hedefin derleme çıktısı olabilir.
 - `uncle test`: her test programı **iki hedefte** koşar; ikisi de beklentiyi tutmalı. Yeni başlıklar:
-  - `// argumanlar: a b c` (boşlukla ayrılır; `beklenen-stdout` ile aynı kaçışlar),
+  - `// argumanlar: input:girdi.txt, repeat:5` (`args` ile aynı kural: virgülle ayrılır; aynı kaçışlar),
   - `// girdi: …` (stdin; kaçışlar aynı). Yoksa stdin boştur.
   - `// hedef: x86_64-linux-elf` → yalnız o hedefte (ör. `raw` kullanan test). Başka değer E0021.
   Test raporu hedefi adlandırır: `başarısız (vm): stdout …`. Makine kodu ve VM farklı sonuç verirse
