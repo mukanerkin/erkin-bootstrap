@@ -1,6 +1,9 @@
 # Basamak 1.5 — Yazım kolaylıkları — tasarım
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12)
+Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **Basamak 1.5 tamam** (2026-12-13, `33957cc`)
+
+> **Durum.** CHIP-8, `ada_hesap`, `c_sayac`, `lib/text`, `lib/args` yeni özelliklerle yeniden yazıldı; davranış
+> iki hedefte değişmedi. Önce/sonra ve yetmeyen yerler: [b15-once-sonra.md](b15-once-sonra.md).
 
 Üst belgeler: [uncle-design/](uncle-design/README.md) (§8.1 yetenek merdiveni), [b1-bugun-ve-kutuphane.md](b1-bugun-ve-kutuphane.md),
 dilin bugünkü tanımı [docs/spec.md](../../spec.md).
