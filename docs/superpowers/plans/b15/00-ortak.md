@@ -53,8 +53,10 @@ MetaFn::BindJumps "bind_jumps" 3   // bind_jumps(blok, kir_etiketi, devam_etiket
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga | Durum |
 |---|---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | Çekirdek: karakter sabiti, çok satırlı liste, `const`, `break`/`continue` okuma, `bind_jumps`, E0071–E0073 | `erkin_syntax/{lexer,parser,ast,diag}.rs`, `erkin_core/lower.rs`, `erkin_meta/{program,host,expand}.rs`, `erkin_core/ir.rs` (MetaFn), `uncle/src/sources.rs` (const çözümü) | — | 1 | — |
-| 2 | [gorev-02.md](gorev-02.md) | Kontratlar: `while`/`for` `break`/`continue`, `match`, `enum` | `contracts/{while,for,match,enum}.erkin`, testler `crates/uncle/tests/b15_kontrat.rs` | 1 (`bind_jumps`, `break` okuma) | 1* | — |
+| 1 | [gorev-01.md](gorev-01.md) | Çekirdek: karakter sabiti, çok satırlı liste, `const`, `break`/`continue` okuma, `bind_jumps`, E0071–E0073 | `erkin_syntax/{lexer,parser,ast,diag}.rs`, `erkin_core/lower.rs`, `erkin_meta/{program,host,expand}.rs`, `erkin_core/ir.rs` (MetaFn), `uncle/src/sources.rs` (const çözümü) | — | 1 | ✅ `4333b03` |
+| 2 | [gorev-02.md](gorev-02.md) | Kontratlar: `while`/`for` `break`/`continue`, `match`, `enum` | `contracts/{while,for,match,enum}.erkin`, testler `crates/uncle/tests/b15_kontrat.rs` | 1 (`bind_jumps`, `break` okuma) | 1* | ✅ `72eb972`, `badd543` |
 | 3 | [gorev-03.md](gorev-03.md) | Yeniden yazım: CHIP-8, `ada_hesap`, `c_sayac`, `lib/text`, `lib/args`; önce/sonra belgesi; `docs/spec.md` | `tests/kitap/{zig_chip8,ada_hesap,c_sayac}`, `lib/`, `docs` | 1, 2 | 2 | — |
 
 \* Görev 2, Görev 1'in sözleşmedeki `break`/`continue` okuması ve `bind_jumps` arayüzüne dayanır. Görev 1 ile aynı dalgada başlar: önce `match` ve `enum`'u (yalnız tamsayı desenleriyle) yazar; `break`/`continue` kısmını ana oturum Görev 1'i birleştirdikten sonra aynı oturuma bildirir.
+
+**Dalga 1 notu (main `badd543`):** Görev 2 (b) için Görev 1'in dalı main'e alınmadan Görev 2'nin dalına birleştirildi (`ab656ff`). 941 test, 5 stres turu yeşil; 61 projenin ikilisi (kitap dahil) bayt bayt aynı. Görev 2'ye `types.erkin`'e sıra ipucu eklemesi için onay verildi (`[types, enum]` → "enum kontratı types'tan önce listelenmeli").
