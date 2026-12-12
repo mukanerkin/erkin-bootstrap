@@ -94,8 +94,10 @@ Kitap portları (Görev 3–5) kütüphanede olmayan bir yardımcıya ihtiyaç d
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga | Durum |
 |---|---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | Dizinli modüller, kütüphane araması, kitap örnek koşucusu | `erkin_syntax/parser.rs` (`use` yolu), `uncle/src/{sources,build,main}.rs`, `crates/uncle/tests/{b1_moduller,kitap}.rs`, `b0.rs` (tests/kitap'ı kitap koşucusuna bırakma), `docs/spec.md` (modüller) | — | 1 | — |
-| 2 | [gorev-02.md](gorev-02.md) | `lib/`: text, io, args, rand, time | `lib/*.erkin`, `lib/README.md`, `crates/uncle/tests/b1_lib.rs` | — | 1 | — |
+| 1 | [gorev-01.md](gorev-01.md) | Dizinli modüller, kütüphane araması, kitap örnek koşucusu | `erkin_syntax/parser.rs` (`use` yolu), `uncle/src/{sources,build,main}.rs`, `crates/uncle/tests/{b1_moduller,kitap}.rs`, `b0.rs` (tests/kitap'ı kitap koşucusuna bırakma), `docs/spec.md` (modüller) | — | 1 | ✅ `7f57f4b` |
+| 2 | [gorev-02.md](gorev-02.md) | `lib/`: text, io, args, rand, time | `lib/*.erkin`, `lib/README.md`, `crates/uncle/tests/b1_lib.rs` | — | 1 | ✅ `408aa66` |
 | 3 | [gorev-03.md](gorev-03.md) | Kitap portları: üst düzey diller (13 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | — |
 | 4 | [gorev-04.md](gorev-04.md) | Kitap portları: assembly kitapları (8 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | — |
 | 5 | [gorev-05.md](gorev-05.md) | CHIP-8 capstone | `tests/kitap/zig_chip8/` | 1, 2 | 2 | — |
+
+**Dalga 1 notu (birleştirme `2dca8e1`):** 895 test, 5 stres turu yeşil; 38 projenin ikilisi bayt bayt aynı. `uncle new` tanımlayıcı olmayan adı E0032 ile reddeder; kitap dizinleri alt çizgili. Kütüphane testleri birleştirmeden sonra kopyalama yerine `UNCLE_LIB_DIR` ile gerçek `use` aramasından geçer. Görev 2'nin "Erkin'in zorlandığı yerler" notu (sonraki basamaklara girdi): `break`/`continue` yok, karakter sabiti yok (`':'` yerine `58`), ad alanı yok (önekli adlar; `use io` yapan program kendi `print`'ini tanımlayamaz), birden fazla değer döndürülemez (`out: *u64` deseni).

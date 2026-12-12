@@ -31,22 +31,19 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// Kütüphaneyi projeye getiren **tek** yer: `lib/*.erkin` dosyalarını `src/`'ye kopyalar.
-/// Görev 1 birleştikten sonra bu fonksiyon `UNCLE_LIB_DIR` kademesine geçirilecek.
-fn kutuphaneyi_getir(src: &Path) {
-    let lib = root().join("lib");
-    let mut sayi = 0;
-    for e in std::fs::read_dir(&lib).expect("depo kökünde lib/ olmalı") {
-        let yol = e.unwrap().path();
-        if yol.extension().and_then(|x| x.to_str()) == Some("erkin") {
-            std::fs::copy(&yol, src.join(yol.file_name().unwrap())).unwrap();
-            sayi += 1;
-        }
-    }
+/// Kütüphane artık kopyalanmaz: uncle `lib` kademesinden (`UNCLE_LIB_DIR` = depo kökündeki `lib/`) bulur.
+/// Beş modülün yerinde olduğunu doğrular ve dizini döner.
+fn kutuphane_dizini() -> PathBuf {
+    let lib = std::fs::canonicalize(root().join("lib")).expect("depo kökünde lib/ olmalı");
+    let sayi = std::fs::read_dir(&lib)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().extension().and_then(|x| x.to_str()) == Some("erkin"))
+        .count();
     assert_eq!(sayi, 5, "lib/ altında beş modül bekleniyordu (text, io, args, rand, time)");
+    lib
 }
 
-/// `<geçici>/p` projesi: `src/p.erkin` = `main`, kütüphane `src/`'ye kopyalı,
+/// `<geçici>/p` projesi: `src/p.erkin` = `main`, kütüphane `use` ile `lib` kademesinden,
 /// `contracts = [types, while, for]`, katman `sys`.
 fn proje(tag: &str, main: &str) -> PathBuf {
     let p = temp_dir(tag).join("p");
@@ -54,7 +51,6 @@ fn proje(tag: &str, main: &str) -> PathBuf {
     std::fs::write(p.join("src/p.erkin"), main).unwrap();
     let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [types, while, for]\n";
     std::fs::write(p.join("src/config.erkin"), cfg).unwrap();
-    kutuphaneyi_getir(&p.join("src"));
     p
 }
 
@@ -70,6 +66,7 @@ fn calistir(p: &Path, hedef: &str, args: Option<&str>, girdi: &[u8]) -> Output {
         .current_dir(p.parent().unwrap())
         .env("UNCLE_CONTRACTS_DIR", contracts)
         .env("ERKIN_HOME", temp_dir("home"))
+        .env("UNCLE_LIB_DIR", kutuphane_dizini())
         .args(&a)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
