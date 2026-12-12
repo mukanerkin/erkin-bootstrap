@@ -7,7 +7,8 @@
 //! - Çapraz tarama: `tests/**` altındaki her proje (ve `vakalar/` programları) iki hedefte koşar;
 //!   çıkış kodu, stdout ve stderr aynı olmalı. `tests/*.erkin` programları `uncle test` ile (iki hedef
 //!   kendi içinde karşılaştırılır). `raw` kullananlar ve bilerek hatalı olanlar açık listelerde; liste
-//!   dışında hiçbir proje atlanamaz.
+//!   dışında hiçbir proje atlanamaz. `tests/kitap/` açık bir kuralla (`DEVREDILEN`) kitap
+//!   koşucusuna (`kitap.rs`) bırakılır.
 //!
 //! Her proje geçici bir dizine kopyalanıp orada koşar (depodaki `cache/`'e yazılmaz; paralel
 //! testler aynı ikiliyi yazmaz).
@@ -54,12 +55,14 @@ fn kopyala(from: &Path) -> PathBuf {
 }
 
 /// uncle'ı projenin üst dizininde çalıştırır (kaynak = proje adı). Kontratlar depodaki `contracts/`.
+/// `ERKIN_HOME` projenin yanındaki boş bir dizindir: aynı kopyanın iki hedefteki koşusu aynı
+/// yolu görür (B1'den beri E0056 mesajı aranan `lib` yollarını sayar).
 fn uncle(p: &Path, args: &[&str]) -> Output {
     let contracts = std::fs::canonicalize(root().join("contracts")).unwrap();
     Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(p.parent().unwrap())
         .env("UNCLE_CONTRACTS_DIR", contracts)
-        .env("ERKIN_HOME", temp_dir("home"))
+        .env("ERKIN_HOME", p.parent().unwrap().join("erkin-home"))
         .stdin(Stdio::null())
         .args(args)
         .output()
@@ -336,6 +339,11 @@ fn hatali_while_acilimi() {
 /// Taramanın bölüm kökleri; her biri ayrı bir test olarak (paralel) koşar.
 const BOLUMLER: &[&str] = &["tests/e2e", "tests/m3", "tests/m4", "tests/m42", "tests/m43", "tests/m5", "tests/b0"];
 
+/// Bu taramanın değil, kendi koşucusunun kapsadığı dizinler: (dizin, koşucu). `tests/kitap/`
+/// projeleri beklenen çıktılı örneklerle (`ornekler/`) iki hedefte `kitap.rs`'te koşar; iki hedef
+/// karşılaştırması orada beklenen stdout ve çıkış koduyla, daha sıkı yapılır (B1).
+const DEVREDILEN: &[(&str, &str)] = &[("tests/kitap", "crates/uncle/tests/kitap.rs")];
+
 /// `dir` altındaki projeler (`src/config.erkin` taşıyan dizinler), depo köküne göreli, sıralı.
 fn projeler(dir: &Path, out: &mut Vec<PathBuf>) {
     if dir.join("src/config.erkin").is_file() {
@@ -484,9 +492,13 @@ fn tarama_her_seyi_kapsar() {
         .map(|p| format!("tests/{}", ad(&p)))
         .collect();
     dizinler.sort();
-    let mut bolumler: Vec<String> = BOLUMLER.iter().map(|s| s.to_string()).collect();
+    let mut bolumler: Vec<String> = BOLUMLER.iter().chain(DEVREDILEN.iter().map(|(d, _)| d)).map(|s| s.to_string()).collect();
     bolumler.sort();
-    assert_eq!(dizinler, bolumler, "tests/ altındaki her dizin taranmalı (yeni dizin BOLUMLER'e ve bir tarama testine eklenir)");
+    assert_eq!(dizinler, bolumler, "tests/ altındaki her dizin taranmalı (yeni dizin BOLUMLER'e ve bir tarama testine, ya da DEVREDILEN'e koşucusuyla eklenir)");
+    for (d, kosucu) in DEVREDILEN {
+        assert!(root().join(kosucu).is_file(), "`{d}` dizininin koşucusu `{kosucu}` yok");
+        assert!(!BOLUMLER.contains(d), "`{d}` hem taranıyor hem devredilmiş");
+    }
     for r in RAW {
         assert!(root().join(r).join("src/config.erkin").is_file(), "RAW listesindeki `{r}` bir proje değil");
     }

@@ -1,0 +1,18 @@
+@sys
+
+// time — monoton saat ve duvar saati (`clock_gettime`).
+// Gereken kontratlar: types, while, for.
+
+// CLOCK_MONOTONIC, nanosaniye. Yalnız farkları anlamlıdır (başlangıç noktası belirsiz).
+pub fn now_ns() -> u64 {
+    let ts: [u64; 2]
+    syscall(228, 1, &ts)
+    return ts[0] * 1000000000 + ts[1]
+}
+
+// CLOCK_REALTIME, 1970-01-01 UTC'den bu yana saniye.
+pub fn wall_secs() -> u64 {
+    let ts: [u64; 2]
+    syscall(228, 0, &ts)
+    return ts[0]
+}

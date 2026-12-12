@@ -6,7 +6,7 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 
 ## Kaynak ve proje
 
-- Proje: `src/<ad>.erkin` (giriş), öteki `src/*.erkin` dosyaları (M5, bkz. **Çok dosyalı projeler**),
+- Proje: `src/<ad>.erkin` (giriş), öteki `src/**/*.erkin` dosyaları (M5, B1; bkz. **Çok dosyalı projeler**),
   `src/config.erkin`, `src/contracts/` (proje kontratları), `tests/*.erkin`.
 - `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, bkz. **Meta-VM'de koşturma**), `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
 - Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Katman **dosya başınadır** (M5).
@@ -21,7 +21,7 @@ Anahtar kelimeler: `fn let return if else label goto static raw clobbers as use 
 ```
 static buf[256]            // üst seviye; BSS'te bayt tamponu, ad = adres
 static t[4] = [1, 2, 3]    // ilk değerli (M5): veri segmentinde, eksik baytlar sıfır
-use a, b                   // dosya başında (M5), bkz. Çok dosyalı projeler
+use a, b/c                 // dosya başında (M5; dizinli yol B1), bkz. Çok dosyalı projeler
 pub fn f() { ... }         // başka dosyalara açık (M5); `pub static` de olur
 fn ad(p1, p2) { ... }      // fonksiyon; main parametresiz olmalı
 let x = ifade              // yerel tanımı
@@ -146,15 +146,33 @@ pub fn nesne_yaz(yol: *u8) -> i64 {
 fn yardimci(h: u64) -> i64 { ... }     // yalnız bu dosyada görünür
 ```
 
-**Proje düzeni.** Proje `src/*.erkin` dosyalarından oluşur; `src/config.erkin` ve `src/contracts/` bunun
-dışındadır. **Dosya adı = modül adı** (`src/nesne.erkin` → `nesne`); ad tanımlayıcı kuralına uymalı. Alt dizin
-yoktur: `src/` altında başka bir dosya ya da dizin E0063 ile reddedilir (yol mesajda). Giriş dosyası
-`src/<proje>.erkin`'dir. Derlemede `src/` altındaki **bütün** dosyalar ayrıştırılır ve denetlenir (kullanılmayanlar
-dahil); tek dosyalı proje bayt bayt M4'teki ikiliyi üretir.
+**Proje düzeni.** Proje `src/` altındaki `.erkin` dosyalarından oluşur, **alt dizinler dahil** (B1); kökteki
+`src/config.erkin` ve `src/contracts/` bunun dışındadır. **Modül adı = `src/`'ye göreli yol**, uzantısız ve `/`
+ayraçlı (`src/nesne.erkin` → `nesne`, `src/third_party/foo/bar.erkin` → `third_party/foo/bar`). Her dosya ve dizin
+adı tanımlayıcı kuralına uymalı; `.erkin` dışı dosya ya da adı tanımlayıcı olmayan dosya/dizin E0063 ile reddedilir
+(yol mesajda). Giriş dosyası `src/<proje>.erkin`'dir; bu yüzden proje adı da tanımlayıcıdır (`uncle new` başka adı
+E0032 ile reddeder ve `-` yerine `_` önerir). Derlemede `src/` altındaki **bütün** dosyalar ayrıştırılır ve denetlenir
+(kullanılmayanlar dahil); tek dosyalı proje bayt bayt M4'teki ikiliyi üretir.
 
-**`use a, b`.** Dosyanın başında, `@katman` satırlarından sonra, en fazla bir satır (aksi E0055; fonksiyon içinde de
-E0055). `use` edilen dosya yoksa E0056 (aranan yol `src/<ad>.erkin` mesajda); dosya kendini `use` ederse E0057.
-Döngü serbesttir (`a` `b`'yi, `b` `a`'yı kullanabilir; dosyalar arası özyineleme olur).
+**`use a, b/c`.** Dosyanın başında, `@katman` satırlarından sonra, en fazla bir satır (aksi E0055; fonksiyon içinde de
+E0055). Öğe `ad ('/' ad)*` biçimindedir, `/` parçalara bitişik yazılır; `..`, boş parça (`a//b`), baştaki ya da
+sondaki `/` ve parçalar arasında boşluk E0055. Yol **her zaman projenin `src/` köküne göre** çözülür (yazan dosyanın
+dizinine göre değil): aynı `use` satırı her dosyada aynı dosyayı gösterir. Dosya kendini `use` ederse E0057. Döngü
+serbesttir (`a` `b`'yi, `b` `a`'yı kullanabilir; dosyalar arası özyineleme olur).
+
+**Kütüphane araması (B1, "CI4'teki gibi").** `use` yolu sırayla aranır, ilk bulunan kazanır:
+
+1. `<proje>/src/<yol>.erkin`
+2. `$ERKIN_HOME/lib/<yol>.erkin` (yoksa `~/.erkin/lib/<yol>.erkin`)
+3. `$UNCLE_LIB_DIR/<yol>.erkin` (yoksa `<uncle ikilisinin dizini>/lib/<yol>.erkin`)
+
+Hiçbirinde yoksa E0056; mesaj aranan bütün yolları sırayla listeler. **Proje kazanır:** aynı yol hem projede hem
+kütüphanede varsa projedeki seçilir. Sessiz kalmasın diye `uncle check` kütüphaneden gelen ve kütüphanedekini ezen
+her modül için `modül <yol> → <dosya>` satırı basar (kontrat satırlarından sonra; proje dosyası köke göreli,
+kütüphane dosyası mutlak). Proje dışındaki dosyalar **yalnız `use` ile ulaşılınca** derlemeye girer: kütüphanedeki
+kullanılmayan (hatta bozuk ya da `.erkin` olmayan) dosyalar ne derlenir ne denetlenir. Kütüphane dosyasının kendi
+`use`'u aynı sırayla çözülür (önce proje). Görünürlük, özel adlar ve dosya başına katman proje dosyalarındaki gibidir;
+kütüphane dosyasındaki teşhis dosyanın mutlak yolunu gösterir.
 
 **Görünürlük.** Bir dosya kendi adlarını ve yalnız `use` ettiği dosyaların `pub` adlarını görür. `pub`
 `fn` ve `static` önüne, ayrıca üst seviye kontrat bildiriminin önüne (`pub struct`) gelir. `pub` deyim
@@ -187,7 +205,8 @@ biçiminde doğru dosyayı gösterir — ayrıştırma, kontrat genişletmesi, `
 dahil.
 
 **`uncle test` ve `use`.** `tests/x.erkin` bir test programıdır ve `src/` dosyalarını `use` edebilir (`use ozet`
-`src/ozet.erkin`'i gösterir; test dosyasının iç modül adı `tests/x`'tir, hiçbir `use` onu bulmaz). Giriş
+`src/ozet.erkin`'i gösterir; test dosyasının iç modül adı `tests:x`'tir, `:` içerdiği için hiçbir `use` yolu onu bulmaz; `use tests/x`
+`src/tests/x.erkin`'i gösterir). Test dosyasının `use`'ları da kütüphane aramasından geçer. Giriş
 fonksiyonu test dosyasının `main`'idir; giriş dosyasının `main`'i derlemeye girmez. Test modunda yalnız test
 dosyasından `use` ile ulaşılan dosyalar ayrıştırılır. Görünürlük kuralları aynıdır.
 
@@ -693,10 +712,10 @@ atlanamaz.
 
 | Komut | Davranış |
 |---|---|
-| `uncle new <ad>` | Proje iskeleti (merhaba dünya + test) |
+| `uncle new <ad>` | Proje iskeleti (merhaba dünya + test); ad `[a-z_][a-z0-9_]*` (B1), aksi E0032 ve hiçbir dosya oluşmaz |
 | `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`); hedef `vm` ise (config ya da `with target:vm`) konumsuz E0070, hiçbir şey yazılmaz |
 | `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal). Hedef `vm` ise ikili yazılmaz, program meta-VM'de koşar (`argv(0)` yine `cache/<ad>` yolu); VM teşhisi stderr'e, çıkış 2 |
-| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak); çıkış 0 |
+| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak), ardından kütüphaneden gelen ya da onu ezen her modül için `modül <yol> → <dosya>` satırı (B1); çıkış 0 |
 | `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (testi yalnız o hedefte koşar; başka değer testi düşürür). Başlıksız her test **iki hedefte** koşar (bkz. **Meta-VM'de koşturma**); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
 
 **Komut biçimi (B0):** `to:` ve `as:` tek token, `with`'ten önce, her biri bir kez (`check` almaz,

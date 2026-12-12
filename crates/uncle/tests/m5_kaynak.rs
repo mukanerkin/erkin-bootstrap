@@ -243,9 +243,10 @@ fn taninmayan_dosya_e0063() {
     let err = teshis(&dir);
     assert!(err.starts_with("hata[E0063]") && err.contains("notlar.txt"), "{err}");
 
-    let dir = proje("e63d", "metal", "[]", &[giris, ("src/alt/x.erkin", "\n")]);
+    // B1: alt dizin serbest; adı tanımlayıcı olmayan dizin hâlâ E0063.
+    let dir = proje("e63d", "metal", "[]", &[giris, ("src/alt-dizin/x.erkin", "\n")]);
     let err = teshis(&dir);
-    assert!(err.starts_with("hata[E0063]") && err.contains("alt"), "{err}");
+    assert!(err.starts_with("hata[E0063]") && err.contains("`src/alt-dizin`"), "{err}");
 
     let dir = proje("e63a", "metal", "[]", &[giris, ("src/kötü-ad.erkin", "\n")]);
     let err = teshis(&dir);

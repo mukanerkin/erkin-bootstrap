@@ -1,0 +1,164 @@
+@sys
+use text
+
+// io — stdout/stderr'e yazma, sayı ve hizalı yazma, satır satır okuma, dosya açma.
+// Gereken kontratlar: types, while, for. `text` modülünü kullanır.
+//
+// Yazan fonksiyonlar yazılan bayt sayısını döner; yazma hatasında o ana kadar yazılanı.
+
+// NUL'lu dizeyi stdout'a yazar.
+pub fn print(s: *u8) -> u64 {
+    return yaz(1, s, str_len(s))
+}
+
+// `s`'nin ilk `n` baytını stdout'a yazar (NUL aranmaz).
+pub fn print_n(s: *u8, n: u64) -> u64 {
+    return yaz(1, s, n)
+}
+
+// NUL'lu dizeyi stderr'e yazar.
+pub fn eprint(s: *u8) -> u64 {
+    return yaz(2, s, str_len(s))
+}
+
+// Ondalık u64.
+pub fn print_u64(v: u64) -> u64 {
+    let buf: [u8; 21]
+    let n: u64 = u64_to_dec(v, &buf)
+    return yaz(1, &buf, n)
+}
+
+// Ondalık i64 (negatifte '-').
+pub fn print_i64(v: i64) -> u64 {
+    let buf: [u8; 21]
+    let n: u64 = i64_to_dec(v, &buf)
+    return yaz(1, &buf, n)
+}
+
+// `s`'yi `width` genişliğe boşlukla doldurarak yazar: right = 1 sağa yaslar (boşluklar önde),
+// right = 0 sola yaslar (boşluklar arkada). Genişlikten uzun dize kesilmez.
+pub fn print_padded(s: *u8, width: u64, right: u64) -> u64 {
+    let n: u64 = str_len(s)
+    let dolgu: u64 = 0
+    if n < width {
+        dolgu = width - n
+    }
+    if right {
+        bosluk(dolgu)
+    }
+    yaz(1, s, n)
+    if right == 0 {
+        bosluk(dolgu)
+    }
+    return n + dolgu
+}
+
+// "\n".
+pub fn newline() -> u64 {
+    return yaz(1, "\n", 1)
+}
+
+// Satır okuyucu: `fd`'den 4096 baytlık parçalarla okur. Alanlar okuyucuya özeldir;
+// `line_init` ile kurulur. Yığında `let r: LineReader` ile tutulabilir (≈4 KiB).
+pub struct LineReader {
+    fd: u64,
+    start: u64,
+    end: u64,
+    eof: u64,
+    buf: [u8; 4096]
+}
+
+// Okuyucuyu `fd` için boş arabellekle kurar.
+pub fn line_init(r: *LineReader, fd: u64) -> u64 {
+    r.fd = fd
+    r.start = 0
+    r.end = 0
+    r.eof = 0
+    return 0
+}
+
+// Sıradaki satırı `out`'a NUL'lu yazar (satır sonu `\n` hariç) ve uzunluğunu döner.
+// - Dosya sonunda satır kalmadıysa -1 (sonraki çağrılar da -1). Satır sonu olmayan son satır
+//   normal satır olarak döner.
+// - Satır `max − 1` bayttan uzunsa -2: `out`'ta ilk `max − 1` bayt NUL'lu durur, satırın geri
+//   kalanı (satır sonuna kadar) atlanır; sonraki çağrı bir sonraki satırı okur.
+// Okuma hatası dosya sonu sayılır.
+pub fn line_next(r: *LineReader, out: *u8, max: u64) -> i64 {
+    let n: u64 = 0
+    let uzun: u64 = 0
+    let gordu: u64 = 0
+    let devam: u64 = 1
+    while devam {
+        if r.start == r.end {
+            if r.eof {
+                devam = 0
+            } else {
+                let k: i64 = syscall(0, r.fd, &r.buf, 4096)
+                if k <= 0 {
+                    r.eof = 1
+                } else {
+                    r.start = 0
+                    r.end = k as u64
+                }
+            }
+        } else {
+            let c: u8 = r.buf[r.start]
+            r.start = r.start + 1
+            gordu = 1
+            if c == 10 {
+                devam = 0
+            } else if n + 1 < max {
+                out[n] = c
+                n = n + 1
+            } else {
+                uzun = 1
+            }
+        }
+    }
+    if max > 0 {
+        out[n] = 0
+    }
+    if gordu == 0 {
+        return -1
+    }
+    if uzun {
+        return -2
+    }
+    return n as i64
+}
+
+// Dosyayı salt okunur açar (`open(path, O_RDONLY)`): fd ya da -errno.
+pub fn file_open_read(path: *u8) -> i64 {
+    return syscall(2, path, 0, 0)
+}
+
+// `close(fd)`: 0 ya da -errno (u64'te ikiye tümleyen).
+pub fn file_close(fd: u64) -> u64 {
+    return syscall(3, fd) as u64
+}
+
+// `fd`'ye `n` baytı yazar; kısmi yazmada devam eder. Yazılan bayt sayısı döner.
+fn yaz(fd: u64, s: *u8, n: u64) -> u64 {
+    let i: u64 = 0
+    while i < n {
+        let r: i64 = syscall(1, fd, s + i, n - i)
+        if r <= 0 {
+            return i
+        }
+        i = i + (r as u64)
+    }
+    return n
+}
+
+// stdout'a `n` boşluk yazar (64'lük parçalarla).
+fn bosluk(n: u64) -> u64 {
+    let t: [u8; 64]
+    mem_set(&t, 32, 64)
+    let kalan: u64 = n
+    while kalan > 64 {
+        yaz(1, &t, 64)
+        kalan = kalan - 64
+    }
+    yaz(1, &t, kalan)
+    return n
+}
