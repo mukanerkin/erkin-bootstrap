@@ -1,0 +1,36 @@
+@metal
+
+// Türsüz, döngülü (label/goto) ve çağrılı program: `types` kontratı buna dokunmamalı;
+// `contracts = []` ile `[types, while, for]` aynı ikiliyi vermeli.
+static sayac[8]
+
+fn kare(n) {
+    return n * n
+}
+
+fn topla(n) {
+    let s = 0
+    let i = 0
+    label top
+    if i < n {
+        s = s + kare(i)
+        i = i + 1
+        goto top
+    }
+    return s
+}
+
+fn main() {
+    let t[16]
+    store64(t, topla(5))                        // 0 + 1 + 4 + 9 + 16 = 30
+    store64(sayac, load64(t) + udiv(10, 3))     // 30 + 3 = 33
+    let x = 7
+    let p = &x
+    let k = sar(0 - 8, 1)                       // −4
+    if slt(k, 0) && x > 3 || x == 0 {
+        store64(sayac, load64(sayac) + len("ab"))   // 33 + 2 = 35
+    }
+    let m = -x                                  // −7
+    let z = (1 << 4) | (6 ^ 3) & ~0             // 16 | 5 = 21
+    return load64(sayac) + load64(p) + m + z - 21 + (k >> 63)   // 35 + 7 − 7 + 21 − 21 + 1 = 36
+}

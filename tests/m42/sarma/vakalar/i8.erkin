@@ -1,0 +1,38 @@
+@metal
+
+// i8 sarma: sonuç `sar(x << 56, 56)` ile işaretle genişletilir; kanonik biçim 64 bitte işaretli değerdir.
+// `v as u64` dokunulmaz: −128 kanonik olarak 0xFFFFFFFFFFFFFF80 görünür.
+// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let ust: i8 = 127
+    let alt: i8 = -128
+    let bir: i8 = 1
+    let a: i8 = ust + 1        // 128 = 0x80 → işaretle genişler: −128
+    if a as u64 != 0xFFFFFFFFFFFFFF80 { return 1 }
+    if a != -128 { return 2 }  // türlü karşılaştırma da −128 görür
+    let b: i8 = alt - 1        // −129 = 0x…FF7F → düşük bayt 0x7F = 127
+    if b as u64 != 127 { return 3 }
+    let y: i8 = 64
+    let c: i8 = y * 2          // 128 → −128
+    if c as u64 != 0xFFFFFFFFFFFFFF80 { return 4 }
+    let d: i8 = alt * alt      // (−128)² = 16384 = 0x4000 → düşük bayt 0 → 0
+    if d as u64 != 0 { return 5 }
+    let e: i8 = -alt           // 128 → −128
+    if e as u64 != 0xFFFFFFFFFFFFFF80 { return 6 }
+    let bes: i8 = 5
+    let f: i8 = -bes           // −5 = 0xFFFFFFFFFFFFFFFB
+    if f as u64 != 0xFFFFFFFFFFFFFFFB { return 7 }
+    let sifir: i8 = 0
+    let g: i8 = ~sifir         // ~0 = −1 = hepsi 1
+    if g as u64 != 0xFFFFFFFFFFFFFFFF { return 8 }
+    let h: i8 = ~ust           // ~0x7F = 0x…FF80 → −128
+    if h as u64 != 0xFFFFFFFFFFFFFF80 { return 9 }
+    let k: i8 = bir << 7       // 0x80 → −128
+    if k as u64 != 0xFFFFFFFFFFFFFF80 { return 10 }
+    let m41: i8 = 0x41
+    let m: i8 = m41 << 1       // 0x82 → −126 = 0xFFFFFFFFFFFFFF82
+    if m as u64 != 0xFFFFFFFFFFFFFF82 { return 11 }
+    let n: i8 = alt << 1       // 0x…FF00 → düşük bayt 0 → 0
+    if n as u64 != 0 { return 12 }
+    return 0
+}

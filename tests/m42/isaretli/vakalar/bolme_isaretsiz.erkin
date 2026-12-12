@@ -1,0 +1,25 @@
+@metal
+
+// İşaretsiz ve word `/ %` → `udiv`/`urem`. Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let a: u8 = 200
+    let b: u8 = 7
+    let q1 = a / b             // 200 = 28 · 7 + 4 → 28
+    if q1 != 28 { return 1 }
+    let r1 = a % b             // → 4
+    if r1 != 4 { return 2 }
+    let u: u64 = 0xFFFFFFFFFFFFFFFF
+    let q2 = u / 2             // udiv: 0x7FFFFFFFFFFFFFFF (sdiv olsa −1 / 2 = 0)
+    if q2 != 0x7FFFFFFFFFFFFFFF { return 3 }
+    let r2 = u % 10            // 18446744073709551615 % 10 = 5
+    if r2 != 5 { return 4 }
+    let w: word = 0xFFFFFFFFFFFFFFFF
+    let q3 = w / 2             // word işaretsiz bölünür: 0x7FFFFFFFFFFFFFFF
+    if q3 as u64 != 0x7FFFFFFFFFFFFFFF { return 5 }
+    let x: u32 = 0xFFFFFFFF
+    let q4 = x / 16            // 0x0FFFFFFF
+    if q4 != 0x0FFFFFFF { return 6 }
+    let r4 = x % 16            // 15
+    if r4 != 15 { return 7 }
+    return 0
+}
