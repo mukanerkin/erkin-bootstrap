@@ -182,19 +182,13 @@ fn bayt_ozdes_types() {
 }
 
 #[test]
-fn turlu_static_m43_teshisi() {
-    let e = teshis("@metal\nstatic sayac: u64\nfn main() {\n    return 0\n}\n");
-    assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
-    assert!(e.contains("`sayac`") && e.contains("static") && e.contains("M4-3"), "mesaj adı, `static`'i ve M4-3'ü anmalı: {e}");
-    assert!(!e.contains("E0052") && !e.contains("eklemeyi unuttun"), "yanıltıcı E0052 ipucu çıkmamalı: {e}");
-    assert!(e.contains("tur.erkin:2:1\n"), "konum static tanımı olmalı: {e}");
+fn turlu_static_m43te_calisir() {
+    // M4-2'de "M4-3'te gelecek" teşhisi beklenirdi; M4-3'te türlü static çalışır (static_buf + load/store).
+    assert_eq!(kos("@metal\nstatic sayac: u64\nfn main() {\n    sayac = 3\n    return sayac\n}\n"), 3, "türlü static yazılıp okunmalı");
 }
 
 #[test]
-fn degersiz_let_m43_teshisi() {
-    let e = teshis("@metal\nfn main() {\n    let x: u32\n    x = 7\n    return x\n}\n");
-    assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
-    assert!(e.contains("`x`") && e.contains("let") && e.contains("M4-3"), "mesaj adı, `let`'i ve M4-3'ü anmalı: {e}");
-    assert!(!e.contains("E0005"), "çekirdeğin E0005'i çıkmamalı: {e}");
-    assert!(e.contains("tur.erkin:3:5\n"), "konum let tanımı olmalı: {e}");
+fn degersiz_let_m43te_calisir() {
+    // M4-2'de "M4-3'te gelecek" teşhisi beklenirdi; M4-3'te değersiz türlü let sıfırla başlar.
+    assert_eq!(kos("@metal\nfn main() {\n    let x: u32\n    x = 7\n    return x\n}\n"), 7, "değersiz türlü let atanabilmeli");
 }

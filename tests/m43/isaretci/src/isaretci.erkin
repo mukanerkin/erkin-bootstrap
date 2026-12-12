@@ -1,0 +1,32 @@
+@sys
+
+// `p + n` ölçekleme: n × boyut(T). Varsayılan giriş. @sys'te işaretçi aritmetiği serbest.
+struct S { a: u8, b: u32, c: u16 }
+
+fn main() -> u64 {
+    let a: [u32; 4]
+    let p: *u32 = &a
+    let q: *u32 = p + 1
+    if (q as word) - (p as word) != 4 { return 1 }   // *u32 + 1 → 4 bayt
+    let r: *u32 = p + 3
+    if (r as word) - (p as word) != 12 { return 2 }
+    let s: *u32 = r - 2
+    if (s as word) - (p as word) != 4 { return 3 }   // − de ölçeklenir
+    let b: *u8 = "abcdef"
+    let c: *u8 = b + 3
+    if (c as word) - (b as word) != 3 { return 4 }   // *u8 adımı 1
+    if c[0] != 100 { return 5 }                       // "d"
+    let x: [u64; 2]
+    let px: *u64 = &x
+    let py: *u64 = px + 1
+    if (py as word) - (px as word) != 8 { return 6 }
+    let h: [S; 2]
+    let ph: *S = &h
+    let pk: *S = ph + 1
+    if (pk as word) - (ph as word) != 12 { return 7 } // boyut(S) = 12
+    a[2] = 5
+    if (p + 2)[0] != 5 { return 8 }
+    let n: u8 = 2
+    if (p + n)[0] != 5 { return 9 }                   // n her tamsayı
+    return 0
+}

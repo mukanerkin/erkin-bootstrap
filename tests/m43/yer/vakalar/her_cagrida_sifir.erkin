@@ -1,0 +1,28 @@
+@metal
+
+// Yapı ve dizi yereli her çağrıda sıfırlı gelir: eski değeri döndürüp yenisini yazar.
+struct S { a: u8, b: u32 }
+
+fn yapi() -> u32 {
+    let h: S
+    let eski: u32 = h.b + h.a
+    h.a = 9
+    h.b = 1000
+    return eski
+}
+
+fn dizi() -> u32 {
+    let d: [u32; 4]
+    let eski: u32 = d[0] + d[3]
+    d[0] = 7
+    d[3] = 8
+    return eski
+}
+
+fn main() {
+    if yapi() != 0 { return 1 }
+    if yapi() != 0 { return 2 }                   // ikinci çağrı da 0 görür
+    if dizi() != 0 { return 3 }
+    if dizi() != 0 { return 4 }
+    return 0
+}

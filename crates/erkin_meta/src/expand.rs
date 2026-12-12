@@ -373,4 +373,54 @@ mod tests {
         assert!(e.message.contains("while") && e.message.contains("lower"), "mesaj kontratı ve `lower`'ı anmalı: {}", e.message);
         assert_eq!(e.span, Some(Span { line: 3, col: 3 }), "konum kelimenin konumu olmalı");
     }
+
+    /// M4-3: `peek_symbol` tüketmez, `skip_newlines` satır sonlarını atlar, `expect_symbol("}")`.
+    /// `kayit {\n}` → form = 100·a + 10·b + c; a: satır sonu varken `}` (0), b ve c: atladıktan sonra (1, 1).
+    fn sembol_contract() -> LoadedContract {
+        use erkin_core::ir::BinOp as IrBin;
+        let parse = func("parse", 3, vec![
+            drop_(mc(MetaFn::ExpectSymbol, vec![p0(), s(0)])),
+            st(0, mc(MetaFn::PeekSymbol, vec![p0(), s(1)])),
+            drop_(mc(MetaFn::SkipNewlines, vec![p0()])),
+            st(1, mc(MetaFn::PeekSymbol, vec![p0(), s(1)])),
+            st(2, mc(MetaFn::PeekSymbol, vec![p0(), s(1)])),
+            drop_(mc(MetaFn::ExpectSymbol, vec![p0(), s(1)])),
+            ret(vec![
+                l(0), i(100), vec![Inst::Bin(IrBin::Mul)], l(1), i(10), vec![Inst::Bin(IrBin::Mul)],
+                vec![Inst::Bin(IrBin::Add)], l(2), vec![Inst::Bin(IrBin::Add)],
+            ].into_iter().flatten().collect()),
+        ]);
+        let program = func("program", 0, vec![ret(i(0))]);
+        LoadedContract {
+            name: "kayit".into(),
+            chain: vec![],
+            module: Module {
+                functions: vec![parse, program],
+                strings: vec![b"{".to_vec(), b"}".to_vec()],
+                statics: vec![],
+                main: 0,
+                uses_args: false,
+            },
+            parse_hook: Some(0),
+            lower_hook: None,
+            program_hook: Some(1),
+            keywords: vec!["kayit".into()],
+            layers: vec![],
+        }
+    }
+
+    #[test]
+    fn peek_symbol_ve_skip_newlines_host() {
+        let set = set_of(vec![sembol_contract()], vec![true]);
+        let ex = Expander::new(&set, true).unwrap();
+        let p = parse_with("kayit {\n\n}\nfn main() {\n return 0\n}", &ex).unwrap();
+        assert!(
+            matches!(&p.decls[0].form, erkin_syntax::ast::Form::Int(11, _)),
+            "a = 0, b = c = 1 olmalı (peek_symbol tüketmez): {:?}",
+            p.decls[0].form
+        );
+        let e = parse_with("kayit {\n)\nfn main() {\n return 0\n}", &ex).unwrap_err();
+        assert_eq!(e.code, "E0005", "`}}` yerine `)` kullanıcının kaynağında E0005 olmalı: {}", e.message);
+        assert_eq!(e.span, Some(Span { line: 2, col: 1 }), "konum `)` olmalı");
+    }
 }

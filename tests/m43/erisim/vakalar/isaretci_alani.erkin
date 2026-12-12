@@ -1,0 +1,25 @@
+@metal
+
+// `p.f`: işaretçiyle alan; parametre olarak geçen yapı işaretçisi.
+struct S { a: u8, b: u32, c: u16 }
+
+fn doldur(p: *S, v: u32) {
+    p.a = 1
+    p.b = v
+    p.c = 2
+    return 0
+}
+
+fn topla(p: *S) -> u32 {
+    return p.a + p.b + p.c
+}
+
+fn main() {
+    let h: S
+    doldur(&h, 40)
+    if h.b != 40 { return 1 }
+    if topla(&h) != 43 { return 2 }               // 1 + 40 + 2
+    let a: word = &h
+    if load32(a + 4) != 40 { return 3 }
+    return 0
+}

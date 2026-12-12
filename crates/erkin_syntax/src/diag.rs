@@ -207,6 +207,11 @@ pub fn form_without_contract(kind: &str, span: Span) -> Diagnostic {
     )
 }
 
+/// `program` kancalarından sonra hâlâ duran `&e.f` / `&e[i]` (M4-3).
+pub fn addr_place_without_contract(span: Span) -> Diagnostic {
+    form_without_contract("`&` alan/indeks adresi", span)
+}
+
 /// Üst seviye bildirim hiçbir `program` kancasınca işlenmedi.
 pub fn decl_without_program(keyword: &str, contract: &str, span: Span) -> Diagnostic {
     at("E0054", format!("`{keyword}` bildirimi `{contract}` kontratının `program` kancası tarafından işlenmedi"), span)

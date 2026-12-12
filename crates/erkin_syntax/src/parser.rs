@@ -90,20 +90,36 @@ impl Cursor<'_, '_> {
         }
     }
 
-    /// `Op(s)` bekler.
+    /// Sembol bekler: işleçler (`Op`), `=` ve `{ } ( ) [ ] ,` (M4-3).
     pub fn expect_symbol(&mut self, s: &str) -> Result<(), Diagnostic> {
-        // `=` işleç değil, kendi belirteci (`Tok::Eq`); kontratlar için aynı yoldan okunur.
-        let ok = match self.p.peek() {
-            Tok::Op(o) => *o == s,
-            Tok::Eq => s == "=",
-            _ => false,
-        };
-        if ok {
+        if self.peek_symbol(s) {
             self.p.bump();
             Ok(())
         } else {
             Err(self.p.expected_here(&format!("`{s}`")))
         }
+    }
+
+    /// Tüketmeden: sıradaki belirteç bu sembol mü? `expect_symbol` ile aynı kümeyi tanır.
+    pub fn peek_symbol(&self, s: &str) -> bool {
+        // `=` işleç değil, kendi belirteci (`Tok::Eq`); parantezler ve virgül de öyle.
+        match self.p.peek() {
+            Tok::Op(o) => *o == s,
+            Tok::Eq => s == "=",
+            Tok::LBrace => s == "{",
+            Tok::RBrace => s == "}",
+            Tok::LParen => s == "(",
+            Tok::RParen => s == ")",
+            Tok::LBracket => s == "[",
+            Tok::RBracket => s == "]",
+            Tok::Comma => s == ",",
+            _ => false,
+        }
+    }
+
+    /// Satır sonlarını atlar (çok satırlı gövdeler için, M4-3).
+    pub fn skip_newlines(&mut self) {
+        self.p.skip_newlines();
     }
 
     /// Tür ifadesi: `ad` · `*T` · `[T; N]`.
@@ -791,7 +807,12 @@ impl<'h> Parser<'h> {
             }
             Tok::Op("&") => {
                 self.bump();
-                let (name, _) = self.name("ad (`&` yalnız ad alır)")?;
+                let (name, ns) = self.name("ad (`&` ad ya da ad ile başlayan alan/indeks zinciri alır)")?;
+                // `&ad` ardından `.f`/`[i]` gelirse bütün zincirin adresi (M4-3).
+                if matches!(self.peek(), Tok::Op(".") | Tok::LBracket) {
+                    let place = self.suffixes(Expr::Name(name, ns), ns)?;
+                    return Ok(Expr::AddrOfPlace { place: Box::new(place), span });
+                }
                 Ok(Expr::AddrOf(name, span))
             }
             _ => self.postfix(),
@@ -801,7 +822,12 @@ impl<'h> Parser<'h> {
     /// Birincil ifade ve sonekleri: `.ad`, `[e]`.
     fn postfix(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.span();
-        let mut e = self.primary()?;
+        let e = self.primary()?;
+        self.suffixes(e, span)
+    }
+
+    /// `e`'ye ardışık `.ad` ve `[e]` soneklerini ekler; `span` zincirin başıdır.
+    fn suffixes(&mut self, mut e: Expr, span: Span) -> Result<Expr, Diagnostic> {
         loop {
             match self.peek() {
                 Tok::Op(".") => {
@@ -1003,6 +1029,7 @@ mod tests {
             Expr::Str(..) => "str".into(),
             Expr::Name(n, _) => n.clone(),
             Expr::AddrOf(n, _) => format!("&{n}"),
+            Expr::AddrOfPlace { place, .. } => format!("&{}", show(place)),
             Expr::QualCall { ns, name, args, .. } => {
                 format!("{ns}.{name}({})", args.iter().map(show).collect::<Vec<_>>().join(","))
             }
@@ -1655,5 +1682,104 @@ mod tests {
         assert_eq!(parse("fn main() { meta.int(1) }").unwrap_err().code, "E0040", "uygulamada meta hâlâ yasak");
         // `0..10` hâlâ aralık.
         parse_with("fn main() {\n rng 0..10\n}", &mut SahteHost::default()).unwrap();
+    }
+
+    // ---- M4-3 Görev 1: struct gövdesi için ayrıştırma araçları ----
+
+    /// `kayit { a: T, b: T \n c: T }` biçimini `peek_symbol`/`skip_newlines` ile okuyan host;
+    /// `ayrac ( ) [ ] , = :` ise her sembolü önce `peek_symbol` ile görüp sonra tüketir.
+    struct SembolHost;
+
+    impl FormHost for SembolHost {
+        fn owns(&self, w: &str) -> Option<String> {
+            ["kayit", "ayrac"].contains(&w).then(|| w.to_string())
+        }
+
+        fn expand_decl(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Decl, Diagnostic> {
+            cur.expect_symbol("{")?;
+            assert!(!cur.peek_symbol("}"), "satır sonu varken `}}` görünmemeli");
+            let mut alanlar = Vec::new();
+            loop {
+                cur.skip_newlines();
+                if cur.peek_symbol("}") {
+                    assert!(cur.peek_symbol("}"), "peek_symbol tüketmemeli");
+                    break;
+                }
+                let (n, ns) = cur.parse_ident()?;
+                cur.expect_symbol(":")?;
+                let t = cur.parse_type()?;
+                alanlar.push(Form::List(vec![Form::Name(n, ns), Form::Type(t)], ns));
+                if cur.peek_symbol(",") {
+                    cur.expect_symbol(",")?;
+                }
+            }
+            cur.expect_symbol("}")?;
+            Ok(Decl { keyword: word.to_string(), contract: "k".to_string(), form: Form::List(alanlar, at), span: at })
+        }
+
+        fn expand(&self, _w: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+            for s in ["(", ")", "[", "]", ",", "=", ":"] {
+                let gorunur = cur.peek_symbol(s);
+                assert!(!cur.peek_symbol("}}"), "olmayan sembol görünmemeli");
+                cur.expect_symbol(s)?;
+                assert!(gorunur, "`{s}` tüketilmeden önce görünmeli");
+            }
+            Ok(vec![Stmt::Expr(Expr::Int(9, at))])
+        }
+    }
+
+    #[test]
+    fn peek_symbol_ve_skip_newlines_yapi_govdesi() {
+        let src = "kayit {\n  a: u8,\n  b: [u32; 4]\n\n  c: *u16,\n}\nfn main() {\n return 0\n}";
+        let p = parse_with(src, &SembolHost).unwrap();
+        let Form::List(alanlar, _) = &p.decls[0].form else { panic!("liste bekleniyordu") };
+        let adlar: Vec<&str> = alanlar
+            .iter()
+            .map(|f| match f {
+                Form::List(v, _) => match &v[0] {
+                    Form::Name(n, _) => n.as_str(),
+                    _ => panic!("ad bekleniyordu"),
+                },
+                _ => panic!("liste bekleniyordu"),
+            })
+            .collect();
+        assert_eq!(adlar, ["a", "b", "c"], "virgül ve satır sonu ayırıcı olmalı, son ayırıcı isteğe bağlı");
+        let tek = parse_with("kayit { a: u8 }\nfn main() {\n return 0\n}", &SembolHost).unwrap();
+        assert!(matches!(&tek.decls[0].form, Form::List(v, _) if v.len() == 1), "tek satırlık gövde okunmalı");
+    }
+
+    #[test]
+    fn expect_symbol_parantez_ve_virgul() {
+        let p = parse_with("fn main() {\n ayrac ( ) [ ] , = :\n}", &SembolHost).unwrap();
+        assert!(matches!(&p.functions[0].body[0], Stmt::Expr(Expr::Int(9, _))));
+    }
+
+    #[test]
+    fn expect_symbol_kapanis_uymazsa_e0005() {
+        let e = parse_with("kayit )\nfn main() {\n return 0\n}", &SembolHost).unwrap_err();
+        assert_eq!(e.code, "E0005", "`{{` beklenirken `)` E0005 olmalı: {}", e.message);
+        assert!(e.message.contains("`{`"), "mesaj beklenen `{{`'yi anmalı: {}", e.message);
+        assert_eq!(e.span, Some(Span { line: 1, col: 7 }), "konum `)` olmalı");
+        // `ayrac`'ta `(`'dan sonra `)` beklenir; `]` gelirse E0005.
+        let e = parse_with("fn main() {\n ayrac ( ]\n}", &SembolHost).unwrap_err();
+        assert_eq!(e.code, "E0005", "`)` beklenirken `]` E0005 olmalı: {}", e.message);
+        assert!(e.message.contains("`)`"), "mesaj beklenen `)`'yi anmalı: {}", e.message);
+        assert_eq!(e.span, Some(Span { line: 2, col: 10 }), "konum `]` olmalı");
+    }
+
+    #[test]
+    fn addr_sonek_zinciri() {
+        // `&ad` eskisi gibi.
+        assert!(matches!(ret("&x"), Expr::AddrOf(n, _) if n == "x"));
+        let Expr::AddrOfPlace { place, span } = ret("&h.n") else { panic!("yer adresi bekleniyordu") };
+        assert_eq!(show(&place), "h.n");
+        assert_eq!(span, Span { line: 1, col: 20 }, "konum `&` olmalı");
+        let Expr::AddrOfPlace { place, .. } = ret("&a[1].c[i + 2]") else { panic!("yer adresi bekleniyordu") };
+        assert_eq!(show(&place), "a[1].c[(Add i 2)]", "sonek zinciri bütün olarak taban olmalı");
+        // `&` sonekten gevşek, `as`'tan sıkı.
+        let Expr::Cast { expr, .. } = ret("&h.n as word") else { panic!("cast bekleniyordu") };
+        assert!(matches!(*expr, Expr::AddrOfPlace { .. }));
+        // `&a.f(..)` yöntem çağrısı çekirdekte yok.
+        assert_eq!(ilk_hata("return &a.f(1)").code, "E0006");
     }
 }

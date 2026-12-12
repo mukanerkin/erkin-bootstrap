@@ -179,11 +179,15 @@ pub enum MetaFn {
     OpCode,
     MapKeys,
     Parent,
+    // M4-3: struct gövdesi için ayrıştırma araçları (yalnız `parse` kancasında).
+    PeekSymbol,
+    SkipNewlines,
+    NameText,
 }
 
 impl MetaFn {
     /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
-    pub const ALL: [MetaFn; 52] = [
+    pub const ALL: [MetaFn; 55] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -236,6 +240,9 @@ impl MetaFn {
         MetaFn::OpCode,
         MetaFn::MapKeys,
         MetaFn::Parent,
+        MetaFn::PeekSymbol,
+        MetaFn::SkipNewlines,
+        MetaFn::NameText,
     ];
 
     /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
@@ -293,6 +300,9 @@ impl MetaFn {
             MetaFn::OpCode => "op_code",
             MetaFn::MapKeys => "map_keys",
             MetaFn::Parent => "parent",
+            MetaFn::PeekSymbol => "peek_symbol",
+            MetaFn::SkipNewlines => "skip_newlines",
+            MetaFn::NameText => "name_text",
         }
     }
 
@@ -325,10 +335,12 @@ impl MetaFn {
             | MetaFn::Op
             | MetaFn::OpCode
             | MetaFn::MapKeys
-            | MetaFn::Parent => 1,
+            | MetaFn::Parent
+            | MetaFn::SkipNewlines => 1,
             MetaFn::ExpectWord
             | MetaFn::ExpectSymbol
             | MetaFn::PeekWord
+            | MetaFn::PeekSymbol
             | MetaFn::Call
             | MetaFn::Let
             | MetaFn::Assign
@@ -348,7 +360,7 @@ impl MetaFn {
             | MetaFn::Load
             | MetaFn::LetBuf
             | MetaFn::StaticBuf => 2,
-            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store => 3,
+            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store | MetaFn::NameText => 3,
         }
     }
 }
@@ -377,7 +389,7 @@ mod tests {
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
         }
-        assert_eq!(MetaFn::ALL.len(), 52, "27 eski + 19 M4-1 + 6 M4-1b işlevi olmalı");
+        assert_eq!(MetaFn::ALL.len(), 55, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 işlevi olmalı");
     }
 
     #[test]
@@ -385,6 +397,16 @@ mod tests {
         // M4-1b 00-ortak tablosu: (ad, arity)
         let tablo = [("kind", 1), ("kind_code", 1), ("op", 1), ("op_code", 1), ("map_keys", 1), ("parent", 1)];
         for (ad, arity) in tablo {
+            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
+            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
+            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
+        }
+    }
+
+    #[test]
+    fn yeni_metafn_adlari_m43() {
+        // M4-3 00-ortak "Rust eklemesi": (ad, arity)
+        for (ad, arity) in [("peek_symbol", 2), ("skip_newlines", 1), ("name_text", 3)] {
             let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");

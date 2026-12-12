@@ -1,6 +1,22 @@
 # M4 — Türler kontrat olarak — tasarım
 
-Tarih: 2026-12-11 · Durum: **kullanıcı tarafından onaylandı** (2026-12-11)
+Tarih: 2026-12-11 · Durum: **kullanıcı tarafından onaylandı** (2026-12-11) · **M4 tamam** (2026-12-12)
+
+> **Durum (M4 tamam).** §1 maddeleri karşılandı:
+> 1. `tests/m43/sha256` (`contracts = [types, while, for]`, `@sys`) `"abc"` için
+>    `ba7816bf…f20015ad` basar; boş girdi ve 56 baytlık FIPS örneği de `hashlib` ile aynı.
+> 2. `tests/m43/index_header`: `IndexHeader` bir tampondan okunur; iç içe yapı ve dizi
+>    ofsetleri `tests/m43/yerlesim` ve `m43_temel` testlerinde elle hesaplanmış değerlerle doğrulanır.
+> 3. Tür hataları kontratın E0045'iyle, hatalı ifadenin konumunda (`m42`, `m43` takımları).
+> 4. Katman farkları: türsüz fonksiyon `@metal`'de geçer, `@sys`'te reddedilir; `@app`'te işaretçi
+>    aritmetiği ve tamsayı ↔ işaretçi `as` reddedilir.
+> 5. Bayt özdeşliği: `bayt_ozdes_types`, `tests/m42/bayt_ozdes`.
+> 6. `types` yokken tür işareti E0052 + ipucu (M4-1).
+>
+> Görev dizinleri: [M4-1](../plans/m4/), [M4-1b](../plans/m4-ara/), [M4-2](../plans/m4-2/),
+> [M4-3](../plans/m4-3/). Uygulamada eklenenler (`&` sonek zinciri, `meta.name_text`,
+> `peek_symbol`/`skip_newlines`) M4-3 `00-ortak.md` "Dalga 1'den eklemeler"de; dilin bugünkü
+> tanımı `docs/spec.md`.
 
 Üst belge: [uncle-design/04-kontrat-modeli.md](uncle-design/04-kontrat-modeli.md) (§4).
 Bu belge §4'ü M4 için somutlaştırır. §4 ile çelişirse §4 kazanır; çelişki buraya

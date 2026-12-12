@@ -1,0 +1,33 @@
+@metal
+
+// Dizi alanı: D { a: u8, v: [u16; 3], b: u32 }. Dizinin hizası eleman hizası (2):
+// a@0, v@2 (v[0]@2, v[1]@4, v[2]@6), v boyutu 6 → 8'de biter, b hiza 4 → @8, boyut 12, hiza 4.
+struct D { a: u8, v: [u16; 3], b: u32 }
+
+fn main() {
+    let h: D
+    h.a = 0xAA
+    h.v[0] = 0x1111
+    h.v[2] = 0x3333
+    h.b = 0x44444444
+    let a: word = &h
+    if load8(a + 1) != 0 { return 1 }             // dolgu
+    if load16(a + 2) != 0x1111 { return 2 }
+    if load16(a + 4) != 0 { return 3 }            // v[1] yazılmadı
+    if load16(a + 6) != 0x3333 { return 4 }
+    if load32(a + 8) != 0x44444444 { return 5 }
+    let d: [D; 2]
+    let p: *D = &d
+    let q: word = p + 1
+    let b: word = &d
+    if q - b != 12 { return 6 }
+    // Dizi alanı yapı hizasını yükseltmez: E { a: u8, v: [u8; 3] } boyut 4, hiza 1.
+    let e: [E; 2]
+    let r: *E = &e
+    let s: word = r + 1
+    let c: word = &e
+    if s - c != 4 { return 7 }
+    return 0
+}
+
+struct E { a: u8, v: [u8; 3] }

@@ -1,0 +1,15 @@
+@metal
+
+// `&e[i]` → eleman işaretçisi. `[u32; 5]`'te &a[2] = &a + 8.
+fn main() {
+    let a: [u32; 5]
+    a[3] = 33
+    let r: *u32 = &a[2]
+    if r[1] != 33 { return 1 }                    // r[1] = a[3]
+    r[0] = 22
+    if a[2] != 22 { return 2 }
+    let b: word = &a
+    let ra: word = r
+    if ra - b != 8 { return 3 }
+    return 0
+}

@@ -1,0 +1,18 @@
+@metal
+
+// `&e.f` → alan işaretçisi. S { a: u8, b: u32, c: u16 }: &h.b = &h + 4.
+struct S { a: u8, b: u32, c: u16 }
+
+fn main() {
+    let h: S
+    let q: *u32 = &h.b
+    q[0] = 0x01020304
+    if h.b != 0x01020304 { return 1 }
+    let a: word = &h
+    let qa: word = q
+    if qa - a != 4 { return 2 }
+    let r: *u16 = &h.c
+    let ra: word = r
+    if ra - a != 8 { return 3 }
+    return 0
+}

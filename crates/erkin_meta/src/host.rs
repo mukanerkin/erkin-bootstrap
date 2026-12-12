@@ -90,6 +90,7 @@ pub(crate) fn expr_span(e: &Expr) -> Span {
         | Expr::Str(_, s)
         | Expr::Name(_, s)
         | Expr::AddrOf(_, s)
+        | Expr::AddrOfPlace { span: s, .. }
         | Expr::Call { span: s, .. }
         | Expr::Unary { span: s, .. }
         | Expr::Binary { span: s, .. }
@@ -322,7 +323,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// Tablo anahtarı. Dize sabitleri adres olduğundan metin sayılmaz; metin anahtarı
     /// ad (`meta.name`, `parse_ident`, `new_name`) ya da etiket tutamacıyla verilir.
     /// Adı olan öğenin (ad, etiket, ad ifadesi, adlı düğüm) adı; değilse `None`.
-    fn item_name(&self, h: u64) -> Option<String> {
+    pub(crate) fn item_name(&self, h: u64) -> Option<String> {
         if h & TAG == 0 {
             return None;
         }
@@ -374,7 +375,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 }
 
 impl MetaHost for Host<'_, '_, '_> {
-    fn call(&mut self, f: MetaFn, a: &[u64], mem: &Memory) -> Result<u64, Diagnostic> {
+    fn call(&mut self, f: MetaFn, a: &[u64], mem: &mut Memory) -> Result<u64, Diagnostic> {
         let at = self.at;
         match f {
             MetaFn::ParseExpr => {
@@ -402,6 +403,26 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::PeekWord => {
                 let w = self.string(f, a[1], mem, "dize")?;
                 Ok(self.cursor(f, a[0])?.peek_word(&w) as u64)
+            }
+            MetaFn::PeekSymbol => {
+                let w = self.string(f, a[1], mem, "dize")?;
+                Ok(self.cursor(f, a[0])?.peek_symbol(&w) as u64)
+            }
+            MetaFn::SkipNewlines => {
+                self.cursor(f, a[0])?.skip_newlines();
+                Ok(0)
+            }
+            // Adın metni `adr`'ye NUL ile biter; `max - 1` baytta kesilir. Yazılan uzunluk döner.
+            MetaFn::NameText => {
+                let n = self.item_name(a[0]).ok_or_else(|| self.bad(f.name(), "adlı öğe", a[0]))?;
+                if a[2] == 0 {
+                    return Ok(0);
+                }
+                let keep = n.len().min((a[2] - 1).min(usize::MAX as u64) as usize);
+                let mut bytes = n.as_bytes()[..keep].to_vec();
+                bytes.push(0);
+                mem.write_bytes(a[1], &bytes)?;
+                Ok(keep as u64)
             }
             MetaFn::Declared => {
                 let n = self.name_arg(f, a[0], mem)?;
@@ -985,5 +1006,43 @@ mod tests {
         assert!(e.message.contains("static_buf") && e.message.contains("program"), "mesaj işlevi ve `program`'ı anmalı: {}", e.message);
         let e = kos(&mut h, &[], mc(MetaFn::ParseType, vec![i(1 << 62 | 1)])).unwrap_err();
         assert_eq!(e.code, "E0045", "imleçsiz parse_type E0045 olmalı: {}", e.message);
+    }
+
+    /// `name_text(ad, &yerel0, max)` sonucunu ve yazılan ilk dört baytı döndürür:
+    /// sonuç = uzunluk << 32 | load32(adres).
+    fn name_text_kos(h: &mut Host, ad_ifadesi: Vec<Inst>, adres: Vec<Inst>, max: u64, strs: &[&str]) -> Result<u64, Diagnostic> {
+        use erkin_core::ir::{BinOp as IrBin, Width};
+        let mut body = vec![Inst::AddrLocal(0), Inst::PushInt(0), Inst::Store(Width::W64)];
+        body.extend(mc(MetaFn::NameText, vec![ad_ifadesi, adres, i(max)]));
+        body.extend([Inst::PushInt(32), Inst::Bin(IrBin::Shl), Inst::AddrLocal(0), Inst::Load(Width::W32), Inst::Bin(IrBin::Or), Inst::Return]);
+        let m = Module {
+            functions: vec![Function { name: "f".into(), params: 0, locals: 2, labels: 0, body }],
+            strings: strs.iter().map(|x| x.as_bytes().to_vec()).collect(),
+            statics: vec![],
+            main: 0,
+            uses_args: false,
+        };
+        Vm::load(m, "deneme").unwrap().call(0, &[], h)
+    }
+
+    #[test]
+    fn name_text_yazar_ve_keser() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let ad = || mc(MetaFn::Name, vec![s(0)]);
+        let yer = || vec![Inst::AddrLocal(0)];
+        let r = name_text_kos(&mut h, ad(), yer(), 8, &["abc"]).unwrap();
+        assert_eq!(r >> 32, 3, "uzunluk 3 olmalı");
+        assert_eq!(r & 0xFFFF_FFFF, 0x0063_6261, "`abc` ve NUL yazılmalı");
+        let r = name_text_kos(&mut h, ad(), yer(), 3, &["abc"]).unwrap();
+        assert_eq!(r >> 32, 2, "max 3: iki bayt ve NUL");
+        assert_eq!(r & 0xFFFF_FFFF, 0x0000_6261, "`ab` ve NUL yazılmalı");
+        // Adsız öğe E0050.
+        let e = name_text_kos(&mut h, mc(MetaFn::Int, vec![i(1)]), yer(), 8, &[]).unwrap_err();
+        assert_eq!(e.code, "E0050", "adsız öğe E0050 olmalı: {}", e.message);
+        assert!(e.message.contains("meta.name_text"), "mesaj işlevi anmalı: {}", e.message);
+        // Geçersiz adres: VM'in bellek teşhisi.
+        let e = name_text_kos(&mut h, ad(), i(1), 8, &["abc"]).unwrap_err();
+        assert_eq!(e.code, "E0045", "geçersiz adres E0045 olmalı: {}", e.message);
     }
 }
