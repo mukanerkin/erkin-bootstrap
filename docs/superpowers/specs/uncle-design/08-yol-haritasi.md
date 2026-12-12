@@ -30,6 +30,7 @@ Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 > içindir, uygun basamakta devreye girer.
 
 **İlkeler**
+- **Çekirdek temiz** (kullanıcı, 2026-12-13): çekirdeğe yalnız her türlü projenin ortak ihtiyacı girer; gerisi (ör. HTTP) kontrat.
 - **Çekirdek ilkel kalır.** Yeni yetenek önce kontrat ya da Erkin ile yazılmış `use`'lanabilir
   dosya olarak aranır. Çekirdeğe (sözdizimi, IR, kodlayıcı) dokunmak ancak kontratla yapılamadığı
   gösterilirse ve kullanıcı onayıyla olur.
@@ -51,7 +52,7 @@ Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 | **5 — Dil yazmak** | Generic (kontratla şablon açma), zengin metin işleme | **minicw** | Büyük | Self-host provası |
 | **6 — Eşzamanlılık ve ağ** | İş parçacığı, soket, HTTP | İşçi havuzu + **goping** | Büyük | Ekmekçi |
 | **7 — Hedefler** | arm64 (eski M7), RISC-V, çıplak donanım, en son 16 bit | ARM/RISC-V projeleri + çekirdek capstone'ları | Orta | — |
-| Ayrı yollar | Optimizasyon (eski M6), C ABI, EVM | İsteyen proje çıkınca | Sırası gelince | — |
+| Ayrı yollar | Optimizasyon (eski M6) — **benchmark takımıyla ölçülür** (kullanıcı, 2026-12-13: küçük programlarla Erkin vs assembly vs C vs Rust vs Zig; ikili boyutu ve hız), C ABI, EVM | İsteyen proje çıkınca | Sırası gelince | — |
 | Sonra | `class`/`interface` kontratları, `uncle doc`, `@script` yorumlama, `.e`, Windows/PE, **self-host** (ölçüt: kendini derleyen derleyici bütün testleri ve kitap projelerini aynı ikiliyle derler) | — | — | — |
 
 ## 9. Test stratejisi
