@@ -3,7 +3,7 @@
 use crate::vm::{Memory, MetaHost};
 use erkin_core::ir::MetaFn;
 use crate::program::{self, Node, BUILT};
-use erkin_syntax::ast::{BinOp, Expr, Form, Stmt, TypeExpr};
+use erkin_syntax::ast::{BinOp, Expr, FileInfo, Form, Stmt, TypeExpr};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::Cursor;
 use erkin_syntax::span::Span;
@@ -112,18 +112,20 @@ pub struct Host<'x, 'a, 'h> {
     cur: Option<&'x mut Cursor<'a, 'h>>,
     /// `Some(katman)`: `program` kancası modu; düğüm işlevleri ve `layer()` açıktır.
     layer: Option<u64>,
+    /// Birleşik programın dosya tablosu (indeks = `Span.file`); tek dosyada boş.
+    files: Vec<FileInfo>,
 }
 
 impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// `cur` verilmezse okuma işlevleri (`parse_*`, `expect_*`, ...) E0045 verir.
     pub fn new(contract: &'x str, at: Span, counter: &'x Cell<u64>, cur: Option<&'x mut Cursor<'a, 'h>>) -> Self {
-        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None }
+        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None, files: Vec::new() }
     }
 
     /// `program` kancası modu: imleç yoktur; kurulan öğeler geçici `BUILT` konumunu
     /// taşır ve `replace` ile yerleştikleri düğümün konumunu alır.
     pub fn for_program(contract: &'x str, counter: &'x Cell<u64>, layer: u64) -> Self {
-        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer) }
+        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer), files: Vec::new() }
     }
 
     /// Kontratın adı.
@@ -195,6 +197,24 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// Katman (`program` modunda).
     pub(crate) fn layer(&self) -> Option<u64> {
         self.layer
+    }
+
+    /// Program kancasında birleşik programın dosya tablosu (`Program.files`).
+    pub(crate) fn set_files(&mut self, files: Vec<FileInfo>) {
+        self.files = files;
+    }
+
+    /// Dosyanın `@katman` adı; dosya tabloda yoksa ya da katmansızsa `None`.
+    pub(crate) fn file_layer(&self, file: u32) -> Option<&str> {
+        self.files.get(file as usize).and_then(|f| f.layer.as_deref())
+    }
+
+    /// Dosyanın proje köküne göre yolu (`src/nesne.erkin`); tek dosyada 0. dosya boş dizedir.
+    fn file_path(&self, file: u64) -> Option<&str> {
+        if self.files.is_empty() {
+            return (file == 0).then_some("");
+        }
+        usize::try_from(file).ok().and_then(|i| self.files.get(i)).map(|f| f.path.as_str())
     }
 
     /// `Cursor` tutamacı (her zaman 1).
@@ -374,6 +394,35 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     }
 }
 
+/// Kullanıcıya gösterilen ad: birleştirmenin özel adı `$<modül>$<ad>` yalnız `<ad>` olarak
+/// görünür. Kontrat üretimi adlar (`$<kontrat>$L3`, `$<kontrat>$v3`; program kancasında
+/// `$<kontrat>$pL3`, `$<kontrat>$pv3`) olduğu gibi kalır. Kural: `$` ile başlar, ikinci `$`'tan
+/// önce boş olmayan bir bölüm ve sonra boş olmayan, `$` içermeyen bir ad vardır; ad
+/// `p?[Lv][0-9]+` biçimindeyse kontrat üretimidir.
+pub(crate) fn user_name(n: &str) -> &str {
+    let Some(rest) = n.strip_prefix('$') else { return n };
+    let Some((module, ad)) = rest.split_once('$') else { return n };
+    if module.is_empty() || ad.is_empty() || ad.contains('$') {
+        return n;
+    }
+    let tail = ad.strip_prefix('p').unwrap_or(ad);
+    let fresh = tail.len() > 1 && matches!(tail.as_bytes()[0], b'L' | b'v') && tail[1..].bytes().all(|b| b.is_ascii_digit());
+    if fresh { n } else { ad }
+}
+
+/// Metni `adr`'ye NUL ile bitirerek yazar; `max - 1` baytta keser (`max` 0 ise hiçbir şey
+/// yazmaz). Yazılan uzunluk döner.
+fn write_text(mem: &mut Memory, n: &str, adr: u64, max: u64) -> Result<u64, Diagnostic> {
+    if max == 0 {
+        return Ok(0);
+    }
+    let keep = n.len().min((max - 1).min(usize::MAX as u64) as usize);
+    let mut bytes = n.as_bytes()[..keep].to_vec();
+    bytes.push(0);
+    mem.write_bytes(adr, &bytes)?;
+    Ok(keep as u64)
+}
+
 impl MetaHost for Host<'_, '_, '_> {
     fn call(&mut self, f: MetaFn, a: &[u64], mem: &mut Memory) -> Result<u64, Diagnostic> {
         let at = self.at;
@@ -415,14 +464,15 @@ impl MetaHost for Host<'_, '_, '_> {
             // Adın metni `adr`'ye NUL ile biter; `max - 1` baytta kesilir. Yazılan uzunluk döner.
             MetaFn::NameText => {
                 let n = self.item_name(a[0]).ok_or_else(|| self.bad(f.name(), "adlı öğe", a[0]))?;
-                if a[2] == 0 {
-                    return Ok(0);
+                write_text(mem, user_name(&n), a[1], a[2])
+            }
+            // Dosya yolu `name_text` sözleşmesiyle; yalnız program kancasında.
+            MetaFn::FileText => {
+                if self.layer.is_none() {
+                    return Err(diag::meta_program_only(self.contract, f.name(), Some(at)));
                 }
-                let keep = n.len().min((a[2] - 1).min(usize::MAX as u64) as usize);
-                let mut bytes = n.as_bytes()[..keep].to_vec();
-                bytes.push(0);
-                mem.write_bytes(a[1], &bytes)?;
-                Ok(keep as u64)
+                let n = self.file_path(a[0]).ok_or_else(|| self.bad(f.name(), "dosya tablosunda bir indeks", a[0]))?.to_string();
+                write_text(mem, &n, a[1], a[2])
             }
             MetaFn::Declared => {
                 let n = self.name_arg(f, a[0], mem)?;
@@ -530,7 +580,7 @@ impl MetaHost for Host<'_, '_, '_> {
                 let mut msg = self.string(f, a[1], mem, "dize")?;
                 // `{ad}` yer tutucusu: tutamaç adı olan bir öğeyse onun adıyla değişir.
                 if let Some(ad) = self.item_name(a[0]) {
-                    msg = msg.replace("{ad}", &ad);
+                    msg = msg.replace("{ad}", user_name(&ad));
                 }
                 let span = self.entry(a[0]).map(|(_, s)| *s).unwrap_or(at);
                 Err(diag::contract_error(self.contract, &msg, Some(span)))
@@ -584,6 +634,10 @@ impl MetaHost for Host<'_, '_, '_> {
             | MetaFn::SetType
             | MetaFn::Replace
             | MetaFn::Layer
+            | MetaFn::LayerOf
+            | MetaFn::StaticData
+            | MetaFn::FileOf
+            | MetaFn::IsPub
             | MetaFn::Parent => match self.layer {
                 Some(_) => program::node_call(self, f, a, mem),
                 None => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
@@ -896,7 +950,7 @@ mod tests {
         let yasak = [
             MetaFn::Is, MetaFn::ChildCount, MetaFn::Child, MetaFn::IntValue, MetaFn::NameEq,
             MetaFn::OpEq, MetaFn::TypeOf, MetaFn::SetType, MetaFn::Replace, MetaFn::Layer,
-            MetaFn::Parent,
+            MetaFn::Parent, MetaFn::LayerOf, MetaFn::StaticData, MetaFn::FileOf, MetaFn::IsPub, MetaFn::FileText,
         ];
         for f in yasak {
             let args = (0..f.arity()).map(|_| i(0)).collect();
@@ -1044,5 +1098,41 @@ mod tests {
         // Geçersiz adres: VM'in bellek teşhisi.
         let e = name_text_kos(&mut h, ad(), i(1), 8, &["abc"]).unwrap_err();
         assert_eq!(e.code, "E0045", "geçersiz adres E0045 olmalı: {}", e.message);
+    }
+
+    // ---- M5: iç önek gizleme ----
+
+    #[test]
+    fn kullanici_adi_kurali() {
+        // Birleştirmenin özel adı `$<modül>$<ad>` → `<ad>`.
+        assert_eq!(user_name("$nesne$yardimci"), "yardimci");
+        assert_eq!(user_name("$a$b_2"), "b_2");
+        // Kontrat üretimi adlar (`new_label`/`new_name`, program kancasında `p` önekli) olduğu gibi.
+        for ad in ["$while$L3", "$for$v12", "$types$pL0", "$types$pv7"] {
+            assert_eq!(user_name(ad), ad, "`{ad}` kontrat üretimi; kırpılmamalı");
+        }
+        // Önek biçiminde olmayanlar olduğu gibi.
+        for ad in ["sayac", "$tek", "$$x", "$a$"] {
+            assert_eq!(user_name(ad), ad, "`{ad}` iç önek biçiminde değil");
+        }
+        // Kırpılmış ad rakamla başlamaz ama `L`/`v` ile başlayıp rakamsız devam edebilir.
+        assert_eq!(user_name("$m$Liste"), "Liste");
+        assert_eq!(user_name("$m$v"), "v");
+        assert_eq!(user_name("$m$pLx"), "pLx");
+    }
+
+    #[test]
+    fn ic_onek_gizlenir() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let e = kos(&mut h, &["`{ad}` tanımsız", "$nesne$yardimci"], mc(MetaFn::Error, vec![mc(MetaFn::Name, vec![s(1)]), s(0)])).unwrap_err();
+        assert!(e.message.contains("`yardimci` tanımsız") && !e.message.contains('$'), "{{ad}} iç öneki göstermemeli: {}", e.message);
+        let e = kos(&mut h, &["`{ad}` tanımsız", "$while$L3"], mc(MetaFn::Error, vec![mc(MetaFn::Name, vec![s(1)]), s(0)])).unwrap_err();
+        assert!(e.message.contains("`$while$L3` tanımsız"), "kontrat üretimi ad olduğu gibi kalmalı: {}", e.message);
+        // name_text de kullanıcının adını yazar.
+        let yer = || vec![Inst::AddrLocal(0)];
+        let r = name_text_kos(&mut h, mc(MetaFn::Name, vec![s(0)]), yer(), 8, &["$nesne$ab"]).unwrap();
+        assert_eq!(r >> 32, 2, "yalnız `ab` yazılmalı");
+        assert_eq!(r & 0xFFFF_FFFF, 0x0000_6261, "`ab` ve NUL yazılmalı");
     }
 }

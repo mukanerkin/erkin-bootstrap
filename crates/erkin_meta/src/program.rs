@@ -9,6 +9,7 @@
 use crate::contract::ContractSet;
 use crate::host::{expr_span, Host, Item};
 use crate::vm::{Memory, Vm};
+use erkin_core::config::Layer;
 use erkin_core::ir::MetaFn;
 use erkin_syntax::ast::{BinOp, Decl, Expr, FnDef, Form, Program, StaticDef, StaticInit, Stmt, TypeExpr, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
@@ -560,6 +561,24 @@ pub(crate) fn static_node(host: &mut Host, name: String, size: u64) -> u64 {
     host.alloc_at(Item::Node(n), BUILT)
 }
 
+/// `static_data(ad, n, baytlar)`: `static ad[n] = [baytlar]` düğümü (konumu `replace` ile gelir).
+fn static_data_node(host: &mut Host, name: String, size: u64, bytes: &[u64]) -> u64 {
+    let mut b = Build { host, fix: BUILT };
+    let items = bytes
+        .iter()
+        .map(|&v| {
+            let mut n = Node::new(Kind::Int);
+            n.int = Some(v);
+            b.put(n, BUILT)
+        })
+        .collect();
+    let list = b.with_kids(Node::new(Kind::List), items, BUILT);
+    let mut n = Node::new(Kind::Static);
+    n.name = Some(name);
+    n.int = Some(size);
+    b.with_kids(n, vec![list], BUILT)
+}
+
 // ---- düğüm → AST ----
 
 fn node_of<'h>(host: &'h Host, h: u64) -> Result<(&'h Node, Span), Diagnostic> {
@@ -795,8 +814,8 @@ impl Host<'_, '_, '_> {
     }
 
     fn replace(&mut self, h: u64, x: u64) -> Result<(), Diagnostic> {
-        let (hk, span, up) = match self.node(h) {
-            Some((n, sp)) => (n.kind, sp, n.parent),
+        let (hk, span, up, public) = match self.node(h) {
+            Some((n, sp)) => (n.kind, sp, n.parent, n.public),
             None => return Err(self.bad("replace", "düğüm", h)),
         };
         let g = hk.group();
@@ -839,6 +858,10 @@ impl Host<'_, '_, '_> {
         }
         // `h` yerinde kalır: üst düğümü değişmez, yeni çocuklar `h`'yi üst düğüm bilir.
         n.parent = up;
+        // Üst seviye öğenin yerine kurulan öğe (`static_buf`, `static_data`) `pub` bayrağını devralır.
+        if g == Group::Top {
+            n.public |= public;
+        }
         let kids = n.kids.iter().copied().chain(n.ty).collect::<Vec<_>>();
         self.set_node(h, n, nspan);
         self.adopt(&kids, h);
@@ -939,6 +962,40 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
         MetaFn::SetType => host.set_type(a[0], a[1]).map(|_| 0),
         MetaFn::Replace => host.replace(a[0], a[1]).map(|_| 0),
         MetaFn::Layer => Ok(host.layer().unwrap_or(0)),
+        // Düğümün dosyasının katmanı; dosya katmansızsa (ya da tek dosyada) config katmanı.
+        MetaFn::LayerOf => {
+            let (_, sp) = host.node(a[0]).ok_or_else(|| host.bad(fname, "düğüm", a[0]))?;
+            match host.file_layer(sp.file) {
+                None => Ok(host.layer().unwrap_or(0)),
+                Some(ad) => match Layer::parse(ad) {
+                    Some(l) => Ok(l as u64),
+                    None => Err(host.bad(fname, &format!("bilinen katmanlı dosyada düğüm (`@{ad}` tanınmıyor)"), a[0])),
+                },
+            }
+        }
+        // Düğümün dosyası (`Span.file`; tek dosyada 0).
+        MetaFn::FileOf => match host.node(a[0]) {
+            Some((_, sp)) => Ok(sp.file as u64),
+            None => Err(host.bad(fname, "düğüm", a[0])),
+        },
+        MetaFn::IsPub => match host.node(a[0]) {
+            Some((n, _)) if matches!(n.kind, Kind::Fn | Kind::Static | Kind::Decl) => Ok(n.public as u64),
+            _ => Err(host.bad(fname, "fn, static ya da decl düğümü", a[0])),
+        },
+        MetaFn::StaticData => {
+            let name = host.name_arg(f, a[0], mem)?;
+            let bytes = match host.item(a[2]) {
+                Some(Item::List(v)) => v.clone(),
+                _ => return Err(host.bad(fname, "bayt listesi", a[2])),
+            };
+            if a[1] == 0 || bytes.len() as u64 > a[1] {
+                return Err(host.bad(fname, &format!("sıfırdan büyük ve bayt sayısından ({}) küçük olmayan boyut, {} verildi", bytes.len(), a[1]), a[2]));
+            }
+            if let Some(b) = bytes.iter().find(|&&b| b > 255) {
+                return Err(host.bad(fname, &format!("0..=255 aralığında bayt, {b} verildi"), a[2]));
+            }
+            Ok(static_data_node(host, name, a[1], &bytes))
+        }
         _ => Err(diag::meta_program_only(host.contract(), fname, None)),
     }
 }
@@ -998,6 +1055,7 @@ pub(crate) fn run_program_hooks_limited(set: &ContractSet, mut prog: Program, la
         // Her kanca kendi VM'i ve kendi arenasıyla koşar.
         let mut vm = Vm::load(c.module.clone(), &c.name)?;
         let mut host = Host::for_program(&c.name, &counter, layer);
+        host.set_files(prog.files.clone());
         let root = build_program(&mut host, &prog)?;
         // Kurulan öğenin geçici konumu teşhise sızmaz.
         let konum = |mut e: Diagnostic| {
@@ -1018,7 +1076,7 @@ mod tests {
     use crate::contract::LoadedContract;
     use crate::expand::Expander;
     use erkin_core::ir::{BinOp as IrOp, Function, Inst, MetaFn, Module};
-    use erkin_syntax::ast::{BinOp, Expr, Form, Stmt, StaticDef, TypeExpr};
+    use erkin_syntax::ast::{BinOp, Expr, FileInfo, Form, Stmt, StaticDef, TypeExpr};
     use erkin_syntax::parser::{parse, parse_with};
     use erkin_syntax::span::Span;
     use std::cell::Cell;
@@ -1770,5 +1828,180 @@ fn main() { return 0 }
         // Gidiş-dönüş: boş kanca programı değiştirmez.
         let bos = kanca(0, 0, vec![ret(i(0))], &[]);
         assert_eq!(kos(bos, src).unwrap(), prog, "yer adresi düğümden aynen geri dönmeli");
+    }
+
+    // ---- M5: dosya başına katman ve ilk değerli static ----
+
+    /// Üç fonksiyonun dönüş değerini `layer_of(fn)` yapan kanca.
+    fn katman_kancasi(n: u64) -> LoadedContract {
+        let mut body = Vec::new();
+        for k in 0..n {
+            let donus = ch(ch(ch(p(0), k), 1), 0);
+            body.push(drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![mc(MetaFn::LayerOf, vec![ch(p(0), k)])])])));
+        }
+        body.push(ret(i(0)));
+        kanca(0, 0, body, &[])
+    }
+    const UC_FN: &str = "fn a() {\n return 9\n}\nfn b() {\n return 9\n}\nfn c() {\n return 9\n}";
+    fn dosya(module: &str, layer: Option<&str>) -> FileInfo {
+        FileInfo { module: module.into(), path: format!("src/{module}.erkin"), layer: layer.map(str::to_string) }
+    }
+    fn donusler(p: &Program) -> Vec<u64> {
+        p.functions.iter().map(|f| match deger(&f.body[0]) { Expr::Int(v, _) => *v, e => panic!("int bekleniyordu: {e:?}") }).collect()
+    }
+
+    #[test]
+    fn layer_of_dosya_katmani() {
+        let mut prog = parse(UC_FN).unwrap();
+        prog.functions[1].span.file = 1;
+        prog.functions[2].span.file = 2;
+        prog.files = vec![dosya("p", Some("metal")), dosya("b", Some("sys")), dosya("c", None)];
+        let out = run_program_hooks(&set_of(vec![katman_kancasi(3)], vec![true]), prog, 3).unwrap();
+        // a: @metal dosyası 0; b: @sys dosyası 1; c: katmansız dosya config katmanını (3) alır.
+        assert_eq!(donusler(&out), vec![0, 1, 3], "her fn kendi dosyasının katmanını almalı");
+    }
+
+    #[test]
+    fn layer_of_tek_dosya() {
+        for k in [0, 2, 3] {
+            let out = run_program_hooks(&set_of(vec![katman_kancasi(3)], vec![true]), parse(UC_FN).unwrap(), k).unwrap();
+            assert_eq!(donusler(&out), vec![k; 3], "dosya tablosu boşken layer_of = layer() = {k}");
+        }
+    }
+
+    #[test]
+    fn layer_of_bilinmeyen_katman_teshis() {
+        let mut prog = parse(UC_FN).unwrap();
+        prog.files = vec![dosya("p", Some("uzay"))];
+        let e = run_program_hooks(&set_of(vec![katman_kancasi(1)], vec![true]), prog, 0).unwrap_err();
+        assert_eq!(e.code, "E0050", "tanınmayan dosya katmanı sessizce geçmemeli: {}", e.message);
+        assert!(e.message.contains("layer_of"), "mesaj işlevi anmalı: {}", e.message);
+    }
+
+    /// `replace(child(p, 0), static_data("u", n, [bayt..]))` kancası.
+    fn static_data_kancasi(n: u64, baytlar: &[u64]) -> LoadedContract {
+        let mut body = vec![st(0, mc(MetaFn::List, vec![]))];
+        for &b in baytlar {
+            body.push(drop_(mc(MetaFn::ListPush, vec![l(0), i(b)])));
+        }
+        body.push(drop_(mc(MetaFn::Replace, vec![ch(p(0), 0), mc(MetaFn::StaticData, vec![s(0), i(n), l(0)])])));
+        body.push(ret(i(0)));
+        kanca(1, 0, body, &["u"])
+    }
+
+    #[test]
+    fn static_data_ilk_degerli_static_kurar() {
+        let src = "static t: u64\nfn main() { return 0 }";
+        let konum = parse(src).unwrap().statics[0].span;
+        let out = kos(static_data_kancasi(4, &[1, 255]), src).unwrap();
+        assert_eq!(
+            out.statics,
+            vec![StaticDef { name: "u".into(), size: Some(4), ty: None, init: Some(vec![(1, konum), (255, konum)]), init_expr: None, public: false, span: konum }],
+            "static_data boyutlu, bayt ilk değerli static düğümü kurmalı; konum değiştirilen düğümünki"
+        );
+        // Boş liste: ilk değeri boş (bütün baytlar sıfır).
+        let out = kos(static_data_kancasi(2, &[]), src).unwrap();
+        assert_eq!(out.statics[0].init, Some(vec![]), "boş bayt listesi boş ilk değer olmalı");
+    }
+
+    #[test]
+    fn static_data_yanlis_bayt_ve_sayi() {
+        let src = "static t: u64\nfn main() { return 0 }";
+        let e = kos(static_data_kancasi(4, &[1, 256]), src).unwrap_err();
+        assert_eq!(e.code, "E0050", "0..=255 dışı bayt reddedilmeli: {}", e.message);
+        assert!(e.message.contains("static_data"), "mesaj işlevi anmalı: {}", e.message);
+        let e = kos(static_data_kancasi(2, &[1, 2, 3]), src).unwrap_err();
+        assert_eq!(e.code, "E0050", "boyuttan fazla bayt reddedilmeli: {}", e.message);
+        let e = kos(static_data_kancasi(0, &[]), src).unwrap_err();
+        assert_eq!(e.code, "E0050", "sıfır boyut reddedilmeli: {}", e.message);
+    }
+
+    #[test]
+    fn file_of_ve_is_pub() {
+        // Dönüş değeri `file_of(fn) * 10 + is_pub(fn)`.
+        let mut body = Vec::new();
+        for k in 0..3 {
+            let donus = ch(ch(ch(p(0), k), 1), 0);
+            let deger = bin(IrOp::Add, bin(IrOp::Mul, mc(MetaFn::FileOf, vec![ch(p(0), k)]), i(10)), mc(MetaFn::IsPub, vec![ch(p(0), k)]));
+            body.push(drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![deger])])));
+        }
+        body.push(ret(i(0)));
+        let c = || kanca(0, 0, body.clone(), &[]);
+        let mut prog = parse(UC_FN).unwrap();
+        prog.functions[1].span.file = 2;
+        prog.functions[1].public = true;
+        prog.functions[2].span.file = 1;
+        prog.files = vec![dosya("p", None), dosya("b", None), dosya("c", None)];
+        let out = run_program_hooks(&set_of(vec![c()], vec![true]), prog, 0).unwrap();
+        assert_eq!(donusler(&out), vec![0, 21, 10], "file_of span.file, is_pub pub bayrağı olmalı");
+        // Tek dosyada file_of 0.
+        let out = run_program_hooks(&set_of(vec![c()], vec![true]), parse(UC_FN).unwrap(), 0).unwrap();
+        assert_eq!(donusler(&out), vec![0, 0, 0], "tek dosyada file_of 0, pub yok");
+        // is_pub yalnız fn, static ve decl düğümünde.
+        let c = kanca(0, 0, vec![drop_(mc(MetaFn::IsPub, vec![ch(ch(p(0), 0), 1)])), ret(i(0))], &[]);
+        let e = kos(c, UC_FN).unwrap_err();
+        assert_eq!(e.code, "E0050", "blok düğümünün pub bayrağı yok: {}", e.message);
+        assert!(e.message.contains("is_pub"), "mesaj işlevi anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn ust_seviye_replace_pub_korur() {
+        // `types` türlü static'i `static_buf`/`static_data` ile değiştirir; `pub` kaybolmamalı.
+        let src = "pub static t: u64\nstatic u: u64\nfn main() { return 0 }";
+        let c = |f: MetaFn| {
+            let mut body = Vec::new();
+            for k in 0..2 {
+                let yeni = match f {
+                    MetaFn::StaticBuf => mc(f, vec![ch(p(0), k), i(8)]),
+                    _ => mc(f, vec![ch(p(0), k), i(8), mc(MetaFn::List, vec![])]),
+                };
+                body.push(drop_(mc(MetaFn::Replace, vec![ch(p(0), k), yeni])));
+            }
+            body.push(ret(i(0)));
+            kanca(0, 0, body, &[])
+        };
+        for f in [MetaFn::StaticBuf, MetaFn::StaticData] {
+            let out = kos(c(f), src).unwrap();
+            assert_eq!((out.statics[0].public, out.statics[1].public), (true, false), "`{}` ile değiştirmede pub korunmalı", f.name());
+        }
+    }
+
+    /// `file_text(dosya, &yerel0, max)`: sonuç fn 0'ın dönüş değeri olur,
+    /// `uzunluk << 32 | load32(&yerel0)`.
+    fn file_text_kancasi(dosya: Vec<Inst>, max: u64) -> LoadedContract {
+        use erkin_core::ir::Width;
+        let mut deger = vec![Inst::AddrLocal(0), Inst::PushInt(0), Inst::Store(Width::W64)];
+        deger.extend(mc(MetaFn::FileText, vec![dosya, vec![Inst::AddrLocal(0)], i(max)]));
+        deger.extend([Inst::PushInt(32), Inst::Bin(IrOp::Shl), Inst::AddrLocal(0), Inst::Load(Width::W32), Inst::Bin(IrOp::Or)]);
+        let donus = ch(ch(ch(p(0), 0), 1), 0);
+        kanca(2, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![deger])])), ret(i(0))], &[])
+    }
+
+    #[test]
+    fn file_text_dosya_yolunu_yazar() {
+        let cok = || {
+            let mut prog = parse(UC_FN).unwrap();
+            prog.functions[1].span.file = 1;
+            prog.files = vec![dosya("p", None), dosya("b", Some("sys"))];
+            prog
+        };
+        let kos_ = |c: LoadedContract, prog: Program| run_program_hooks(&set_of(vec![c], vec![true]), prog, 0);
+        // fn b'nin dosyası: "src/b.erkin"; max 8 → 7 bayt "src/b.e" ve NUL.
+        let out = kos_(file_text_kancasi(mc(MetaFn::FileOf, vec![ch(p(0), 1)]), 8), cok()).unwrap();
+        assert_eq!(donusler(&out)[0], 7 << 32 | 0x2f63_7273, "`src/` ile başlayan 7 bayt yazılmalı");
+        // max 5 → "src/" ve NUL; max 0 → hiçbir şey yazılmaz.
+        let out = kos_(file_text_kancasi(i(1), 5), cok()).unwrap();
+        assert_eq!(donusler(&out)[0], 4 << 32 | 0x2f63_7273, "max 5: dört bayt ve NUL");
+        let out = kos_(file_text_kancasi(i(0), 0), cok()).unwrap();
+        assert_eq!(donusler(&out)[0], 0, "max 0 hiçbir şey yazmamalı");
+        // Geçersiz indeks meta hatası.
+        let e = kos_(file_text_kancasi(i(2), 8), cok()).unwrap_err();
+        assert_eq!(e.code, "E0050", "dosya tablosu dışındaki indeks reddedilmeli: {}", e.message);
+        assert!(e.message.contains("file_text"), "mesaj işlevi anmalı: {}", e.message);
+        // Tek dosya: 0 boş dize, başka indeks hata.
+        let out = kos_(file_text_kancasi(i(0), 8), parse(UC_FN).unwrap()).unwrap();
+        assert_eq!(donusler(&out)[0], 0, "tek dosyada boş dize (yalnız NUL)");
+        let e = kos_(file_text_kancasi(i(1), 8), parse(UC_FN).unwrap()).unwrap_err();
+        assert_eq!(e.code, "E0050", "tek dosyada 1 geçersiz: {}", e.message);
     }
 }

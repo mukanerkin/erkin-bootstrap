@@ -1,5 +1,6 @@
 //! `uncle test`: `<root>/tests/*.erkin` programlarını derler, çalıştırır ve
-//! başlık yorumlarındaki beklentilerle karşılaştırır.
+//! başlık yorumlarındaki beklentilerle karşılaştırır. Her test dosyası giriş dosyasıdır ve
+//! `use` ile `src/` dosyalarını içerebilir; `src/<proje>.erkin`'in `main`'i derlemeye girmez.
 
 use crate::build::{build_file, exit_code, resolve_project, write_atomic};
 use erkin_syntax::diag::{self, Diagnostic};
@@ -63,11 +64,11 @@ fn run_capture(path: &Path) -> std::io::Result<Output> {
 
 /// Bir test dosyasını sınar: `Ok(None)` geçti, `Ok(Some(neden))` kaldı,
 /// `Err` derleme/G-Ç teşhisi (yolu ile birlikte).
-fn check_one(file: &Path, config: &Path, cache: &Path, name: &str) -> Result<Option<String>, (PathBuf, Diagnostic)> {
+fn check_one(root: &Path, project: &str, file: &Path, cache: &Path, name: &str) -> Result<Option<String>, (PathBuf, Diagnostic)> {
     let shown = file.display().to_string();
     let src = std::fs::read_to_string(file).map_err(|e| (file.to_path_buf(), diag::io(&shown, e)))?;
     let expect = read_headers(&src);
-    let bytes = build_file(file, config, None)?;
+    let bytes = build_file(root, project, Some(file), None)?;
     let Some(exit_text) = expect.exit else {
         return Ok(Some("`// beklenen-cikis: N` başlığı yok".to_string()));
     };
@@ -111,12 +112,11 @@ pub fn test(source: &Path) -> i32 {
         }
     };
     files.sort();
-    let config = project.root.join("src/config.erkin");
     let cache = project.root.join("cache/tests");
     let (mut passed, total) = (0, files.len());
     for file in &files {
         let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string();
-        match check_one(file, &config, &cache, &name) {
+        match check_one(&project.root, &project.name, file, &cache, &name) {
             Ok(None) => {
                 println!("ok   {name}");
                 passed += 1;

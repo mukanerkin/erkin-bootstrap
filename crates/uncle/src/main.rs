@@ -6,6 +6,7 @@
 mod build;
 mod cli;
 mod new;
+mod sources;
 mod test;
 
 use cli::{parse_args, Command};

@@ -2,6 +2,7 @@
 //! çıktının atomik yazımı.
 
 use crate::cli::BuildArgs;
+use crate::sources::{hide_prefixes, load_project_sources};
 use erkin_core::config::{parse_config, Config, Layer};
 use erkin_core::ir::Module;
 use erkin_core::lower::lower;
@@ -12,7 +13,6 @@ use erkin_meta::load::{load_contracts, SearchPaths};
 use erkin_meta::program::run_program_hooks;
 use erkin_meta::vm::Vm;
 use erkin_syntax::ast::Program;
-use erkin_syntax::parser::parse_with;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -76,48 +76,58 @@ fn locate_load_failure(set: &ContractSet, root: &Path, d: Diagnostic) -> Failure
     (path, d)
 }
 
-/// `program` kancalarına verilen katman: dosyanın `@katman` satırı (birden çoksa en
-/// yükseği), yoksa config'teki. Bilinmeyen katman adı burada E0012 olur.
+/// `program` kancalarına verilen katman: giriş dosyasının `@katman` satırı (birden çoksa en
+/// yükseği), yoksa config'teki. Bilinmeyen katman adı burada E0012 olur. Öteki dosyaların
+/// katmanı `Program.files`'tadır.
 fn hook_layer(prog: &Program, cfg: &Config) -> Result<Layer, Diagnostic> {
     let mut highest = None;
-    for (name, span) in &prog.layers {
+    for (name, span) in prog.layers.iter().filter(|(_, s)| s.file == 0) {
         let l = Layer::parse(name).ok_or_else(|| diag::unknown_layer(name, *span))?;
         highest = highest.max(Some(l));
     }
     Ok(highest.unwrap_or(cfg.layer))
 }
 
-/// Bir giriş dosyasını kod üretmeden indirir: config → kontratlar → ayrıştırma
-/// (kontrat genişletmesiyle) → `program` kancaları → katman kuralı → `lower`. Teşhisle birlikte teşhisin
-/// ait olduğu dosyanın yolunu döndürür. `layer` verilirse config'teki katmanı ezer.
-/// `config`, `<kök>/src/config.erkin` olmalıdır (kontrat arama kökü ondan çıkar).
+/// Bir projeyi kod üretmeden indirir: config → kontratlar → kaynakları bulma ve her dosyayı
+/// ayrıştırma (kontrat genişletmesiyle) → birleştirme ve görünürlük → `program` kancaları →
+/// katman kuralı (dosya başına) → `lower`. Teşhisle birlikte teşhisin ait olduğu dosyanın
+/// yolunu döndürür (`span.file`'a göre). `layer` verilirse config'teki katmanı ezer.
+/// `test_file` verilirse giriş o dosyadır (bkz. `sources::load_project_sources`).
 pub fn front_end_full(
-    entry: &Path,
-    config: &Path,
+    root: &Path,
+    entry_module: &str,
+    test_file: Option<&Path>,
     layer: Option<Layer>,
 ) -> Result<(Module, Vec<(ResolvedContract, bool)>), Failure> {
+    let config = root.join("src/config.erkin");
     let read = |p: &Path| fs::read_to_string(p).map_err(|e| (p.to_path_buf(), diag::io(&p.display().to_string(), e)));
-    let cfg_text = read(config)?;
-    let mut cfg: Config = parse_config(&cfg_text).map_err(|d| (config.to_path_buf(), d))?;
+    let cfg_text = read(&config)?;
+    let mut cfg: Config = parse_config(&cfg_text).map_err(|d| (config.clone(), d))?;
     if let Some(l) = layer {
         cfg.layer = l;
     }
-    let src = read(entry)?;
 
-    let project_src = config.parent().unwrap_or(Path::new("."));
-    let root = project_src.parent().unwrap_or(Path::new("."));
+    let project_src = root.join("src");
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
-    let paths = SearchPaths::from_env(project_src, exe_dir.as_deref());
+    let paths = SearchPaths::from_env(&project_src, exe_dir.as_deref());
     let set = load_contracts(&cfg.contracts, &paths, root, &mut ExpanderFactory::default())?;
     let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
-    let prog = parse_with(&src, &expander).map_err(|d| (entry.to_path_buf(), d))?;
+    let (prog, files) = load_project_sources(root, entry_module, test_file, &expander)?;
+    // Teşhisin dosyası konumundan; konumsuz teşhis giriş dosyasına aittir. İç önekler silinir.
+    let info = prog.files.clone();
+    let at = |d: Diagnostic| {
+        let file = d.span.map_or(0, |s| s.file as usize);
+        (files.get(file).unwrap_or(&files[0]).clone(), hide_prefixes(d, &info))
+    };
     // Kancalar config sırasıyla, katman numarasıyla koşar: 0 @metal … 3 @script.
-    let layer = hook_layer(&prog, &cfg).map_err(|d| (entry.to_path_buf(), d))?;
-    let prog = run_program_hooks(&set, prog, layer as u64).map_err(|d| (entry.to_path_buf(), d))?;
+    let layer = hook_layer(&prog, &cfg).map_err(at)?;
+    let prog = run_program_hooks(&set, prog, layer as u64).map_err(at)?;
     check_contract_layers(&set, &cfg)?;
+    // `lower` katman kuralını birleşik programın bütün `@katman` satırlarına uygular: config
+    // katmanı her dosyanın katmanından düşük olamaz (E0011, o dosyanın konumuyla).
     let module = lower(&prog, &cfg).map_err(|d| {
         let owner = prog.expansions.iter().find(|(s, _)| Some(*s) == d.span).map(|(_, c)| c.clone());
-        (entry.to_path_buf(), match owner {
+        at(match owner {
             Some(c) => diag::in_contract_code(d, &c),
             None => d,
         })
@@ -131,18 +141,15 @@ pub fn front_end_full(
     Ok((module, resolved))
 }
 
-/// `front_end_full` ama yalnız indirilmiş modülü verir.
-pub fn front_end(entry: &Path, config: &Path, layer: Option<Layer>) -> Result<Module, Failure> {
-    front_end_full(entry, config, layer).map(|(m, _)| m)
-}
-
-/// Bir giriş dosyasını derler (bkz. `front_end`) ve kod üretir.
+/// Bir projeyi (ya da `test_file` ile bir test programını) derler ve kod üretir.
 pub fn build_file(
-    entry: &Path,
-    config: &Path,
+    root: &Path,
+    entry_module: &str,
+    test_file: Option<&Path>,
     layer: Option<Layer>,
 ) -> Result<Vec<u8>, (PathBuf, Diagnostic)> {
-    Ok(erkin_x86_64::compile(&front_end(entry, config, layer)?))
+    let (module, _) = front_end_full(root, entry_module, test_file, layer)?;
+    Ok(erkin_x86_64::compile(&module))
 }
 
 /// `with` anahtarlarını çözer; M1'de yalnız `layer`.
@@ -184,14 +191,13 @@ fn front_end_project(args: &BuildArgs) -> Result<(Project, Module, Vec<(Resolved
     let project = resolve_project(&args.source).map_err(|d| fail(&d))?;
     let layer = layer_override(&args.with).map_err(|d| fail(&d))?;
     let entry = project.root.join("src").join(format!("{}.erkin", project.name));
-    let config = project.root.join("src/config.erkin");
     // Teşhiste yol, kullanıcının verdiği köke göreli basılır.
     let shown = |p: &Path| args.source.join(p.strip_prefix(&project.root).unwrap_or(p));
     if !entry.is_file() {
         let d = diag::project_entry_missing(&shown(&entry).display().to_string());
         return Err(fail(&d));
     }
-    let (module, contracts) = front_end_full(&entry, &config, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
+    let (module, contracts) = front_end_full(&project.root, &project.name, None, layer).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
     Ok((project, module, contracts))
 }
 
