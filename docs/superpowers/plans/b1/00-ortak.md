@@ -25,7 +25,7 @@ arama: <proje>/src/<yol>.erkin → $ERKIN_HOME/lib (yoksa ~/.erkin/lib) → $UNC
 uncle check: dış modül başına `modül <yol> → <dosya>` satırı
 
 // Kitap örnek düzeni (Görev 1 koşucuyu yazar; Görev 3–5 doldurur)
-tests/kitap/<kitap>_<proje>/            // uncle projesi (src/config.erkin, src/<kitap>-<proje>.erkin ya da proje adı)
+tests/kitap/<kitap>_<proje>/            // uncle projesi (src/config.erkin, src/<kitap>_<proje>.erkin)
 tests/kitap/<…>/ornekler/<ad>.args      // isteğe bağlı: `args:` değeri, ör. input:girdi.txt, repeat:5
 tests/kitap/<…>/ornekler/<ad>.girdi     // isteğe bağlı: stdin
 tests/kitap/<…>/ornekler/<ad>.cikti     // zorunlu: beklenen stdout (bayt bayt)
