@@ -1,7 +1,8 @@
 @metal
 
 // `for i in a..b { <gövde> }` — a dahil, b hariç. `b` döngü başında bir kez
-// değerlendirilir ve üretilmiş bir değişkende tutulur.
+// değerlendirilir ve üretilmiş bir değişkende tutulur. Gövdede kalan `break` bitişe,
+// `continue` sayacı artıran deyime gider (sayaç artar, koşula dönülür).
 contract for {
     keywords [for]
 
@@ -28,6 +29,8 @@ contract for {
         let end = meta.new_name()
         let top = meta.new_label()
         let done = meta.new_label()
+        let next = meta.new_label()
+        meta.bind_jumps(body, done, next)
         let b = meta.block()
         // Aynı fonksiyonda ikinci `for i`: ad zaten bildirilmiş, atama üret.
         if meta.declared(i) {
@@ -39,6 +42,7 @@ contract for {
         meta.block_push(b, meta.label(top))
         meta.block_push(b, meta.if_not_goto(meta.binary("<", meta.name(i), meta.name(end)), done))
         meta.block_push(b, body)
+        meta.block_push(b, meta.label(next))
         meta.block_push(b, meta.assign(i, meta.binary("+", meta.name(i), meta.int(1))))
         meta.block_push(b, meta.goto(top))
         meta.block_push(b, meta.label(done))

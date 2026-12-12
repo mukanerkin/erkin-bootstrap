@@ -581,3 +581,284 @@ fn main() -> u64 {
     let dir = proje("sys", "while, for, match, types, enum", &[("p.erkin", kaynak)]);
     red_dizin(&dir, "E0045", "p.erkin:2:1", &["`types` kontratı", "`enum` kontratı `types`'tan önce listelenmeli: contracts = [enum, types]"]);
 }
+
+// ---- karakter sabiti ve `const` desenleri (Görev 1 ile) ----
+
+#[test]
+fn match_karakter_ve_const_deseni() {
+    gecer(
+        "@metal
+const ARTI = '+'
+const EKSI_BIR = -1
+
+fn islem(c) {
+    match c {
+        ARTI => { return 1 }
+        '-', '\\n' => { return 2 }
+        EKSI_BIR => { return 3 }
+        _ => { return 4 }
+    }
+    return 9
+}
+
+fn main() {
+    if islem(43) != 1 { return 1 }
+    if islem(45) != 2 { return 2 }
+    if islem(10) != 2 { return 3 }
+    if islem(0 - 1) != 3 { return 4 }
+    if islem('a') != 4 { return 5 }
+    return 0
+}
+",
+        "karakter sabiti ve const desen olmalı",
+    );
+    // `const` literal olduğu için aynı değerli karakter sabitiyle çakışır.
+    red(
+        "@metal
+const ARTI = '+'
+
+fn main() {
+    match 1 {
+        ARTI => { return 1 }
+        43 => { return 2 }
+    }
+    return 0
+}
+",
+        "7:9",
+        &["aynı desen"],
+    );
+}
+
+// ---- break / continue ----
+
+#[test]
+fn while_break() {
+    gecer(
+        "@metal
+fn main() {
+    let i = 0
+    while 1 {
+        if i == 7 { break }
+        i = i + 1
+    }
+    if i != 7 { return 1 }
+    // Koşulu hiç tutmayan döngüde break koşmaz.
+    while 0 { break }
+    return 0
+}
+",
+        "break döngüden çıkmalı",
+    );
+}
+
+#[test]
+fn while_continue() {
+    gecer(
+        "@metal
+fn main() {
+    let i = 0
+    let t = 0
+    while i < 10 {
+        i = i + 1
+        if (i & 1) == 0 { continue }
+        t = t + i
+    }
+    // 1 + 3 + 5 + 7 + 9
+    if t != 25 { return 1 }
+    return 0
+}
+",
+        "continue koşula dönmeli",
+    );
+}
+
+#[test]
+fn for_continue_sayaci_artirir() {
+    gecer(
+        "@metal
+fn main() {
+    let t = 0
+    for i in 0..5 {
+        if i == 2 { continue }
+        t = t + i
+    }
+    if t != 8 { return 1 }
+    let n = 0
+    for j in 0..100 {
+        if j == 4 { break }
+        n = n + 1
+    }
+    if n != 4 { return 2 }
+    return 0
+}
+",
+        "for'da continue sayacı artırmalı, break çıkmalı",
+    );
+}
+
+#[test]
+fn ic_ice_break() {
+    gecer(
+        "@metal
+fn main() {
+    let dis = 0
+    let ic = 0
+    for i in 0..3 {
+        let j = 0
+        while 1 {
+            if j == 2 { break }
+            j = j + 1
+            ic = ic + 1
+        }
+        if i == 1 { continue }
+        dis = dis + 1
+    }
+    if ic != 6 { return 1 }
+    if dis != 2 { return 2 }
+    return 0
+}
+",
+        "iç döngünün break'i yalnız içten çıkmalı",
+    );
+}
+
+#[test]
+fn match_icinde_break() {
+    gecer(
+        "@metal
+fn main() {
+    let i = 0
+    let t = 0
+    while 1 {
+        i = i + 1
+        match i {
+            2 => { continue }
+            5 => { break }
+            _ => { t = t + i }
+        }
+    }
+    // 1 + 3 + 4
+    if t != 8 { return 1 }
+    if i != 5 { return 2 }
+    return 0
+}
+",
+        "match kolundaki break/continue dış döngüye bağlanmalı",
+    );
+}
+
+/// B1.5 öncesi `while`/`for` kontratları (bind_jumps'sız); bayt özdeşliği bunlara karşı ölçülür.
+const ESKI_WHILE: &str = r#"@metal
+
+// `while <koşul> { <gövde> }` — varsayılan biçim (parse yazılmaz): form = [koşul, gövde].
+contract while {
+    keywords [while]
+
+    // top: koşulu değerlendir; sıfırsa bitişe atla; gövde; başa dön.
+    lower(form) {
+        let cond = meta.list_get(form, 0)
+        let body = meta.list_get(form, 1)
+        let top = meta.new_label()
+        let end = meta.new_label()
+        let b = meta.block()
+        meta.block_push(b, meta.label(top))
+        meta.block_push(b, meta.if_not_goto(cond, end))
+        meta.block_push(b, body)
+        meta.block_push(b, meta.goto(top))
+        meta.block_push(b, meta.label(end))
+        return b
+    }
+}
+"#;
+const ESKI_FOR: &str = r#"@metal
+
+// `for i in a..b { <gövde> }` — a dahil, b hariç. `b` döngü başında bir kez
+// değerlendirilir ve üretilmiş bir değişkende tutulur.
+contract for {
+    keywords [for]
+
+    parse(cur) {
+        let i = meta.parse_ident(cur)
+        meta.expect_word(cur, "in")
+        let from = meta.parse_expr(cur)
+        meta.expect_symbol(cur, "..")
+        let to = meta.parse_expr(cur)
+        let body = meta.parse_block(cur)
+        let f = meta.list()
+        meta.list_push(f, i)
+        meta.list_push(f, from)
+        meta.list_push(f, to)
+        meta.list_push(f, body)
+        return f
+    }
+
+    lower(form) {
+        let i = meta.list_get(form, 0)
+        let from = meta.list_get(form, 1)
+        let to = meta.list_get(form, 2)
+        let body = meta.list_get(form, 3)
+        let end = meta.new_name()
+        let top = meta.new_label()
+        let done = meta.new_label()
+        let b = meta.block()
+        // Aynı fonksiyonda ikinci `for i`: ad zaten bildirilmiş, atama üret.
+        if meta.declared(i) {
+            meta.block_push(b, meta.assign(i, from))
+        } else {
+            meta.block_push(b, meta.let(i, from))
+        }
+        meta.block_push(b, meta.let(end, to))
+        meta.block_push(b, meta.label(top))
+        meta.block_push(b, meta.if_not_goto(meta.binary("<", meta.name(i), meta.name(end)), done))
+        meta.block_push(b, body)
+        meta.block_push(b, meta.assign(i, meta.binary("+", meta.name(i), meta.int(1))))
+        meta.block_push(b, meta.goto(top))
+        meta.block_push(b, meta.label(done))
+        return b
+    }
+}
+"#;
+
+fn kopyala(kaynak: &Path, hedef: &Path) {
+    std::fs::create_dir_all(hedef).unwrap();
+    for g in std::fs::read_dir(kaynak).unwrap() {
+        let g = g.unwrap();
+        let yol = g.path();
+        if yol.is_dir() {
+            kopyala(&yol, &hedef.join(g.file_name()));
+        } else {
+            std::fs::copy(&yol, hedef.join(g.file_name())).unwrap();
+        }
+    }
+}
+
+/// Projeyi verilen kurulum kontrat dizinine karşı derler, ikiliyi döndürür.
+fn derle(proje: &Path, kontratlar: &Path) -> Vec<u8> {
+    let ad = proje.file_name().unwrap().to_str().unwrap().to_string();
+    let dir = temp_dir("bayt").join(&ad);
+    kopyala(proje, &dir);
+    let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
+        .env("UNCLE_CONTRACTS_DIR", kontratlar)
+        .env("UNCLE_LIB_DIR", root().join("lib"))
+        .env("ERKIN_HOME", temp_dir("home"))
+        .arg("compile")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{ad} derlenmeli: {}", out(&o));
+    std::fs::read(dir.join("target").join(&ad)).unwrap()
+}
+
+#[test]
+fn break_kullanmayan_dongu_bayt_ozdes() {
+    let yeni = std::fs::canonicalize(root().join("contracts")).unwrap();
+    let eski = temp_dir("eski-kontrat");
+    kopyala(&yeni, &eski);
+    std::fs::write(eski.join("while.erkin"), ESKI_WHILE).unwrap();
+    std::fs::write(eski.join("for.erkin"), ESKI_FOR).unwrap();
+    for p in ["tests/m3/dongu", "tests/m3/iki_for", "tests/m3/genislet", "tests/m3/uses_ile", "tests/m43/sha256"] {
+        let proje = root().join(p);
+        assert_eq!(derle(&proje, &eski), derle(&proje, &yeni), "{p}: break kullanmayan döngünün ikilisi değişmemeli");
+    }
+}

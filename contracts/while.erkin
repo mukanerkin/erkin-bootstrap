@@ -4,12 +4,14 @@
 contract while {
     keywords [while]
 
-    // top: koşulu değerlendir; sıfırsa bitişe atla; gövde; başa dön.
+    // top: koşulu değerlendir; sıfırsa bitişe atla; gövde; başa dön. Gövdede kalan
+    // `break` bitişe, `continue` başa gider (iç döngüler kendi deyimlerini önceden almıştır).
     lower(form) {
         let cond = meta.list_get(form, 0)
         let body = meta.list_get(form, 1)
         let top = meta.new_label()
         let end = meta.new_label()
+        meta.bind_jumps(body, end, top)
         let b = meta.block()
         meta.block_push(b, meta.label(top))
         meta.block_push(b, meta.if_not_goto(cond, end))
