@@ -16,6 +16,32 @@ pub struct Program {
     pub uses: Vec<(String, Span)>,
     /// Birleşik programın dosya tablosu (indeks = `Span.file`); tek dosyada boş.
     pub files: Vec<FileInfo>,
+    /// `const AD = değer` tanımları (B1.5). Birleştirme onları kancalardan önce yerine koyar ve
+    /// listeyi boşaltır; kontratlar ve `lower` `const` görmez.
+    pub consts: Vec<ConstDef>,
+}
+
+/// `[pub] const AD = değer`: yalnız üst seviyede.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstDef {
+    pub name: String,
+    pub value: ConstValue,
+    pub public: bool,
+    /// `const` kelimesinin konumu.
+    pub span: Span,
+    /// Adın konumu.
+    pub name_span: Span,
+}
+
+/// `const` değeri: çekirdek hesap yapmaz, yalnız bu biçimler yazılır.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConstValue {
+    /// Tamsayı literali ya da karakter sabiti.
+    Int(u64, Span),
+    /// `-literal`; yerine konduğunda yine `-literal` olur (tür kontratının literal kuralı için).
+    Neg(u64, Span),
+    /// Başka bir `const` adı.
+    Name(String, Span),
 }
 
 /// Birleşik programda bir kaynak dosya: modül adı, yolu ve `@katman`'ı.
@@ -62,6 +88,8 @@ pub struct ContractDef {
 pub struct StaticDef {
     pub name: String,
     pub size: Option<u64>,
+    /// `static ad[AD]`: boyut yerinde yazılan `const` adı; birleştirme `size`'a çevirir.
+    pub size_const: Option<(String, Span)>,
     pub ty: Option<TypeExpr>,
     /// `static ad[N] = [b0, ..]`: öğeler ve konumları; aralık ve sayı denetimi `lower`'da.
     pub init: Option<Vec<(u64, Span)>>,
@@ -102,12 +130,14 @@ pub enum TypeExpr {
     Name(String, Span),
     Ptr(Box<TypeExpr>, Span),
     Array(Box<TypeExpr>, u64, Span),
+    /// `[T; AD]`: boyutu bir `const` adı; birleştirme `Array`'e çevirir, kontratlar görmez.
+    ArrayConst(Box<TypeExpr>, String, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Ptr(_, s) | TypeExpr::Array(_, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Ptr(_, s) | TypeExpr::Array(_, _, s) | TypeExpr::ArrayConst(_, _, s) => *s,
         }
     }
 }
@@ -171,8 +201,9 @@ pub enum BinOp {
 pub enum Stmt {
     /// `let ad [: T] [= e]`; `value` `None` ise `ty` `Some`'dır.
     Let { name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: Span },
-    /// `let ad[N]`: yığında N baytlık sıfırlı tampon; `ad` adresidir.
-    LetBuf { name: String, size: u64, span: Span },
+    /// `let ad[N]`: yığında N baytlık sıfırlı tampon; `ad` adresidir. `let ad[AD]`'de
+    /// `size_const` boyut yerinde yazılan `const` adıdır; birleştirme `size`'a çevirir.
+    LetBuf { name: String, size: u64, size_const: Option<(String, Span)>, span: Span },
     Assign { name: String, value: Expr, span: Span },
     /// `yer = e`; `place` bir `Field` ya da `Index`'tir.
     Set { place: Expr, value: Expr, span: Span },
@@ -184,6 +215,10 @@ pub enum Stmt {
     Goto { name: String, span: Span },
     /// Aralık denetimi (0..=255) ve yazmaç denetimi indirmede yapılır.
     Raw { bytes: Vec<(u64, Span)>, clobbers: Vec<(String, Span)>, span: Span },
+    /// `break`: çekirdek okur, anlamı döngü kontratından (`meta.bind_jumps`); kalırsa E0073.
+    Break(Span),
+    /// `continue`: `break` gibi.
+    Continue(Span),
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -53,10 +53,12 @@ pub enum Kind {
     TypeName,
     TypePtr,
     TypeArray,
+    Break,
+    Continue,
 }
 
 /// Düğüm türü tablosu: `is`, `kind` ve `kind_code` yalnız bunu kullanır.
-const KINDS: [(Kind, &str); 30] = [
+const KINDS: [(Kind, &str); 32] = [
     (Kind::Program, "program"),
     (Kind::Fn, "fn"),
     (Kind::Param, "param"),
@@ -87,6 +89,8 @@ const KINDS: [(Kind, &str); 30] = [
     (Kind::TypeName, "type_name"),
     (Kind::TypePtr, "type_ptr"),
     (Kind::TypeArray, "type_array"),
+    (Kind::Break, "break"),
+    (Kind::Continue, "continue"),
 ];
 
 /// İşleç kodları (plan 00-ortak): `op(h)` ve `op_code("ad")` adın bu tablodaki
@@ -149,7 +153,7 @@ impl Kind {
         use Kind::*;
         match self {
             Int | Str | Name | Addr | Call | Unary | Binary | Field | Index | Cast => Group::Expr,
-            Block | Let | LetBuf | Assign | Set | Return | ExprStmt | If | Label | Goto | Raw => Group::Stmt,
+            Block | Let | LetBuf | Assign | Set | Return | ExprStmt | If | Label | Goto | Raw | Break | Continue => Group::Stmt,
             Decl | Static | Fn => Group::Top,
             TypeName | TypePtr | TypeArray => Group::Type,
             Param | List => Group::Exact,
@@ -220,6 +224,8 @@ fn item_kind(item: &Item) -> Option<Kind> {
             Stmt::Label { .. } => Kind::Label,
             Stmt::Goto { .. } => Kind::Goto,
             Stmt::Raw { .. } => Kind::Raw,
+            Stmt::Break(_) => Kind::Break,
+            Stmt::Continue(_) => Kind::Continue,
         },
         Item::Block(_) => Kind::Block,
         Item::List(_) => Kind::List,
@@ -227,7 +233,7 @@ fn item_kind(item: &Item) -> Option<Kind> {
         Item::Type(t) => match t {
             TypeExpr::Name(..) => Kind::TypeName,
             TypeExpr::Ptr(..) => Kind::TypePtr,
-            TypeExpr::Array(..) => Kind::TypeArray,
+            TypeExpr::Array(..) | TypeExpr::ArrayConst(..) => Kind::TypeArray,
         },
         Item::Cursor | Item::Label(_) | Item::Map(_) => return None,
     })
@@ -423,7 +429,8 @@ impl Build<'_, '_, '_, '_> {
                 };
                 self.with_kids(n, kids, *span)
             }
-            Stmt::LetBuf { name, size, span } => {
+            // `size_const` birleştirmede çözüldü; program kancaları yalnız sayı görür.
+            Stmt::LetBuf { name, size, span, .. } => {
                 let mut n = Node::new(Kind::LetBuf);
                 n.name = Some(name.clone());
                 n.int = Some(*size);
@@ -461,6 +468,8 @@ impl Build<'_, '_, '_, '_> {
                 n.extra = Extra::Raw(st.clone());
                 self.put(n, *span)
             }
+            Stmt::Break(span) => self.put(Node::new(Kind::Break), *span),
+            Stmt::Continue(span) => self.put(Node::new(Kind::Continue), *span),
         })
     }
 
@@ -535,6 +544,14 @@ impl Build<'_, '_, '_, '_> {
                 n.int = Some(*len);
                 self.with_kids(n, vec![k], *s)
             }
+            // Birleştirme `const` boyutunu çözer; çözülmemiş ad (yalnız ön yüzü atlayan
+            // çağıranlarda) sayısız `type_array` olur, kontrat boyutu 0 görmesin diye adı taşır.
+            TypeExpr::ArrayConst(e, name, s) => {
+                let k = self.ty(e);
+                let mut n = Node::new(Kind::TypeArray);
+                n.name = Some(name.clone());
+                self.with_kids(n, vec![k], *s)
+            }
         }
     }
 
@@ -551,6 +568,24 @@ impl Build<'_, '_, '_, '_> {
 /// `prog`'u `host` arenasında düğüm ağacına çevirir; kök tutamacını verir.
 pub(crate) fn build_program(host: &mut Host, prog: &Program) -> Result<u64, Diagnostic> {
     Build { host, fix: BUILT }.program(prog)
+}
+
+/// `bind_jumps` program kipinde: deyim düğümünün altındaki (`block` ve `if` gövdeleri)
+/// `break`/`continue` düğümleri yerinde `goto` düğümü olur; tutamaç ve konum aynı kalır.
+pub(crate) fn bind_node_jumps(host: &mut Host, h: u64, kir: &str, devam: &str) {
+    let Some((n, _)) = host.node(h) else { return };
+    let (kind, kids) = (n.kind, n.kids.clone());
+    match kind {
+        Kind::Break | Kind::Continue => {
+            let n = host.node_mut(h).expect("düğüm yukarıda okundu");
+            n.kind = Kind::Goto;
+            n.name = Some(if kind == Kind::Break { kir } else { devam }.to_string());
+        }
+        Kind::Block => kids.iter().for_each(|&k| bind_node_jumps(host, k, kir, devam)),
+        // 0. çocuk koşul ifadesidir; deyim içermez.
+        Kind::If => kids.iter().skip(1).for_each(|&k| bind_node_jumps(host, k, kir, devam)),
+        _ => {}
+    }
 }
 
 /// `static_buf(ad, n)`: `static ad[n]` düğümü (konumu `replace` ile gelir).
@@ -652,7 +687,7 @@ fn node_stmt(host: &Host, h: u64) -> Result<Stmt, Diagnostic> {
             };
             Stmt::Let { name: name_of(host, n, h)?, ty: ty()?, value, span }
         }
-        Kind::LetBuf => Stmt::LetBuf { name: name_of(host, n, h)?, size: n.int.unwrap_or(0), span },
+        Kind::LetBuf => Stmt::LetBuf { name: name_of(host, n, h)?, size: n.int.unwrap_or(0), size_const: None, span },
         Kind::Assign => Stmt::Assign { name: name_of(host, n, h)?, value: e(0)?, span },
         Kind::Set => Stmt::Set { place: e(0)?, value: e(1)?, span },
         Kind::Return => Stmt::Return { value: e(0)?, span },
@@ -671,6 +706,8 @@ fn node_stmt(host: &Host, h: u64) -> Result<Stmt, Diagnostic> {
             Extra::Raw(st) => st.clone(),
             _ => return Err(host.bad("program", "opak `raw` deyimi", h)),
         },
+        Kind::Break => Stmt::Break(span),
+        Kind::Continue => Stmt::Continue(span),
         _ => return Err(host.bad("program", &format!("`{}` yerine deyim", n.kind.name()), h)),
     })
 }
@@ -681,7 +718,10 @@ fn node_type(host: &Host, h: u64) -> Result<TypeExpr, Diagnostic> {
     Ok(match n.kind {
         Kind::TypeName => TypeExpr::Name(name_of(host, n, h)?, sp),
         Kind::TypePtr => TypeExpr::Ptr(k(0)?, sp),
-        Kind::TypeArray => TypeExpr::Array(k(0)?, n.int.unwrap_or(0), sp),
+        Kind::TypeArray => match (&n.name, n.int) {
+            (Some(name), None) => TypeExpr::ArrayConst(k(0)?, name.clone(), sp),
+            _ => TypeExpr::Array(k(0)?, n.int.unwrap_or(0), sp),
+        },
         _ => return Err(host.bad("program", &format!("`{}` yerine tür", n.kind.name()), h)),
     })
 }
@@ -741,7 +781,7 @@ fn node_top(host: &Host, h: u64, out: &mut Program) -> Result<(), Diagnostic> {
                     init_expr = Some(StaticInit::Scalar(node_expr(host, x)?));
                 }
             }
-            out.statics.push(StaticDef { name: name_of(host, n, h)?, size: n.int, ty, init, init_expr, public: n.public, span });
+            out.statics.push(StaticDef { name: name_of(host, n, h)?, size: n.int, size_const: None, ty, init, init_expr, public: n.public, span });
         }
         Kind::Fn => {
             let (list, _) = node_of(host, kid(host, n, h, 0)?)?;
@@ -774,6 +814,7 @@ pub(crate) fn take_program(host: &Host, root: u64, orig: &Program) -> Result<Pro
         expansions: orig.expansions.clone(),
         uses: orig.uses.clone(),
         files: orig.files.clone(),
+        consts: orig.consts.clone(),
     };
     let (n, _) = node_of(host, root)?;
     for &x in &n.kids.clone() {
@@ -1711,6 +1752,38 @@ fn main() { return 0 }
     }
 
     #[test]
+    fn break_continue_kodlari() {
+        // B1.5 sözleşmesi: `break` 31, `continue` 32; ağaçtan aynen döner.
+        let src = "fn f(a) {\n break\n if a { continue }\n}";
+        let c = kanca(1, 4, vec![
+            st(0, fn_blok()),
+            sart(esit(mc(MetaFn::Kind, vec![ch(l(0), 0)]), i(31)), p(0), 0, 0),
+            sart(esit(mc(MetaFn::Kind, vec![ch(ch(ch(l(0), 1), 1), 0)]), i(32)), p(0), 0, 1),
+            sart(esit(mc(MetaFn::KindCode, vec![s(1)]), i(31)), p(0), 0, 2),
+            sart(esit(mc(MetaFn::KindCode, vec![s(2)]), i(32)), p(0), 0, 3),
+            ret(i(0)),
+        ], &["break/continue kodu yanlış", "break", "continue"]);
+        assert_eq!(kos(c, src).unwrap(), parse(src).unwrap(), "break/continue ağaçtan aynen dönmeli");
+    }
+
+    #[test]
+    fn bind_jumps_program_kipinde() {
+        // bind_jumps(gövde, "kir", "devam"): iç içe `if` dahil bütün break/continue goto olur.
+        let src = "fn f(a) {\n break\n if a { continue } else { if a { break } }\n}";
+        let c = kanca(0, 0, vec![
+            drop_(mc(MetaFn::BindJumps, vec![fn_blok(), s(0), s(1)])),
+            ret(i(0)),
+        ], &["kir", "devam"]);
+        let out = kos(c, src).unwrap();
+        let g = govde(&out);
+        assert_eq!(g[0], Stmt::Goto { name: "kir".into(), span: Span::new(2, 2) }, "break → goto kir, konum break'inki");
+        let Stmt::If { then, els: Some(els), .. } = &g[1] else { panic!("if bekleniyordu: {:?}", g[1]) };
+        assert_eq!(then[0], Stmt::Goto { name: "devam".into(), span: Span::new(3, 9) });
+        let Stmt::If { then: ic, .. } = &els[0] else { panic!("iç if bekleniyordu") };
+        assert_eq!(ic[0], Stmt::Goto { name: "kir".into(), span: Span::new(3, 34) });
+    }
+
+    #[test]
     fn kurulan_ogenin_turu() {
         let c = kanca(0, 4, vec![
             sart(esit(mc(MetaFn::Kind, vec![mc(MetaFn::Int, vec![i(5)])]), i(18)), p(0), 0, 0),
@@ -1803,8 +1876,8 @@ fn main() { return 0 }
             ret(i(0)),
         ], &["t", "u"]);
         let out = kos(c, src).unwrap();
-        assert_eq!(govde(&out)[0], Stmt::LetBuf { name: "t".into(), size: 16, span: let_konum }, "let_buf → Stmt::LetBuf");
-        assert_eq!(out.statics, vec![StaticDef { name: "u".into(), size: Some(32), ty: None, init: None, init_expr: None, public: false, span: static_konum }], "static_buf → static düğümü");
+        assert_eq!(govde(&out)[0], Stmt::LetBuf { name: "t".into(), size: 16, size_const: None, span: let_konum }, "let_buf → Stmt::LetBuf");
+        assert_eq!(out.statics, vec![StaticDef { name: "u".into(), size: Some(32), size_const: None, ty: None, init: None, init_expr: None, public: false, span: static_konum }], "static_buf → static düğümü");
         // int_value: let_buf ve static boyutu
         let c = kanca(0, 2, vec![
             sart(bin(IrOp::Eq, mc(MetaFn::IntValue, vec![ch(p(0), 0)]), i(8)), p(0), 0, 0),
@@ -1903,7 +1976,7 @@ fn main() { return 0 }
         let out = kos(static_data_kancasi(4, &[1, 255]), src).unwrap();
         assert_eq!(
             out.statics,
-            vec![StaticDef { name: "u".into(), size: Some(4), ty: None, init: Some(vec![(1, konum), (255, konum)]), init_expr: None, public: false, span: konum }],
+            vec![StaticDef { name: "u".into(), size: Some(4), size_const: None, ty: None, init: Some(vec![(1, konum), (255, konum)]), init_expr: None, public: false, span: konum }],
             "static_data boyutlu, bayt ilk değerli static düğümü kurmalı; konum değiştirilen düğümünki"
         );
         // Boş liste: ilk değeri boş (bütün baytlar sıfır).

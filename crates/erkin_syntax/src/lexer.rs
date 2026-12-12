@@ -87,6 +87,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 }
             }
             '"' => out.push(Token { tok: lex_string(&mut cur)?, span }),
+            '\'' => out.push(Token { tok: lex_char(&mut cur)?, span }),
             '0'..='9' => out.push(Token { tok: lex_number(&mut cur)?, span }),
             'A'..='Z' | 'a'..='z' | '_' => {
                 let mut name = String::new();
@@ -217,6 +218,63 @@ fn lex_string(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
                 let mut buf = [0u8; 4];
                 bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
             }
+        }
+    }
+}
+
+/// Karakter sabiti `'x'`: değeri baytın kendisi olan bir tamsayı. İçerik tek bir basılabilir
+/// ASCII baytı (0x20–0x7E) ya da kaçıştır (dizedekiler ve `\'`). Hatalar E0071, konum açılış
+/// tırnağı; bilinmeyen kaçış E0003, konum ters bölü.
+fn lex_char(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
+    let open = cur.span();
+    cur.bump(); // açılış tırnağı
+    let value = match cur.peek() {
+        None | Some('\n') => return Err(diag::char_unterminated(open)),
+        Some('\'') => return Err(diag::char_empty(open)),
+        Some('\\') => {
+            let at = cur.span();
+            cur.bump();
+            let esc = match cur.peek() {
+                None | Some('\n') => return Err(diag::char_unterminated(open)),
+                Some(e) => e,
+            };
+            cur.bump();
+            match esc {
+                'n' => b'\n',
+                't' => b'\t',
+                '\\' => b'\\',
+                '"' => b'"',
+                '\'' => b'\'',
+                '0' => 0,
+                other => return Err(diag::unknown_escape(other, at)),
+            }
+        }
+        Some(c) => {
+            cur.bump();
+            if !(' '..='~').contains(&c) {
+                // Kapanmamış olsa da önce bayt kuralı: `'ü` de `'ü'` de aynı teşhisi alır.
+                return Err(diag::char_not_byte(c, open));
+            }
+            c as u8
+        }
+    };
+    match cur.peek() {
+        Some('\'') => {
+            cur.bump();
+            Ok(Tok::Int(value as u64))
+        }
+        None | Some('\n') => Err(diag::char_unterminated(open)),
+        Some(_) => {
+            // Aynı satırda kapanıyorsa fazla karakter, kapanmıyorsa kapanmamış sabit.
+            let mut i = cur.pos;
+            while let Some(&c) = cur.chars.get(i) {
+                match c {
+                    '\'' => return Err(diag::char_too_long(open)),
+                    '\n' => break,
+                    _ => i += 1,
+                }
+            }
+            Err(diag::char_unterminated(open))
         }
     }
 }
@@ -446,6 +504,50 @@ mod tests {
     #[test]
     fn crlf_satir_sonu_olur() {
         assert_eq!(toks("a\r\nb"), vec![Tok::Ident("a".into()), Tok::Newline, Tok::Ident("b".into()), Tok::Eof]);
+    }
+
+    #[test]
+    fn karakter_sabiti_deger() {
+        // Değerler ASCII tablosundan: a=0x61, \n=0x0A, '=0x27, \=0x5C, "=0x22, NUL=0, boşluk=0x20, ~=0x7E.
+        let durumlar: [(&str, u64); 9] = [
+            ("'a'", 97),
+            ("'\\n'", 10),
+            ("'\\t'", 9),
+            ("'\\''", 39),
+            ("'\\\\'", 92),
+            ("'\"'", 34),
+            ("'\\0'", 0),
+            ("' '", 32),
+            ("'~'", 126),
+        ];
+        for (src, v) in durumlar {
+            assert_eq!(toks(src), vec![Tok::Int(v), Tok::Eof], "`{src}` {v} olmalı");
+        }
+        assert_eq!(
+            toks("x == ':'"),
+            vec![Tok::Ident("x".into()), Tok::Op("=="), Tok::Int(58), Tok::Eof],
+            "karakter sabiti ifadede tamsayıdır"
+        );
+        let t = lex("  'a' b").unwrap();
+        assert_eq!((t[0].span, t[1].span), (Span::new(1, 3), Span::new(1, 7)), "konum açılış tırnağı; sonraki belirteç doğru sütunda");
+    }
+
+    #[test]
+    fn karakter_sabiti_hatalari() {
+        // Hepsi E0071, konum açılış tırnağı (1:5).
+        for src in ["x = ''", "x = 'ab'", "x = 'a", "x = 'a\n'", "x = 'ü'", "x = '\t'", "x = '"] {
+            let e = lex(src).unwrap_err();
+            assert_eq!((e.code, e.span), ("E0071", Some(Span::new(1, 5))), "`{}` E0071 ve tırnak konumu vermeli: {}", src.escape_debug(), e.message);
+        }
+        let e = lex("x = '\\q'").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0003", Some(Span::new(1, 6))), "bilinmeyen kaçış mevcut E0003, konum ters bölü");
+    }
+
+    #[test]
+    fn karakter_sabiti_dizeyi_bozmaz() {
+        assert_eq!(str_of("\"it's\""), b"it's".to_vec(), "dizedeki tek tırnak dokunulmaz");
+        assert_eq!(toks("\"'\" 'x'"), vec![Tok::Str(b"'".to_vec()), Tok::Int(120), Tok::Eof]);
+        assert_eq!(toks("// it's\na"), vec![Tok::Ident("a".into()), Tok::Eof], "yorumdaki tırnak dokunulmaz");
     }
 
     #[test]
