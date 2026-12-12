@@ -570,20 +570,20 @@ fn yerlesik_udiv_word() {
 
 #[test]
 fn yerlesik_argv_word() {
-    // argv → word: @sys'te u64'e `as` ister (3:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let a: u64 = argv(0)\n    return a\n}\n", "3:18", &["word", "u64", "as"]);
+    // argv → `*u8` (M4-3; M4-2'de word'dü): @sys'te u64'e `as` ister (3:18).
+    red("sys", "@sys\nfn main() -> u64 {\n    let a: u64 = argv(0)\n    return a\n}\n", "3:18", &["*u8", "u64", "as"]);
 }
 
 #[test]
 fn yerlesik_adres_word() {
-    // `&x` → word: @sys'te u64'e `as` ister (4:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let x: u64 = 1\n    let p: u64 = &x\n    return p\n}\n", "4:18", &["word", "u64", "as"]);
+    // `&x` → `*u64` (M4-3; M4-2'de word'dü): @sys'te u64'e `as` ister (4:18).
+    red("sys", "@sys\nfn main() -> u64 {\n    let x: u64 = 1\n    let p: u64 = &x\n    return p\n}\n", "4:18", &["*u64", "u64", "as"]);
 }
 
 #[test]
 fn yerlesik_dize_word() {
-    // Dize literali → word (rodata adresi): @sys'te u64'e `as` ister (3:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let s: u64 = \"abc\"\n    return 0\n}\n", "3:18", &["word", "u64", "as"]);
+    // Dize literali → `*u8` (M4-3; M4-2'de word'dü): @sys'te u64'e `as` ister (3:18).
+    red("sys", "@sys\nfn main() -> u64 {\n    let s: u64 = \"abc\"\n    return 0\n}\n", "3:18", &["*u8", "u64", "as"]);
 }
 
 #[test]
@@ -731,14 +731,14 @@ fn bilinmeyen_tur_u33() {
 
 #[test]
 fn bilinmeyen_tur_isaretci() {
-    // `*u8` M4-2'de yok (M4-3): konum tür işaretinin başı `*` (3:12).
-    red("metal", "@metal\nfn main() {\n    let p: *u8 = 0\n    return p\n}\n", "3:12", &["u8"]);
+    // `*u8` M4-3'te geçerli; işaretçinin içindeki bilinmeyen ad teşhis, konum ad (3:13).
+    red("metal", "@metal\nfn main() {\n    let p: *u33 = 0\n    return p\n}\n", "3:13", &["u33"]);
 }
 
 #[test]
 fn bilinmeyen_tur_dizi() {
-    // `[u8; 4]` M4-2'de yok: konum `[` (3:12).
-    red("metal", "@metal\nfn main() {\n    let d: [u8; 4] = 0\n    return d\n}\n", "3:12", &["u8"]);
+    // `[u8; 4]` M4-3'te geçerli; dizinin içindeki bilinmeyen ad teşhis, konum ad (3:13).
+    red("metal", "@metal\nfn main() {\n    let d: [u33; 4] = 0\n    return d\n}\n", "3:13", &["u33"]);
 }
 
 #[test]

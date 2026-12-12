@@ -1,43 +1,95 @@
 @metal
 
-// `types` — tamsayı türleri (M4-2). Çekirdek türsüzdür; bu kontrat tür işaretlerini
-// okur, denetler ve türlü programı türsüz çekirdek koda çevirir.
+// `types` — tamsayı türleri (M4-2), yapılar, diziler ve işaretçiler (M4-3). Çekirdek
+// türsüzdür; bu kontrat tür işaretlerini okur, denetler ve türlü programı türsüz çekirdek
+// koda çevirir.
 //
 // Akış (`program` kancası):
-//   1. geçiş: kökteki her `fn`'nin imzası (dönüş + parametre türleri) `sigs` tablosuna
+//   0. geçiş: `struct` bildirimleri yapı tablosuna yazılır (ad, alanlar), yerleşim (ofset,
+//      boyut, hiza; C kuralı) hesaplanır, bildirim silinir.
+//   1. geçiş: türlü `static`'ler `static_buf`'a iner (yapı/dizi boyutunda, skaler 8 bayt).
+//   2. geçiş: kökteki her `fn`'nin imzası (dönüş + parametre türleri) `sigs` tablosuna
 //      yazılır; katman kuralı (türsüz parametre/dönüş) burada denetlenir, işaretler silinir.
-//   2. geçiş: her `fn` için ad tablosu kurulur, gövde deyim deyim gezilir. Her ifadenin
+//   3. geçiş: her `fn` için ad tablosu kurulur, gövde deyim deyim gezilir. Her ifadenin
 //      türü `infer` ile alttan üste hesaplanır, `lower_expr` ile hedef türe göre denetlenip
-//      çevrilir (başa sarma, işaretli bölme/karşılaştırma/kaydırma, `as`).
+//      çevrilir (başa sarma, işaretli bölme/karşılaştırma/kaydırma, `as`, alan/indeks
+//      adresi ve `loadN`/`storeN`, işaretçi aritmetiği).
 //
 // Kanonik biçim: her türlü değer 64 bitte tutulur; işaretsizler sıfırla, işaretliler
 // işaretle genişletilmiş. Dar türde her işlemden sonra `& maske` ya da `sar(x << k, k)`.
 //
 // Tür kodları: 1 u8, 2 u16, 3 u32, 4 u64, 5 i8, 6 i16, 7 i32, 8 i64, 9 word,
 // 10 literal (henüz bağlanmamış: bağlam gelince sınır denetimiyle bağlanır).
+// 100 ve üstü bileşik türdür: tür tablosunun `kod - 100`. girdisi `[sınıf, a, b]`;
+// sınıf 1 işaretçi (a = eleman türü), 2 dizi (a = eleman, b = N), 3 yapı (a = yapı tanımı).
+// Aynı tür tek kod alır (tablo aranarak), böylece tür eşitliği kod eşitliğidir.
+//
+// Yapı tanımı bir tablodur: 0 ad, 1 alan tablosu (ad → [tür, ofset]), 2 boyut, 3 hiza,
+// 4 bildirim düğümü, 5 durum (0 hesaplanmadı, 1 hesaplanıyor, 2 hazır), 6 alan listesi.
+//
+// Ad tablolarındaki değer `tür + yer × 65536`: yer 0 değer (yerel, parametre), 1 tampon
+// (yapı/dizi yereli ya da static'i: adın değeri adresidir), 2 türlü skaler static (bellekte).
 //
 // Bağlam tamponu `c` (program kancasının yığınında):
 //   [0] katman  [8] imza tablosu  [16] fn'nin ad tablosu  [24] fn'nin dönüş türü
-//   [32] mesaj tamponu adresi  [40] mesaj uzunluğu
+//   [32] mesaj tamponu adresi  [40] mesaj uzunluğu  [48] tür tablosu  [56] yapı tablosu
+//   (ad → tür kodu)  [64] static ad tablosu
 contract types {
+    keywords [struct]
     uses [while, for]
 
+    // `struct Ad { alan: T, alan2: T }`: alanlar `,` ya da satır sonuyla ayrılır, son
+    // ayırıcı isteğe bağlı. Biçim = [ad, [[alan, tür], …]]; doğrulama `program` kancasında.
+    parse(cur) {
+        let name = meta.parse_ident(cur)
+        meta.expect_symbol(cur, "{")
+        let fields = meta.list()
+        meta.skip_newlines(cur)
+        while meta.peek_symbol(cur, "}") == 0 {
+            if meta.peek_word(cur, "fn") {
+                meta.error(0, "`struct` içinde metot yok; fonksiyonu yapının dışında yaz ve yapıya işaretçi al: `fn f(p: *Ad)`")
+            }
+            let pair = meta.list()
+            meta.list_push(pair, meta.parse_ident(cur))
+            meta.expect_symbol(cur, ":")
+            meta.list_push(pair, meta.parse_type(cur))
+            meta.list_push(fields, pair)
+            if meta.peek_symbol(cur, ",") {
+                meta.expect_symbol(cur, ",")
+            }
+            meta.skip_newlines(cur)
+        }
+        meta.expect_symbol(cur, "}")
+        let form = meta.list()
+        meta.list_push(form, name)
+        meta.list_push(form, fields)
+        return form
+    }
+
     program(p) {
-        let c[48]
+        let c[72]
         let msg[256]
         store64(c, meta.layer())
         store64(c + 8, meta.map())
         store64(c + 32, msg)
+        store64(c + 48, meta.list())
+        store64(c + 56, meta.map())
+        store64(c + 64, meta.map())
         let n = meta.child_count(p)
+        structs(p, n, c)
         let i = 0
+        while i < n {
+            let s = meta.child(p, i)
+            if meta.kind(s) == 4 && meta.type_of(s) != 0 {
+                static_decl(s, c)
+            }
+            i = i + 1
+        }
+        i = 0
         while i < n {
             let f = meta.child(p, i)
             if meta.kind(f) == 2 {
                 signature(f, c)
-            }
-            // Türlü `static` (yerleşimi, load/store'a inişi) M4-3'ün işi.
-            if meta.kind(f) == 4 && meta.type_of(f) != 0 {
-                meta.error(f, "`{ad}`: türlü `static` M4-3'te gelecek; şimdilik `static {ad}[N]` tamponu yaz")
             }
             i = i + 1
         }
@@ -56,7 +108,7 @@ contract types {
 
     // Türün bit genişliği (word 64).
     fn bits(t) {
-        if t == 9 {
+        if t >= 9 {
             return 64
         }
         if t > 4 {
@@ -79,7 +131,7 @@ contract types {
         return (1 << b) - 1
     }
 
-    // Tür adının dizesi (mesajlar için).
+    // Skaler tür adının dizesi (mesajlar için; bileşikler `msg_type` ile yazılır).
     fn tname(t) {
         if t == 1 { return "u8" }
         if t == 2 { return "u16" }
@@ -93,9 +145,10 @@ contract types {
         return "literal"
     }
 
-    // Tür düğümünü koda çevirir; bilinmeyen ad, işaretçi ve dizi teşhistir.
+    // Tür düğümünü koda çevirir; bilinmeyen ad ve `[T; 0]` teşhistir.
     fn type_code(tn, c) {
-        if meta.kind(tn) == 28 {
+        let k = meta.kind(tn)
+        if k == 28 {
             if meta.name_eq(tn, "u8") { return 1 }
             if meta.name_eq(tn, "u16") { return 2 }
             if meta.name_eq(tn, "u32") { return 3 }
@@ -105,40 +158,328 @@ contract types {
             if meta.name_eq(tn, "i32") { return 7 }
             if meta.name_eq(tn, "i64") { return 8 }
             if meta.name_eq(tn, "word") { return 9 }
-            meta.error(tn, "bilinmeyen tür adı `{ad}`; tamsayı türleri: u8 u16 u32 u64 i8 i16 i32 i64 word")
+            let st = meta.map_get(load64(c + 56), tn)
+            if st != 0 {
+                return st
+            }
+            meta.error(tn, "bilinmeyen tür adı `{ad}`; tamsayı türleri: u8 u16 u32 u64 i8 i16 i32 i64 word, ya da bir `struct` adı")
         }
-        // İşaretçi ve dizi: önce en içteki ad denetlenir (bilinmiyorsa teşhis orada),
-        // sonra yazılan tür mesaja kurulur: "`[u8; 4]` türü henüz yok".
-        let leaf = tn
-        while meta.kind(leaf) != 28 {
-            leaf = meta.child(leaf, 0)
+        let e = type_code(meta.child(tn, 0), c)
+        if k == 29 {
+            return intern(1, e, 0, c)
         }
-        type_code(leaf, c)
-        msg_start(c)
-        msg_str(c, "`")
-        type_text(tn, c)
-        msg_str(c, "` türü henüz yok: işaretçi ve dizi türleri M4-3'te gelir")
-        msg_fail(tn, c)
+        let n = meta.int_value(tn)
+        if n == 0 {
+            meta.error(tn, "dizi uzunluğu sıfırdan büyük olmalı: `[T; N]`, N > 0")
+        }
+        return intern(2, e, n, c)
+    }
+
+    // ---- bileşik türler ----
+
+    // Tür tablosunda [sınıf, a, b] girdisinin kodu; yoksa eklenir.
+    fn intern(k, a, b, c) {
+        let tt = load64(c + 48)
+        let n = meta.list_len(tt)
+        let i = 0
+        while i < n {
+            let e = meta.list_get(tt, i)
+            if meta.list_get(e, 0) == k && meta.list_get(e, 1) == a && meta.list_get(e, 2) == b {
+                return 100 + i
+            }
+            i = i + 1
+        }
+        let y = meta.list()
+        meta.list_push(y, k)
+        meta.list_push(y, a)
+        meta.list_push(y, b)
+        meta.list_push(tt, y)
+        return 100 + n
+    }
+
+    // Bileşik türün sınıfı (1 işaretçi, 2 dizi, 3 yapı); skalerde 0.
+    fn cls(t, c) {
+        if t < 100 {
+            return 0
+        }
+        return meta.list_get(meta.list_get(load64(c + 48), t - 100), 0)
+    }
+
+    // Bileşik türün `a` alanı: eleman türü ya da yapı tanımı.
+    fn part(t, c) {
+        return meta.list_get(meta.list_get(load64(c + 48), t - 100), 1)
+    }
+
+    // Dizi uzunluğu.
+    fn alen(t, c) {
+        return meta.list_get(meta.list_get(load64(c + 48), t - 100), 2)
+    }
+
+    fn is_ptr(t, c) {
+        return cls(t, c) == 1
+    }
+
+    // Yapı ya da dizi: değerle taşınmaz, adı adresidir.
+    fn is_agg(t, c) {
+        return cls(t, c) >= 2
+    }
+
+    // Bayt boyutu (yapıda yerleşim gerekirse hesaplanır).
+    fn size(t, c) {
+        let k = cls(t, c)
+        if k == 0 {
+            if t >= 9 {
+                return 8
+            }
+            return bits(t) >> 3
+        }
+        if k == 1 {
+            return 8
+        }
+        if k == 2 {
+            return alen(t, c) * size(part(t, c), c)
+        }
+        let sd = part(t, c)
+        layout(sd, c)
+        return meta.map_get(sd, 2)
+    }
+
+    // Hiza: tamsayıda boyutu, dizide elemanınki, yapıda en büyük alanınki.
+    fn align(t, c) {
+        let k = cls(t, c)
+        if k == 2 {
+            return align(part(t, c), c)
+        }
+        if k == 3 {
+            let sd = part(t, c)
+            layout(sd, c)
+            return meta.map_get(sd, 3)
+        }
+        return size(t, c)
+    }
+
+    // `a`'yı `n`'nin (2'nin kuvveti) katına yuvarlar.
+    fn round_up(a, n) {
+        return (a + n - 1) & (0 - n)
+    }
+
+    // ---- yapılar ----
+
+    // 0. geçiş: `struct` bildirimlerini tabloya yazar, yerleşimi hesaplar, bildirimi siler.
+    // Yapılar birbirini tanımdan önce anabilsin diye önce hepsi kaydedilir.
+    fn structs(p, n, c) {
+        let defs = meta.list()
+        let i = 0
+        while i < n {
+            let d = meta.child(p, i)
+            if meta.kind(d) == 5 && meta.name_eq(d, "struct") {
+                let form = meta.child(d, 0)
+                let name = meta.child(form, 0)
+                let fl = meta.child(form, 1)
+                if is_builtin_type(name) || meta.map_has(load64(c + 56), name) {
+                    msg_start(c)
+                    msg_str(c, "`")
+                    msg_name(c, name)
+                    msg_str(c, "` adı zaten bir tür adı; yapı adı bir kez ve yerleşik tür adlarından farklı olmalı")
+                    msg_fail(d, c)
+                }
+                if meta.child_count(fl) == 0 {
+                    msg_start(c)
+                    msg_str(c, "`")
+                    msg_name(c, name)
+                    msg_str(c, "` yapısı boş; en az bir alan yaz")
+                    msg_fail(d, c)
+                }
+                let sd = meta.map()
+                meta.map_set(sd, 0, name)
+                meta.map_set(sd, 4, d)
+                meta.map_set(sd, 5, 0)
+                meta.map_set(sd, 6, fl)
+                meta.map_set(load64(c + 56), name, intern(3, sd, 0, c))
+                meta.list_push(defs, sd)
+            }
+            i = i + 1
+        }
+        let m = meta.list_len(defs)
+        i = 0
+        while i < m {
+            let def = meta.list_get(defs, i)
+            layout(def, c)
+            meta.replace(meta.map_get(def, 4), 0)
+            i = i + 1
+        }
         return 0
     }
 
-    // Tür ifadesini yazıldığı gibi mesaja ekler (iç adlar bilinen türlerdir).
-    fn type_text(tn, c) {
-        let k = meta.kind(tn)
-        if k == 28 {
-            msg_str(c, tname(type_code(tn, c)))
+    fn is_builtin_type(h) {
+        return meta.name_eq(h, "u8") || meta.name_eq(h, "u16") || meta.name_eq(h, "u32") || meta.name_eq(h, "u64") || meta.name_eq(h, "i8") || meta.name_eq(h, "i16") || meta.name_eq(h, "i32") || meta.name_eq(h, "i64") || meta.name_eq(h, "word")
+    }
+
+    // C yerleşimi: her alan kendi hizasına yuvarlanır; boyut en büyük hizanın katı.
+    fn layout(sd, c) {
+        let st = meta.map_get(sd, 5)
+        if st == 2 {
             return 0
         }
-        if k == 29 {
-            msg_str(c, "*")
-            type_text(meta.child(tn, 0), c)
+        let d = meta.map_get(sd, 4)
+        if st == 1 {
+            msg_start(c)
+            msg_str(c, "`")
+            msg_name(c, meta.map_get(sd, 0))
+            msg_str(c, "` yapısı kendini değerle içeriyor (boyutu sonsuz olurdu); alanı işaretçi yap: `*")
+            msg_name(c, meta.map_get(sd, 0))
+            msg_str(c, "`")
+            msg_fail(d, c)
+        }
+        meta.map_set(sd, 5, 1)
+        let fl = meta.map_get(sd, 6)
+        let fm = meta.map()
+        let n = meta.child_count(fl)
+        let off = 0
+        let al = 1
+        let i = 0
+        while i < n {
+            let fld = meta.child(fl, i)
+            let fname = meta.child(fld, 0)
+            if meta.map_has(fm, fname) {
+                msg_start(c)
+                msg_str(c, "`")
+                msg_name(c, fname)
+                msg_str(c, "` alanı `")
+                msg_name(c, meta.map_get(sd, 0))
+                msg_str(c, "` yapısında iki kez yazılmış")
+                msg_fail(d, c)
+            }
+            let t = type_code(meta.child(fld, 1), c)
+            let a = align(t, c)
+            off = round_up(off, a)
+            let info = meta.list()
+            meta.list_push(info, t)
+            meta.list_push(info, off)
+            meta.map_set(fm, fname, info)
+            off = off + size(t, c)
+            if a > al {
+                al = a
+            }
+            i = i + 1
+        }
+        meta.map_set(sd, 1, fm)
+        meta.map_set(sd, 2, round_up(off, al))
+        meta.map_set(sd, 3, al)
+        meta.map_set(sd, 5, 2)
+        return 0
+    }
+
+    // `e.f`: alanın [tür, ofset] bilgisi. `bt` tabanın türü: yapı ya da yapıya işaretçi.
+    fn field_info(h, bt, c) {
+        let st = bt
+        if is_ptr(bt, c) {
+            st = part(bt, c)
+        }
+        if cls(st, c) != 3 {
+            msg_start(c)
+            msg_str(c, "`.{ad}` alan erişimi yapı olmayan değerde: türü ")
+            msg_type(c, bt)
+            msg_str(c, "; alan yalnız yapıda ya da yapıya işaretçide okunur")
+            msg_fail(h, c)
+        }
+        let sd = part(st, c)
+        let info = meta.map_get(meta.map_get(sd, 1), h)
+        if info == 0 {
+            msg_start(c)
+            msg_str(c, "`{ad}` alanı `")
+            msg_name(c, meta.map_get(sd, 0))
+            msg_str(c, "` yapısında yok")
+            msg_fail(h, c)
+        }
+        return info
+    }
+
+    // `e[i]`: elemanın türü. Dizi, `*T` ve `*[T; N]` (otomatik) indekslenir.
+    fn elem_type(h, bt, c) {
+        let k = cls(bt, c)
+        if k == 2 {
+            return part(bt, c)
+        }
+        if k == 1 {
+            let e = part(bt, c)
+            if cls(e, c) == 2 {
+                return part(e, c)
+            }
+            return e
+        }
+        msg_start(c)
+        msg_str(c, "indeks dizi ya da işaretçi olmayan değerde: türü ")
+        msg_type(c, bt)
+        msg_fail(h, c)
+        return 0
+    }
+
+    // Alan ya da indeks düğümünün adres ifadesi (taban ve indeks çevrilir).
+    fn place_addr(h, c) {
+        let b = meta.child(h, 0)
+        let bt = infer(b, c)
+        let off = 0
+        if meta.kind(h) == 25 {
+            off = meta.list_get(field_info(h, bt, c), 1)
+            lower_expr(b, bt, c)
+            if off == 0 {
+                return b
+            }
+            return meta.binary("+", b, meta.int(off))
+        }
+        let sz = size(elem_type(h, bt, c), c)
+        let i = meta.child(h, 1)
+        let it = infer(i, c)
+        if it > 10 {
+            msg_start(c)
+            msg_str(c, "indeks tamsayı olmalı; türü ")
+            msg_type(c, it)
+            msg_fail(i, c)
+        }
+        lower_own(i, c)
+        lower_expr(b, bt, c)
+        if meta.kind(i) == 18 {
+            off = meta.int_value(i) * sz
+            if off == 0 {
+                return b
+            }
+            return meta.binary("+", b, meta.int(off))
+        }
+        if sz == 1 {
+            return meta.binary("+", b, i)
+        }
+        return meta.binary("+", b, meta.binary("*", i, meta.int(sz)))
+    }
+
+    // ---- ad tablosu ----
+
+    // Adın tablo değeri (`tür + yer × 65536`): önce fn'nin adları, sonra türlü static'ler.
+    fn ninfo(h, c) {
+        let v = meta.map_get(load64(c + 16), h)
+        if v == 0 {
+            v = meta.map_get(load64(c + 64), h)
+        }
+        return v
+    }
+
+    fn ntype(v) {
+        if v == 0 {
+            return 9
+        }
+        return v & 65535
+    }
+
+    // 1. geçiş: türlü `static` → `static_buf` (yapı/dizi boyutunda; skaler 8 bayt).
+    fn static_decl(s, c) {
+        let t = type_code(meta.type_of(s), c)
+        if is_agg(t, c) {
+            meta.map_set(load64(c + 64), s, t + 65536)
+            meta.replace(s, meta.static_buf(s, size(t, c)))
             return 0
         }
-        msg_str(c, "[")
-        type_text(meta.child(tn, 0), c)
-        msg_str(c, "; ")
-        msg_num(c, meta.int_value(tn))
-        msg_str(c, "]")
+        meta.map_set(load64(c + 64), s, t + 2 * 65536)
+        meta.replace(s, meta.static_buf(s, 8))
         return 0
     }
 
@@ -146,11 +487,25 @@ contract types {
 
     // Örtük dönüşüm S → T olur mu (literal ayrıca sınır denetiminden geçer).
     fn conv(s, t, c) {
-        if s == t || t == 9 || s == 10 {
+        if s == t || s == 10 {
+            return is_agg(t, c) == 0
+        }
+        if is_agg(s, c) || is_agg(t, c) {
+            return 0
+        }
+        if t == 9 {
             return 1
         }
         if s == 9 {
             return load64(c) == 0
+        }
+        if is_ptr(s, c) || is_ptr(t, c) {
+            // `*[T; N] → *T` örtüktür; başka işaretçi geçişi `as` ister.
+            if is_ptr(s, c) && is_ptr(t, c) {
+                let e = part(s, c)
+                return cls(e, c) == 2 && part(e, c) == part(t, c)
+            }
+            return 0
         }
         if bits(s) >= bits(t) {
             return 0
@@ -196,17 +551,40 @@ contract types {
             return 10
         }
         if k == 20 {
-            let t = meta.map_get(load64(c + 16), h)
-            if t == 0 {
+            return ntype(ninfo(h, c))
+        }
+        if k == 19 {
+            return intern(1, 1, 0, c)
+        }
+        if k == 21 {
+            if meta.child_count(h) > 0 {
+                return intern(1, infer(meta.child(h, 0), c), 0, c)
+            }
+            let v = ninfo(h, c)
+            if v == 0 {
                 return 9
             }
-            return t
+            return intern(1, ntype(v), 0, c)
         }
         if k == 22 {
             return call_type(h, c)
         }
         if k == 23 {
-            return infer(meta.child(h, 0), c)
+            let t = infer(meta.child(h, 0), c)
+            if t > 10 {
+                msg_start(c)
+                msg_str(c, "tekli işleç ")
+                msg_type(c, t)
+                msg_str(c, " türünde kullanılamaz")
+                msg_fail(h, c)
+            }
+            return t
+        }
+        if k == 25 {
+            return meta.list_get(field_info(h, infer(meta.child(h, 0), c), c), 0)
+        }
+        if k == 26 {
+            return elem_type(h, infer(meta.child(h, 0), c), c)
         }
         if k == 24 {
             return binary_type(h, c)
@@ -214,7 +592,6 @@ contract types {
         if k == 27 {
             return type_code(meta.type_of(h), c)
         }
-        // str, addr; field/index M4-3'e kadar çekirdeğe kalır.
         return 9
     }
 
@@ -224,11 +601,29 @@ contract types {
         if o == 17 || o == 18 {
             return 10
         }
-        if o == 7 || o == 8 {
-            return infer(meta.child(h, 0), c)
-        }
         let a = infer(meta.child(h, 0), c)
         let b = infer(meta.child(h, 1), c)
+        if is_agg(a, c) || is_agg(b, c) {
+            msg_start(c)
+            msg_type(c, a)
+            msg_str(c, " ile ")
+            msg_type(c, b)
+            msg_str(c, " arasında işlem yok: yapı ve dizi değerle işlenmez; alanlarını ya da işaretçisini kullan")
+            msg_fail(h, c)
+        }
+        if is_ptr(a, c) && (o == 1 || o == 2) && b <= 10 {
+            ptr_arith_layer(h, c)
+            return a
+        }
+        if o == 7 || o == 8 {
+            if a > 10 || b > 10 {
+                ptr_op_fail(h, a, b, c)
+            }
+            return a
+        }
+        if (is_ptr(a, c) || is_ptr(b, c)) && (o < 9 || o > 14) {
+            ptr_op_fail(h, a, b, c)
+        }
         let u = unify(a, b, c)
         if u == 0 {
             msg_start(c)
@@ -244,6 +639,25 @@ contract types {
         return u
     }
 
+    // `@app`/`@script`'te işaretçi aritmetiği yasak (`p[i]` serbest).
+    fn ptr_arith_layer(h, c) {
+        if load64(c) >= 2 {
+            meta.error(h, "işaretçi aritmetiği `@app` ve `@script` katmanında yasak; `p[i]` indeksini kullan")
+        }
+        return 0
+    }
+
+    // İşaretçiyle izin verilmeyen işlem: yalnız `p + n`, `p - n` ve karşılaştırma var.
+    fn ptr_op_fail(h, a, b, c) {
+        msg_start(c)
+        msg_type(c, a)
+        msg_str(c, " ile ")
+        msg_type(c, b)
+        msg_str(c, " arasında bu işlem yok; işaretçide yalnız `p + n`, `p - n` ve aynı türden karşılaştırma var")
+        msg_fail(h, c)
+        return 0
+    }
+
     // Çağrının dönüş türü: kullanıcı fonksiyonu imzadan, yerleşik ad tablodan, gerisi word.
     fn call_type(h, c) {
         let sig = meta.map_get(load64(c + 8), h)
@@ -257,6 +671,7 @@ contract types {
         if meta.name_eq(h, "syscall") { return 8 }
         if meta.name_eq(h, "argc") { return 4 }
         if meta.name_eq(h, "len") { return 4 }
+        if meta.name_eq(h, "argv") { return intern(1, 1, 0, c) }
         return 9
     }
 
@@ -286,13 +701,20 @@ contract types {
     // Atama/argüman/dönüş: S → T örtük dönüşmüyorsa teşhis, sonra çeviri.
     fn coerce(h, t, c) {
         let s = infer(h, c)
+        if is_agg(s, c) || is_agg(t, c) {
+            copy_fail(h, s, t, c)
+        }
+        // İşaretçiye yalnız `0` literali örtük dönüşür (karşılaştırma sonucu değil).
+        if s == 10 && is_ptr(t, c) && meta.kind(h) != 18 {
+            s = 9
+        }
         if conv(s, t, c) == 0 {
             msg_start(c)
             msg_type(c, s)
             msg_str(c, " değeri ")
             msg_type(c, t)
             msg_str(c, " türüne örtük dönüşmez; `as ")
-            msg_str(c, tname(t))
+            type_text(c, t)
             msg_str(c, "` yaz")
             msg_fail(h, c)
         }
@@ -300,7 +722,22 @@ contract types {
         return 0
     }
 
-    // İfadeyi T türünde çevirir (T somut: 1..9). Önce çocuklar, sonra düğümün kendisi.
+    // Yapı/dizi kopyalama ya da değerle geçirme teşhisi.
+    fn copy_fail(h, s, t, c) {
+        let a = t
+        if is_agg(s, c) {
+            a = s
+        }
+        msg_start(c)
+        msg_type(c, a)
+        msg_str(c, " değeri kopyalanamaz ve değerle geçirilemez; işaretçi kullan (`&ad`, `*")
+        type_text(c, a)
+        msg_str(c, "`)")
+        msg_fail(h, c)
+        return 0
+    }
+
+    // İfadeyi T türünde çevirir (T somut: 1..9 ya da bileşik). Önce çocuklar, sonra düğüm.
     fn lower_at(h, t, c) {
         let k = meta.kind(h)
         if k == 18 {
@@ -318,6 +755,39 @@ contract types {
         }
         if k == 27 {
             return lower_cast(h, c)
+        }
+        if k == 20 {
+            let v = ninfo(h, c)
+            if v >> 16 == 2 {
+                meta.replace(h, meta.load(size(t, c) * 8, h))
+                if signed(t) {
+                    wrap(h, t)
+                }
+            }
+            return 0
+        }
+        if k == 21 {
+            if meta.child_count(h) > 0 {
+                meta.replace(h, place_addr(meta.child(h, 0), c))
+                return 0
+            }
+            // `&h` (h tampon ya da türlü static): adın kendisi adrestir.
+            if ninfo(h, c) >> 16 != 0 {
+                meta.replace(h, meta.name(h))
+            }
+            return 0
+        }
+        if k == 25 || k == 26 {
+            let a = place_addr(h, c)
+            if is_agg(t, c) {
+                meta.replace(h, a)
+                return 0
+            }
+            meta.replace(h, meta.load(size(t, c) * 8, a))
+            if signed(t) {
+                wrap(h, t)
+            }
+            return 0
         }
         return 0
     }
@@ -357,6 +827,16 @@ contract types {
         }
         if o == 7 || o == 8 {
             return lower_shift(h, o, a, b, t, c)
+        }
+        if is_ptr(t, c) {
+            // `p ± n`: n × boyut(T) ilerler.
+            lower_expr(a, t, c)
+            lower_own(b, c)
+            let sz = size(part(t, c), c)
+            if sz != 1 {
+                meta.replace(b, meta.binary("*", b, meta.int(sz)))
+            }
+            return 0
         }
         lower_expr(a, t, c)
         lower_expr(b, t, c)
@@ -445,6 +925,17 @@ contract types {
         if s == 10 {
             s = 9
         }
+        if is_agg(s, c) || is_agg(t, c) {
+            msg_start(c)
+            msg_type(c, s)
+            msg_str(c, " değeri ")
+            msg_type(c, t)
+            msg_str(c, " türüne `as` ile dönüşmez; yapı ve dizi dönüştürülmez, işaretçisi dönüştürülür")
+            msg_fail(h, c)
+        }
+        if is_ptr(s, c) != is_ptr(t, c) && load64(c) >= 2 {
+            meta.error(h, "tamsayı ↔ işaretçi `as` dönüşümü `@app` ve `@script` katmanında yasak")
+        }
         lower_expr(a, s, c)
         meta.replace(h, a)
         if s != t {
@@ -464,6 +955,10 @@ contract types {
             if sig != 0 && i + 1 < meta.list_len(sig) {
                 coerce(a, meta.list_get(sig, i + 1), c)
             } else {
+                let at = infer(a, c)
+                if is_agg(at, c) {
+                    copy_fail(a, at, at, c)
+                }
                 lower_own(a, c)
             }
             i = i + 1
@@ -494,7 +989,10 @@ contract types {
             return 0
         }
         let ok = 0
-        if signed(t) {
+        if t > 10 {
+            // İşaretçiye yalnız `0` literali örtük dönüşür.
+            ok = v == 0
+        } else if signed(t) {
             let top = 1 << (bits(t) - 1)
             ok = v < top || (neg && v == top)
         } else if neg {
@@ -525,7 +1023,17 @@ contract types {
         let sig = meta.list()
         let rt = meta.type_of(f)
         if rt != 0 {
-            meta.list_push(sig, type_code(rt, c))
+            let r = type_code(rt, c)
+            if is_agg(r, c) {
+                msg_start(c)
+                msg_str(c, "`{ad}` fonksiyonu ")
+                msg_type(c, r)
+                msg_str(c, " değeri döndüremez (yapı/dizi değerle taşınmaz); işaretçi döndür: `-> *")
+                type_text(c, r)
+                msg_str(c, "`")
+                msg_fail(f, c)
+            }
+            meta.list_push(sig, r)
             meta.set_type(f, 0)
         } else {
             if load64(c) != 0 {
@@ -540,7 +1048,17 @@ contract types {
             let p = meta.child(ps, i)
             let pt = meta.type_of(p)
             if pt != 0 {
-                meta.list_push(sig, type_code(pt, c))
+                let q = type_code(pt, c)
+                if is_agg(q, c) {
+                    msg_start(c)
+                    msg_str(c, "`{ad}` parametresi ")
+                    msg_type(c, q)
+                    msg_str(c, " değeriyle geçirilemez (yapı/dizi değerle taşınmaz); işaretçi kullan: `{ad}: *")
+                    type_text(c, q)
+                    msg_str(c, "`")
+                    msg_fail(p, c)
+                }
+                meta.list_push(sig, q)
                 meta.set_type(p, 0)
             } else {
                 if load64(c) != 0 {
@@ -591,12 +1109,10 @@ contract types {
             return 0
         }
         if k == 10 {
-            let t = meta.map_get(load64(c + 16), h)
-            if t == 0 {
-                t = 9
-            }
-            coerce(meta.child(h, 0), t, c)
-            return 0
+            return stmt_assign(h, c)
+        }
+        if k == 11 {
+            return stmt_set(h, c)
         }
         if k == 12 {
             coerce(meta.child(h, 0), load64(c + 24), c)
@@ -617,23 +1133,55 @@ contract types {
         return 0
     }
 
+    // Atama: değer adın türüne denetlenir; türlü skaler static'e atama belleğe yazar.
+    fn stmt_assign(h, c) {
+        let v = ninfo(h, c)
+        let t = ntype(v)
+        if v >> 16 == 1 {
+            copy_fail(meta.child(h, 0), t, t, c)
+        }
+        coerce(meta.child(h, 0), t, c)
+        if v >> 16 == 2 {
+            meta.replace(h, meta.store(size(t, c) * 8, meta.name(h), meta.child(h, 0)))
+        }
+        return 0
+    }
+
+    // `e.f = v`, `e[i] = v` → `storeN(adres, v)`.
+    fn stmt_set(h, c) {
+        let pl = meta.child(h, 0)
+        let t = infer(pl, c)
+        coerce(meta.child(h, 1), t, c)
+        let a = place_addr(pl, c)
+        meta.replace(h, meta.store(size(t, c) * 8, a, meta.child(h, 1)))
+        return 0
+    }
+
     // `let`: türlüyse değer o türe denetlenir ve işaret silinir; türsüzse değerin türünü alır.
     fn stmt_let(h, c) {
         let tn = meta.type_of(h)
         let has = meta.child_count(h) > 0
         let t = 9
         if tn != 0 {
-            // Değersiz türlü `let` (tür silinince çekirdekte `let x` kalırdı) M4-3'ün işi.
-            if has == 0 {
-                meta.error(h, "`{ad}`: değersiz türlü `let` M4-3'te gelecek; şimdilik bir başlangıç değeri ver: `let {ad}: T = 0`")
-            }
             t = type_code(tn, c)
             meta.set_type(h, 0)
             if has {
                 coerce(meta.child(h, 0), t, c)
+            } else if is_agg(t, c) {
+                // Değersiz yapı/dizi: yığında boyutu kadar sıfırlı tampon, adı adresidir.
+                meta.map_set(load64(c + 16), h, t + 65536)
+                meta.replace(h, meta.let_buf(h, size(t, c)))
+                return 0
+            } else {
+                // Değersiz skaler: sıfırla başlar.
+                meta.replace(h, meta.let(h, meta.int(0)))
             }
         } else if has {
-            t = concrete(infer(meta.child(h, 0), c))
+            let s = infer(meta.child(h, 0), c)
+            if is_agg(s, c) {
+                copy_fail(meta.child(h, 0), s, s, c)
+            }
+            t = concrete(s)
             lower_expr(meta.child(h, 0), t, c)
         }
         meta.map_set(load64(c + 16), h, t)
@@ -666,8 +1214,40 @@ contract types {
     // Tür adını ters tırnak içinde ekler.
     fn msg_type(c, t) {
         msg_str(c, "`")
-        msg_str(c, tname(t))
+        type_text(c, t)
         msg_str(c, "`")
+        return 0
+    }
+
+    // Tür adını yazıldığı gibi ekler: `u32`, `*u8`, `[u32; 64]`, `*[u8; 4]`, `IndexHeader`.
+    // Tür adını mesaja yazan tek yardımcı budur.
+    fn type_text(c, t) {
+        let k = cls(t, c)
+        if k == 0 {
+            msg_str(c, tname(t))
+            return 0
+        }
+        if k == 1 {
+            msg_str(c, "*")
+            type_text(c, part(t, c))
+            return 0
+        }
+        if k == 2 {
+            msg_str(c, "[")
+            type_text(c, part(t, c))
+            msg_str(c, "; ")
+            msg_num(c, alen(t, c))
+            msg_str(c, "]")
+            return 0
+        }
+        msg_name(c, meta.map_get(part(t, c), 0))
+        return 0
+    }
+
+    // Adlı öğenin metnini ekler (255 baytta keser).
+    fn msg_name(c, h) {
+        let n = load64(c + 40)
+        store64(c + 40, n + meta.name_text(h, load64(c + 32) + n, 256 - n))
         return 0
     }
 
