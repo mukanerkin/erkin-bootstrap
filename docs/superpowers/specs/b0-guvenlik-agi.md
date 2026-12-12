@@ -139,7 +139,12 @@ derleme anında dosya sistemine erişemez" kuralını bozmaz: kontrat kipi deği
 - **uncle:** `target` değerleri `x86_64-linux-elf | vm`; `run` ve `test` hedefe göre makine kodu ya da VM.
 - **Teşhis kodları:** E0065–E0070 (§3, §4), kurucular `diag.rs`'te.
 
-## 6. Kurucuya bırakılanlar
+## 6. İleride (kullanıcı notu, 2026-12-12)
+
+`args` şimdilik temel işi görür. Gerektikçe güçlendirilecek: dinamik parametreler, JSON değerler, kaçış
+ifadeleri (`\n`, `\{` …). Bu basamakta yapılmaz; ihtiyaç doğunca ayrı bir karar.
+
+## 7. Kurucuya bırakılanlar
 
 - VM bellek aralıklarının iç düzeni ve adres başlangıçları (yalnız 0 ve `GUARD` altı geçersiz kalır).
 - `ProgramIo` arayüzünün ayrıntısı; `mmap` bölgelerinin adreslenmesi.
