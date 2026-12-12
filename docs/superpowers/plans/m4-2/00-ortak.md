@@ -71,6 +71,18 @@ Tasarımın bıraktığı ayrıntılar burada kesinleşir.
 
 Kontrat adı mesajda zaten yer alır (E0045 biçimi: "`types` kontratı: …").
 
+### Dalga 1'den eklemeler (PM kararı, Görev 3'te yazıldı)
+
+- **`word` her literali alır** (negatifler ikiye tümleyen: `let w: word = -1`). Bağlamsız literal yine `u64`.
+- **`as`'ta literal kaynak `word` sayılır:** `-1 as u8` → 255.
+- **Dar işaretli `/`:** `sdiv`'den sonra işaretle genişletilir; `i8 -128 / -1` → −128 (tabloya eklendi).
+- **İşaretli `~`** kırpılmaz: kanonik değerin tümleyeni kanoniktir (sonuç tabloyla aynı).
+- **`@metal`'de örtük `word → dar T`** kanonik biçim için kırpılır (`& maske` / işaretle genişletme).
+- **`meta.error`'da `{ad}`:** mesajdaki `{ad}`, tutamaç adlı bir öğeyse adıyla değişir; adlar mesajlara böyle girer.
+- **Parametre konumu:** `param` düğümü parametre adının konumunu taşır (`FnDef.param_spans`); türsüz parametre
+  teşhisi `fn f(a)`'da 2:6'yı gösterir. Türsüz dönüş teşhisi parametrelerden önce gelir (konum fonksiyon).
+- **İşaretçi/dizi mesajı** yazılan türü anar (`*u8`, `[u8; 4]`); iç ad bilinmiyorsa teşhis o adın kendisindedir.
+
 ## İnceleme Odağı
 
 1. **Kanonik biçim** her işlemden sonra korunur: tekli `-`, `~`, `<<`, `as` dahil. (`let x: u8 = 0; x = x - 1` → 255; `let y: i8 = 127; y = y + 1` → −128.) → Görev 1, 2.
@@ -83,8 +95,8 @@ Kontrat adı mesajda zaten yer alır (E0045 biçimi: "`types` kontratı: …").
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga |
 |---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | `contracts/types.erkin` (tamsayılar, katman tablosu) ve kendi temel testleri | `contracts/`, `crates/uncle/tests/m42_temel.rs`, `tests/m42/temel/` | — | 1 |
-| 2 | [gorev-02.md](gorev-02.md) | kör test takımı: sözleşmeden türetilmiş uçtan uca testler | `crates/uncle/tests/m42.rs`, `tests/m42/` (temel/ hariç) | — | 1 |
-| 3 | [gorev-03.md](gorev-03.md) | Görev 2'nin takımını geçirmek, adım ölçümü, `docs/spec.md` | Görev 1'in oturumu | 1, 2 | 2 |
+| 1 | [gorev-01.md](gorev-01.md) | `contracts/types.erkin` (tamsayılar, katman tablosu) ve kendi temel testleri | `contracts/`, `crates/uncle/tests/m42_temel.rs`, `tests/m42/temel/` | — | ✅ dalda |
+| 2 | [gorev-02.md](gorev-02.md) | kör test takımı: sözleşmeden türetilmiş uçtan uca testler | `crates/uncle/tests/m42.rs`, `tests/m42/` (temel/ hariç) | — | ✅ dalda |
+| 3 | [gorev-03.md](gorev-03.md) | Görev 2'nin takımını geçirmek, adım ölçümü, `docs/spec.md` | Görev 1'in oturumu | 1, 2 | ✅ dalda (inceleme bekliyor) |
 
 Görev 2, kontratı görmeden yalnız bu sözleşmeden test yazar; böylece testler kontratın çıktısından kopyalanmaz. Dalga 1'in birleştirmesinde Görev 2'nin bazı testleri kırmızı kalabilir; PM birleşik dalı `main`'e almadan Görev 3'e (Görev 1'in oturumuna) verir.

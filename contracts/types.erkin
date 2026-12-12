@@ -103,10 +103,38 @@ contract types {
             if meta.name_eq(tn, "word") { return 9 }
             meta.error(tn, "bilinmeyen tür adı `{ad}`; tamsayı türleri: u8 u16 u32 u64 i8 i16 i32 i64 word")
         }
-        if meta.kind(tn) == 29 {
-            meta.error(tn, "bilinmeyen tür: işaretçi türü `*T` henüz yok (M4-3)")
+        // İşaretçi ve dizi: önce en içteki ad denetlenir (bilinmiyorsa teşhis orada),
+        // sonra yazılan tür mesaja kurulur: "`[u8; 4]` türü henüz yok".
+        let leaf = tn
+        while meta.kind(leaf) != 28 {
+            leaf = meta.child(leaf, 0)
         }
-        meta.error(tn, "bilinmeyen tür: dizi türü `[T; N]` henüz yok (M4-3)")
+        type_code(leaf, c)
+        msg_start(c)
+        msg_str(c, "`")
+        type_text(tn, c)
+        msg_str(c, "` türü henüz yok: işaretçi ve dizi türleri M4-3'te gelir")
+        msg_fail(tn, c)
+        return 0
+    }
+
+    // Tür ifadesini yazıldığı gibi mesaja ekler (iç adlar bilinen türlerdir).
+    fn type_text(tn, c) {
+        let k = meta.kind(tn)
+        if k == 28 {
+            msg_str(c, tname(type_code(tn, c)))
+            return 0
+        }
+        if k == 29 {
+            msg_str(c, "*")
+            type_text(meta.child(tn, 0), c)
+            return 0
+        }
+        msg_str(c, "[")
+        type_text(meta.child(tn, 0), c)
+        msg_str(c, "; ")
+        msg_num(c, meta.int_value(tn))
+        msg_str(c, "]")
         return 0
     }
 

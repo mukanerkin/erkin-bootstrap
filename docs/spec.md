@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M4-1b)
+# Erkin dil tanımı (M4-2)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -199,7 +199,7 @@ contract div {
 |---|---|---|---|
 | `program` | dosya | bildirimler, sonra `static`'ler, sonra `fn`'ler | — |
 | `fn` | fonksiyon | 0: `list` (param'lar), 1: `block` (gövde) | ad; tür = dönüş |
-| `param` | parametre | — | ad; tür |
+| `param` | parametre | — | ad; tür (konum: parametre adı, M4-2) |
 | `static` | `static` | — | ad; sayı = boyut (türlüyse 0); tür |
 | `decl` | üst seviye bildirim | 0: biçim | ad = kelime |
 | `block` · `list` | blok, biçim listesi | öğeler | — |
@@ -272,7 +272,7 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | | `block()` `block_push(blok, deyim_ya_da_blok)` | blok (iç bloklar düzleşir) |
 | adlar | `new_label()` `new_name()` | kullanıcının yazamayacağı `$` içeren etiket · ad |
 | liste | `list()` `list_push(l, x)` `list_get(l, i)` `list_len(l)` | — |
-| hata | `error(tutamaç, "mesaj")` | dönmez; E0045 (konum düğümün konumu) |
+| hata | `error(tutamaç, "mesaj")` | dönmez; E0045 (konum düğümün konumu). Mesajdaki her `{ad}`, tutamaç adı olan bir öğeyse (ad, etiket, ad ifadesi, adlı düğüm) onun adıyla değişir; adsızda olduğu gibi kalır (M4-2). Mesaj dize sabiti ya da kontratın kurduğu NUL'lu bir tampon olabilir |
 | tablo (M4-1) | `map()` `map_get(m, k)` `map_set(m, k, v)` `map_has(m, k)` | anahtar tamsayı, ad tutamacı ya da dize (adlar metinle karşılaştırılır); olmayan anahtar 0 |
 | bellek (M4-1) | `load(w, adr)` `store(w, adr, v)` | `loadW(adr)` ifadesi · `storeW(adr, v)` deyimi; w ∈ 8 16 32 64 |
 | | `let_buf(ad, n)` | `let ad[n]` deyimi |
@@ -327,9 +327,87 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
   üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
   yani art arda iki `for i` döngüsü yazılabilir.
 
+- `contracts/types.erkin` (M4-2): tamsayı türleri; aşağıda **`types` kontratı**.
+
 Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez; hiçbir şeyi değiştirmeyen bir `program` kancası da
 (bkz. `bayt_ozdes_m4`) (aynı program `contracts = []` ve `contracts = [while, for]`
 ile bayt bayt aynı ikiliyi üretir).
+
+### `types` kontratı (M4-2)
+
+`contracts = [types]` tür işaretlerini (`: T`, `-> T`, `e as T`) ve `/` `%`'yi anlamlandırır; türlü programı
+türsüz çekirdeğe çevirir ve işaretleri siler. Tamamen Erkin ile, `program` kancasında yazılmıştır
+(`uses [while, for]`). Tür işareti olmayan bir `@metal` program `contracts = []` ve `[types]` ile bayt bayt aynı
+ikiliyi verir.
+
+**Türler:** `u8 u16 u32 u64 i8 i16 i32 i64 word`. `word` türü yazılmamış her şeydir (64 bit, işaretsiz davranır).
+İşaretçi `*T`, dizi `[T; N]` ve bilinmeyen adlar teşhistir (işaretçi ve dizi M4-3'te).
+
+**Kanonik biçim:** her türlü değer 64 bitte tutulur; işaretsizler sıfırla, işaretliler işaretle genişletilmiş.
+
+**Örtük dönüşüm `S → T`** (atama, `let` değeri, argüman, dönüş, ikili işlemin birleştirmesi):
+
+1. `S == T`;
+2. değer kaybolmayan genişletme: `uN → uM`, `iN → iM`, `uN → iM` (M > N);
+3. her tür → `word`;
+4. `word → T` yalnız `@metal`'de; orada dar `T`'ye kanonik biçim için kırpılır (`& maske` / işaretle genişletme);
+5. **literal** (tamsayı literali, `-literal`, karşılaştırma ve `&&`/`||` sonucu) değeri `T`'ye sığıyorsa.
+   `word` her literali alır (negatifler ikiye tümleyen). Bağlam yoksa literal `u64`'tür (`let x = -1` teşhis);
+6. gerisi teşhis (mesaj `as T` önerir).
+
+**İkili işlemler:** `+ - * & | ^ / %` iki tarafı tek türe birleştirir (literal öbür tarafın türünü alır,
+genişletilebilen taraf geniş türe çıkar, `@metal`'de `word` öbür türe uyar); sonuç o türdür. `<< >>`'nin sonucu
+sol tarafın türüdür, sağ taraf herhangi bir tamsayı. `== != < <= > >=` iki tarafı birleştirir, sonuç literaldir;
+`&& ||` her tamsayıyı alır, sonuç literaldir.
+
+**Çeviri:**
+
+| İşlem | `u8/u16/u32` | `i8/i16/i32` | `u64`, `word` | `i64` |
+|---|---|---|---|---|
+| `+ - *`, tekli `-`, `<<` | sonuca `& maske` | sonuca `sar(x << k, k)`, k = 64 − bit | dokunulmaz | dokunulmaz |
+| `~` | `& maske` | dokunulmaz (kanonik kalır) | dokunulmaz | dokunulmaz |
+| `/` | `udiv` | `sdiv`, sonra `sar(x << k, k)` (`-128 / -1` → −128) | `udiv` | `sdiv` |
+| `%` | `urem` | `srem` | `urem` | `srem` |
+| `>>` | `>>` | `sar` | `>>` | `sar` |
+| `< <= > >=` | çekirdek | `slt`/`sle`; `a > b` → `slt(b, a)`, `a >= b` → `sle(b, a)` | çekirdek | `slt`/`sle` |
+| `& \| ^ == !=` | dokunulmaz | dokunulmaz | dokunulmaz | dokunulmaz |
+
+Kaydırma miktarı türün bit genişliğiyle maskelenir (`& 7/15/31`; 64 bitte çekirdek zaten `& 63`).
+
+**`e as T`:** her tamsayı/`word` ↔ her tamsayı/`word`. Kaynak kendi türünde hesaplanır (literal kaynak `word`
+sayılır: `-1 as u8` → 255), hedef dar işaretsizse `& maske`, dar işaretliyse işaretle genişletme.
+
+**Literal sınırları:** `let x: u8 = 256` teşhis, `let y: i8 = -128` olur (`-literal` birlikte değerlendirilir),
+`let z: u8 = -1` teşhis; `0xFFFFFFFF` `u32`'ye sığar, `i32`'ye sığmaz.
+
+**Yerleşiklerin türleri:** `load8/16/32/64 → u8/u16/u32/u64`; `syscall → i64`; `argc → u64`; `argv → word`;
+`len → u64`; `udiv urem sdiv srem sar slt sle → word`; `&x` ve dize → `word`. Yerleşiklerin argümanları her
+tamsayıyı alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). Türsüz `let x = e`, `e`'nin türünü alır;
+`let ad[N]` `word`'dür.
+
+**Katmanlar** (`meta.layer()`, dosyanın `@katman`'ı):
+
+| | `@metal` | `@sys`, `@app`, `@script` |
+|---|---|---|
+| parametre ve dönüş türü | isteğe bağlı (yazılmazsa `word`) | **her** `fn`'de zorunlu (`fn main() -> u64` dahil) |
+| `word → T` | örtük (dar türe kırpılır) | `as` ister |
+
+**Teşhisler** (hepsi E0045, *"`types` kontratı: …"*):
+
+| Sınıf | Konum | Mesaj |
+|---|---|---|
+| uyumsuz atama / `let` / argüman / dönüş | değer ifadesi | *"`u64` değeri `u32` türüne örtük dönüşmez; `as u32` yaz"* |
+| birleşemeyen ikili işlem | ikili düğüm (sol işlenenin başı) | *"`u32` ile `i32` birleşemez; birini `as` ile dönüştür"* |
+| sığmayan literal | literal ya da `-literal` | *"`256` literali `u8` türüne sığmıyor"* |
+| `@sys`+'ta türsüz parametre | parametre adı | *"`a` parametresinin türü yazılmalı …"* |
+| `@sys`+'ta türsüz dönüş | fonksiyon | *"`f` fonksiyonunun dönüş türü yazılmalı …"* (dönüş, parametrelerden önce denetlenir) |
+| bilinmeyen tür adı | tür işareti | *"bilinmeyen tür adı `u33` …"*; işaretçi/dizi: *"`*u8` türü henüz yok …"* |
+
+M4-2'de **yok** (M4-3): türlü `static s: u64` (E0052 kalır), değersiz `let x: u32` (tür silinince çekirdek
+`=` bekler, E0005), `e.ad`, `e[i]`, `struct`.
+
+**Hız:** takımın en büyük programında (`tests/m42/donusum`, 49 satır) kanca 40 268 adım koşar; `uncle check`
+debug'da ≈24 ms, release'te ≈7 ms (süreç başlatma dahil).
 
 ### Açılan kodda hata
 

@@ -134,7 +134,8 @@ fn red(katman: &str, kaynak: &str, konum: &str, parcalar: &[&str]) -> String {
     let dir = yeni(katman, "[types]", kaynak);
     let e = teshis(&komut("check", &dir), &dir);
     assert!(e.contains("E0045") && e.contains("types"), "`types` kontratının E0045 teşhisi: {e}");
-    assert!(e.contains(&format!("p.erkin:{konum}")), "konum {konum} olmalı: {e}");
+    // Konum tam eşleşir: "2:1" aranırken "2:18" kabul edilmez.
+    assert!(e.contains(&format!("p.erkin:{konum}\n")), "konum {konum} olmalı: {e}");
     for p in parcalar {
         assert!(e.contains(p), "mesaj `{p}` içermeli: {e}");
     }
@@ -664,7 +665,7 @@ fn katman_tursuz_fonksiyon_metalde_gecer() {
 #[test]
 fn katman_tursuz_fonksiyon_sysde_red() {
     // Aynı fonksiyon @sys'te: parametre ya da dönüş teşhisi (hangisinin önce geldiği sözleşmede yok).
-    // Her ikisinin de konumu fonksiyon düğümü (param düğümü fonksiyonun konumunu taşır): 2:1.
+    // Kontrat önce dönüşü denetler: konum fonksiyon (2:1). Parametre konumu artık adın kendisidir.
     let kaynak = format!("@sys\n{TURSUZ_TOPLA}fn main() -> u64 {{\n    return topla(2, 3)\n}}\n");
     let e = red("sys", &kaynak, "2:1", &[]);
     let param = (e.contains("birinci") || e.contains("ikinci")) && e.contains("tür");
@@ -674,9 +675,10 @@ fn katman_tursuz_fonksiyon_sysde_red() {
 
 #[test]
 fn katman_sysde_tursuz_parametre() {
-    // Yalnız `ikinci` türsüz: parametre teşhisi, konum param düğümü = `fn` (2:1).
+    // Yalnız `ikinci` türsüz: parametre teşhisi, konum parametrenin adı (2:18). PM kararıyla
+    // `param` düğümü kendi konumunu taşır; eski "2:1" beklentisi alt dize olarak "2:18"e uyuyordu.
     let kaynak = "@sys\nfn topla(a: u64, ikinci) -> u64 {\n    return a\n}\nfn main() -> u64 {\n    return topla(2, 3)\n}\n";
-    red("sys", kaynak, "2:1", &["ikinci", "tür"]);
+    red("sys", kaynak, "2:18", &["ikinci", "tür"]);
 }
 
 #[test]
@@ -700,9 +702,10 @@ fn katman_appte_main_donus_zorunlu() {
 
 #[test]
 fn katman_scriptte_parametre_zorunlu() {
-    // @script de: türsüz parametre teşhis (2:1).
+    // @script de: türsüz parametre teşhis. Konum parametrenin adı (2:6): PM kararıyla
+    // `param` düğümü kendi konumunu taşır (M4-2, `FnDef.param_spans`).
     let kaynak = "@script\nfn f(sayi) -> u64 {\n    return 1\n}\nfn main() -> u64 {\n    return f(1)\n}\n";
-    red("script", kaynak, "2:1", &["sayi", "tür"]);
+    red("script", kaynak, "2:6", &["sayi", "tür"]);
 }
 
 #[test]
