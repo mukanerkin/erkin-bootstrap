@@ -19,7 +19,7 @@ use std::cell::Cell;
 /// gerçek bir konumla karışmaz). `replace` onu değiştirilen düğümün konumuyla değiştirir.
 pub(crate) const BUILT: Span = Span { line: 0, col: 0 };
 
-/// Düğüm türü; `is(h, "ad")` adlarıyla.
+/// Düğüm türü; `is(h, "ad")` adlarıyla. `kind(h)` kodu `KINDS`'teki sırasıdır (1 tabanlı).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Program,
@@ -54,6 +54,7 @@ pub enum Kind {
     TypeArray,
 }
 
+/// Düğüm türü tablosu: `is`, `kind` ve `kind_code` yalnız bunu kullanır.
 const KINDS: [(Kind, &str); 30] = [
     (Kind::Program, "program"),
     (Kind::Fn, "fn"),
@@ -87,7 +88,11 @@ const KINDS: [(Kind, &str); 30] = [
     (Kind::TypeArray, "type_array"),
 ];
 
-/// `op_eq` adları.
+/// İşleç kodları (plan 00-ortak): `op(h)` ve `op_code("ad")` adın bu tablodaki
+/// sırasıdır (1 tabanlı). Tekli `-` ikili `-` ile aynı kodu alır.
+const OPS: [&str; 19] = ["+", "-", "*", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "/", "%", "&&", "||", "~"];
+
+/// AST işleçlerinin adları; `op_eq` ve `op` bu adlarla `OPS`'a bakar.
 const UNOPS: [(&str, UnOp); 2] = [("-", UnOp::Neg), ("~", UnOp::Not)];
 const BINOPS: [(&str, BinOp); 16] = [
     ("+", BinOp::Add),
@@ -132,6 +137,11 @@ impl Kind {
         KINDS.iter().find(|(_, n)| *n == s).map(|(k, _)| *k)
     }
 
+    /// `kind(h)` kodu.
+    pub fn code(self) -> u64 {
+        KINDS.iter().position(|(k, _)| *k == self).map_or(0, |i| i as u64 + 1)
+    }
+
     fn group(self) -> Group {
         use Kind::*;
         match self {
@@ -165,6 +175,71 @@ pub enum Op {
     Bin(BinOp),
 }
 
+impl Op {
+    fn name(self) -> Option<&'static str> {
+        match self {
+            Op::Un(op) => UNOPS.iter().find(|(_, o)| *o == op).map(|(s, _)| *s),
+            Op::Bin(op) => BINOPS.iter().find(|(_, o)| *o == op).map(|(s, _)| *s),
+        }
+    }
+}
+
+/// `op(h)`/`op_code("ad")` kodu.
+fn op_code(name: &str) -> Option<u64> {
+    OPS.iter().position(|o| *o == name).map(|i| i as u64 + 1)
+}
+
+/// Öğenin türü: düğümler ve kurucuyla yapılmış öğeler (`meta.int`, `meta.block` …).
+fn item_kind(item: &Item) -> Option<Kind> {
+    Some(match item {
+        Item::Node(n) => n.kind,
+        Item::Expr(e) => match e {
+            Expr::Int(..) => Kind::Int,
+            Expr::Str(..) => Kind::Str,
+            Expr::Name(..) => Kind::Name,
+            Expr::AddrOf(..) => Kind::Addr,
+            Expr::Call { .. } => Kind::Call,
+            Expr::Unary { .. } => Kind::Unary,
+            Expr::Binary { .. } => Kind::Binary,
+            Expr::Field { .. } => Kind::Field,
+            Expr::Index { .. } => Kind::Index,
+            Expr::Cast { .. } => Kind::Cast,
+            Expr::QualCall { .. } => return None,
+        },
+        Item::Stmt(st) => match st {
+            Stmt::Let { .. } => Kind::Let,
+            Stmt::LetBuf { .. } => Kind::LetBuf,
+            Stmt::Assign { .. } => Kind::Assign,
+            Stmt::Set { .. } => Kind::Set,
+            Stmt::Return { .. } => Kind::Return,
+            Stmt::Expr(_) => Kind::ExprStmt,
+            Stmt::If { .. } => Kind::If,
+            Stmt::Label { .. } => Kind::Label,
+            Stmt::Goto { .. } => Kind::Goto,
+            Stmt::Raw { .. } => Kind::Raw,
+        },
+        Item::Block(_) => Kind::Block,
+        Item::List(_) => Kind::List,
+        Item::Name(..) => Kind::Name,
+        Item::Type(t) => match t {
+            TypeExpr::Name(..) => Kind::TypeName,
+            TypeExpr::Ptr(..) => Kind::TypePtr,
+            TypeExpr::Array(..) => Kind::TypeArray,
+        },
+        Item::Cursor | Item::Label(_) | Item::Map(_) => return None,
+    })
+}
+
+/// Öğenin işleci: `unary`/`binary` düğümü ya da kurulmuş ifadesi.
+fn item_op(item: &Item) -> Option<Op> {
+    match item {
+        Item::Node(n) => n.op,
+        Item::Expr(Expr::Unary { op, .. }) => Some(Op::Un(*op)),
+        Item::Expr(Expr::Binary { op, .. }) => Some(Op::Bin(*op)),
+        _ => None,
+    }
+}
+
 /// Düğümün tabloda olmayan opak yükü.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Extra {
@@ -192,11 +267,13 @@ pub struct Node {
     pub extra: Extra,
     /// `Form::Int`/`Form::Name`'den geldi; dönüşte yine o biçim olur.
     pub atom: bool,
+    /// Üst düğüm (`parent`); kök ve henüz yerleştirilmemiş düğüm 0.
+    pub parent: u64,
 }
 
 impl Node {
     fn new(kind: Kind) -> Node {
-        Node { kind, name: None, int: None, op: None, ty: None, kids: Vec::new(), extra: Extra::None, atom: false }
+        Node { kind, name: None, int: None, op: None, ty: None, kids: Vec::new(), extra: Extra::None, atom: false, parent: 0 }
     }
 }
 
@@ -209,9 +286,13 @@ struct Build<'b, 'x, 'a, 'h> {
 }
 
 impl Build<'_, '_, '_, '_> {
+    /// Düğümü arenaya koyar; çocukları ve tür düğümü onu üst düğüm olarak alır.
     fn put(&mut self, n: Node, span: Span) -> u64 {
         let span = if span == BUILT { self.fix } else { span };
-        self.host.alloc_at(Item::Node(n), span)
+        let kids = n.kids.iter().copied().chain(n.ty).collect::<Vec<_>>();
+        let h = self.host.alloc_at(Item::Node(n), span);
+        self.host.adopt(&kids, h);
+        h
     }
 
     fn named(&mut self, kind: Kind, name: &str, span: Span) -> u64 {
@@ -625,6 +706,15 @@ pub(crate) fn take_program(host: &Host, root: u64, orig: &Program) -> Result<Pro
 
 impl Host<'_, '_, '_> {
     /// Düğümün tür adı.
+    /// `kids` düğümlerinin üst düğümünü `up` yapar.
+    fn adopt(&mut self, kids: &[u64], up: u64) {
+        for &k in kids {
+            if let Some(n) = self.node_mut(k) {
+                n.parent = up;
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn kind_name(&self, h: u64) -> Option<&'static str> {
         self.node(h).map(|(n, _)| n.kind.name())
@@ -644,8 +734,8 @@ impl Host<'_, '_, '_> {
     }
 
     fn replace(&mut self, h: u64, x: u64) -> Result<(), Diagnostic> {
-        let (hk, span) = match self.node(h) {
-            Some((n, sp)) => (n.kind, sp),
+        let (hk, span, up) = match self.node(h) {
+            Some((n, sp)) => (n.kind, sp, n.parent),
             None => return Err(self.bad("replace", "düğüm", h)),
         };
         let g = hk.group();
@@ -677,7 +767,7 @@ impl Host<'_, '_, '_> {
                 _ => return Err(b.host.bad("replace", "düğüm, ifade, deyim, blok ya da tür", x)),
             }
         };
-        let (n, nspan) = self.node(new).map(|(n, s)| (n.clone(), s)).expect("yeni düğüm az önce kuruldu");
+        let (mut n, nspan) = self.node(new).map(|(n, s)| (n.clone(), s)).expect("yeni düğüm az önce kuruldu");
         let ok = match g {
             Group::Top => n.kind.group() == Group::Top || (n.kind == Kind::Block && n.kids.is_empty()),
             Group::Exact => n.kind == hk,
@@ -686,7 +776,11 @@ impl Host<'_, '_, '_> {
         if !ok {
             return Err(wrong(self));
         }
+        // `h` yerinde kalır: üst düğümü değişmez, yeni çocuklar `h`'yi üst düğüm bilir.
+        n.parent = up;
+        let kids = n.kids.iter().copied().chain(n.ty).collect::<Vec<_>>();
         self.set_node(h, n, nspan);
+        self.adopt(&kids, h);
         Ok(())
     }
 
@@ -714,6 +808,9 @@ impl Host<'_, '_, '_> {
         // `static`'in boyutu ile türünden tam biri vardır.
         if node.kind == Kind::Static && ty.is_some() {
             node.int = None;
+        }
+        if let Some(t) = ty {
+            self.adopt(&[t], h);
         }
         Ok(())
     }
@@ -755,12 +852,21 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
         MetaFn::OpEq => {
             let n = node(host, a[0])?;
             let want = host.string(f, a[1], mem, "işleç")?;
-            let found = match n.op {
-                Some(Op::Un(op)) => UNOPS.iter().find(|(_, o)| *o == op).map(|(s, _)| *s),
-                Some(Op::Bin(op)) => BINOPS.iter().find(|(_, o)| *o == op).map(|(s, _)| *s),
-                None => return Err(host.bad(fname, "unary ya da binary düğümü", a[0])),
+            let Some(op) = n.op else {
+                return Err(host.bad(fname, "unary ya da binary düğümü", a[0]));
             };
-            Ok((found == Some(want.as_str())) as u64)
+            Ok((op.name() == Some(want.as_str())) as u64)
+        }
+        MetaFn::Parent => {
+            if a[0] == 0 {
+                return Ok(0);
+            }
+            match host.item(a[0]) {
+                Some(Item::Node(n)) => Ok(n.parent),
+                // Kurucuyla yapılmış, henüz yerleştirilmemiş öğe.
+                Some(it) if item_kind(it).is_some() => Ok(0),
+                _ => Err(host.bad(fname, "düğüm", a[0])),
+            }
         }
         MetaFn::TypeOf => {
             let n = node(host, a[0])?;
@@ -773,6 +879,41 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
         MetaFn::Replace => host.replace(a[0], a[1]).map(|_| 0),
         MetaFn::Layer => Ok(host.layer().unwrap_or(0)),
         _ => Err(diag::meta_program_only(host.contract(), fname, None)),
+    }
+}
+
+/// `kind`, `kind_code`, `op`, `op_code`: iki modda da çalışır.
+pub(crate) fn code_call(host: &Host, f: MetaFn, a: &[u64], mem: &Memory) -> Result<u64, Diagnostic> {
+    let fname = f.name();
+    match f {
+        MetaFn::Kind => {
+            if a[0] == 0 {
+                return Ok(0);
+            }
+            match host.item(a[0]).and_then(item_kind) {
+                Some(k) => Ok(k.code()),
+                None => Err(host.bad(fname, "düğüm", a[0])),
+            }
+        }
+        MetaFn::KindCode => {
+            let name = host.string(f, a[0], mem, "dize")?;
+            match Kind::from_name(&name) {
+                Some(k) => Ok(k.code()),
+                None => Err(host.fail(&format!("`meta.kind_code`: bilinmeyen düğüm türü `{name}`"))),
+            }
+        }
+        MetaFn::Op => match host.item(a[0]).and_then(item_op).and_then(Op::name).and_then(op_code) {
+            Some(c) => Ok(c),
+            None => Err(host.bad(fname, "unary ya da binary düğümü", a[0])),
+        },
+        MetaFn::OpCode => {
+            let name = host.string(f, a[0], mem, "işleç")?;
+            match op_code(&name) {
+                Some(c) => Ok(c),
+                None => Err(host.fail(&format!("`meta.op_code`: bilinmeyen işleç `{name}`"))),
+            }
+        }
+        _ => Err(host.fail(&format!("`meta.{fname}` sayı kodu işlevi değil"))),
     }
 }
 
@@ -1331,6 +1472,143 @@ fn main() { return 0 }
         // Konumsuz hata kurulan düğümün geçici konumunu taşımaz.
         let e = hata(vec![drop_(mc(MetaFn::Error, vec![mc(MetaFn::Int, vec![i(1)]), s(0)])), ret(i(0))], &["olmaz"], src);
         assert!(e.span.is_none_or(|s| s.line > 0), "geçici konum sızmamalı: {:?}", e.span);
+    }
+
+
+    // ---- M4-1b: kind, op, parent ----
+
+    /// Plan 00-ortak "Düğüm türü kodları" tablosu (koddan değil plandan).
+    const PLAN_KINDS: [&str; 30] = [
+        "program", "fn", "param", "static", "decl", "block", "list", "let", "let_buf", "assign",
+        "set", "return", "expr_stmt", "if", "label", "goto", "raw", "int", "str", "name",
+        "addr", "call", "unary", "binary", "field", "index", "cast", "type_name", "type_ptr", "type_array",
+    ];
+    /// Plan 00-ortak "İşleç kodları" listesi.
+    const PLAN_OPS: [&str; 19] = ["+", "-", "*", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "/", "%", "&&", "||", "~"];
+
+    fn esit(a: Vec<Inst>, b: Vec<Inst>) -> Vec<Inst> {
+        bin(IrOp::Eq, a, b)
+    }
+
+    #[test]
+    fn kind_kodlari_tablo() {
+        let src = "fn f(a) {\n let z: [u8; 4]\n return a + 1\n}";
+        let c = kanca(1, 5, vec![
+            st(0, fn_blok()),
+            sart(esit(mc(MetaFn::Kind, vec![p(0)]), i(1)), p(0), 0, 0),
+            sart(esit(mc(MetaFn::Kind, vec![ch(p(0), 0)]), i(2)), p(0), 0, 1),
+            sart(esit(mc(MetaFn::Kind, vec![ch(ch(l(0), 1), 0)]), i(24)), p(0), 0, 2),
+            sart(esit(mc(MetaFn::Kind, vec![mc(MetaFn::TypeOf, vec![ch(l(0), 0)])]), i(30)), p(0), 0, 3),
+            sart(esit(mc(MetaFn::Kind, vec![i(0)]), i(0)), p(0), 0, 4),
+            ret(i(0)),
+        ], &["tür kodu yanlış"]);
+        kos(c, src).unwrap();
+        // Düğüm olmayan tutamaç E0050.
+        let e = hata(vec![drop_(mc(MetaFn::Kind, vec![mc(MetaFn::Map, vec![])])), ret(i(0))], &[], "fn f() { }");
+        assert_eq!(e.code, "E0050", "tablonun türü yoktur: {}", e.message);
+    }
+
+    #[test]
+    fn kind_code_ve_kind_ayni() {
+        // Plandaki 30 adın her biri sırasındaki kodu verir.
+        let mut body = Vec::new();
+        for (k, _) in PLAN_KINDS.iter().enumerate() {
+            body.push(sart(esit(mc(MetaFn::KindCode, vec![s(k + 1)]), i(k as u64 + 1)), p(0), 0, k as u32));
+        }
+        // kind(h) == kind_code("binary")
+        body.push(sart(
+            esit(mc(MetaFn::Kind, vec![ch(ch(fn_blok(), 0), 0)]), mc(MetaFn::KindCode, vec![s(24)])),
+            p(0), 0, 30,
+        ));
+        body.push(ret(i(0)));
+        let mut strs = vec!["kind_code yanlış"];
+        strs.extend(PLAN_KINDS);
+        kos(kanca(0, 31, body, &strs), "fn f(a) {\n return a + 1\n}").unwrap();
+        let e = hata(vec![drop_(mc(MetaFn::KindCode, vec![s(0)])), ret(i(0))], &["yok"], "fn f() { }");
+        assert_eq!(e.code, "E0045", "bilinmeyen tür adı E0045 olmalı: {}", e.message);
+        assert!(e.message.contains("yok") && e.message.contains("deneme"), "mesaj adı ve kontratı anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn kurulan_ogenin_turu() {
+        let c = kanca(0, 4, vec![
+            sart(esit(mc(MetaFn::Kind, vec![mc(MetaFn::Int, vec![i(5)])]), i(18)), p(0), 0, 0),
+            sart(esit(mc(MetaFn::Kind, vec![mc(MetaFn::Block, vec![])]), i(6)), p(0), 0, 1),
+            sart(esit(mc(MetaFn::Kind, vec![mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(5)])])]), i(13)), p(0), 0, 2),
+            sart(esit(mc(MetaFn::Kind, vec![mc(MetaFn::StaticBuf, vec![s(1), i(8)])]), i(4)), p(0), 0, 3),
+            ret(i(0)),
+        ], &["kurulan öğenin türü yanlış", "t"]);
+        kos(c, "fn f() { }").unwrap();
+    }
+
+    #[test]
+    fn op_kodlari() {
+        let src = "fn f(a) {\n let x = a / 2\n let y = -a\n let z = ~a\n}";
+        let deger_ = |k: u64| ch(ch(fn_blok(), k), 0);
+        let mut body = vec![
+            sart(esit(mc(MetaFn::Op, vec![deger_(0)]), i(15)), p(0), 0, 0),
+            sart(esit(mc(MetaFn::Op, vec![deger_(1)]), i(2)), p(0), 0, 1),
+            sart(esit(mc(MetaFn::Op, vec![deger_(2)]), i(19)), p(0), 0, 2),
+        ];
+        for (k, _) in PLAN_OPS.iter().enumerate() {
+            body.push(sart(esit(mc(MetaFn::OpCode, vec![s(k + 1)]), i(k as u64 + 1)), p(0), 0, 3 + k as u32));
+        }
+        body.push(ret(i(0)));
+        let mut strs = vec!["işleç kodu yanlış"];
+        strs.extend(PLAN_OPS);
+        kos(kanca(0, 22, body, &strs), src).unwrap();
+        let e = hata(vec![drop_(mc(MetaFn::Op, vec![ch(ch(ch(fn_blok(), 0), 0), 1)])), ret(i(0))], &[], src);
+        assert_eq!(e.code, "E0050", "int düğümünün işleci yoktur: {}", e.message);
+        let e = hata(vec![drop_(mc(MetaFn::OpCode, vec![s(0)])), ret(i(0))], &["**"], src);
+        assert_eq!(e.code, "E0045", "bilinmeyen işleç E0045 olmalı: {}", e.message);
+        assert!(e.message.contains("**"), "mesaj işleci anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn parent_zinciri() {
+        let src = "fn f(a) {\n return a + 1\n}";
+        // 0: blok, 1: return, 2: binary
+        let c = kanca(3, 6, vec![
+            st(0, fn_blok()),
+            st(1, ch(l(0), 0)),
+            st(2, ch(l(1), 0)),
+            sart(esit(mc(MetaFn::Parent, vec![l(2)]), l(1)), p(0), 0, 0),
+            sart(esit(mc(MetaFn::Parent, vec![l(1)]), l(0)), p(0), 0, 1),
+            sart(esit(mc(MetaFn::Parent, vec![l(0)]), ch(p(0), 0)), p(0), 0, 2),
+            sart(esit(mc(MetaFn::Parent, vec![ch(p(0), 0)]), p(0)), p(0), 0, 3),
+            sart(esit(mc(MetaFn::Parent, vec![p(0)]), i(0)), p(0), 0, 4),
+            // Henüz yerleştirilmemiş öğe 0.
+            sart(esit(mc(MetaFn::Parent, vec![mc(MetaFn::Int, vec![i(1)])]), i(0)), p(0), 0, 5),
+            ret(i(0)),
+        ], &["üst düğüm yanlış"]);
+        kos(c, src).unwrap();
+    }
+
+    #[test]
+    fn parent_replace_sonrasi() {
+        let src = "fn f(a) {\n return a + 1\n let b = a * 2\n}";
+        // 0: blok, 1: return, 2: a + 1, 3: a * 2
+        let c = kanca(4, 7, vec![
+            st(0, fn_blok()),
+            st(1, ch(l(0), 0)),
+            st(2, ch(l(1), 0)),
+            st(3, ch(ch(l(0), 1), 0)),
+            // child ile alınan düğümle değiştir (derin kopya)
+            drop_(mc(MetaFn::Replace, vec![l(2), l(3)])),
+            sart(esit(mc(MetaFn::Parent, vec![l(2)]), l(1)), p(0), 0, 0),
+            sart(esit(mc(MetaFn::Parent, vec![ch(l(2), 0)]), l(2)), p(0), 0, 1),
+            sart(esit(mc(MetaFn::Parent, vec![ch(l(3), 0)]), l(3)), p(0), 0, 2),
+            // kurucuyla yapılan öğeyle değiştir
+            drop_(mc(MetaFn::Replace, vec![l(2), mc(MetaFn::Binary, vec![s(1), mc(MetaFn::Int, vec![i(1)]), mc(MetaFn::Int, vec![i(2)])])])),
+            sart(esit(mc(MetaFn::Parent, vec![l(2)]), l(1)), p(0), 0, 3),
+            sart(esit(mc(MetaFn::Parent, vec![ch(l(2), 1)]), l(2)), p(0), 0, 4),
+            // deyimi blokla değiştir: blok aynı yerde, içindekiler onun altında
+            drop_(mc(MetaFn::Replace, vec![l(1), mc(MetaFn::BlockPush, vec![mc(MetaFn::Block, vec![]), mc(MetaFn::Return, vec![mc(MetaFn::Int, vec![i(3)])])])])),
+            sart(esit(mc(MetaFn::Parent, vec![l(1)]), l(0)), p(0), 0, 5),
+            sart(esit(mc(MetaFn::Parent, vec![ch(l(1), 0)]), l(1)), p(0), 0, 6),
+            ret(i(0)),
+        ], &["replace sonrası üst düğüm yanlış", "+"]);
+        kos(c, src).unwrap();
     }
 
     #[test]

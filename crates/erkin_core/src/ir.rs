@@ -172,11 +172,18 @@ pub enum MetaFn {
     ParseType,
     LetBuf,
     StaticBuf,
+    // M4-1b: sayı kodları, tablo gezme ve üst düğüm.
+    Kind,
+    KindCode,
+    Op,
+    OpCode,
+    MapKeys,
+    Parent,
 }
 
 impl MetaFn {
     /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
-    pub const ALL: [MetaFn; 46] = [
+    pub const ALL: [MetaFn; 52] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -223,6 +230,12 @@ impl MetaFn {
         MetaFn::ParseType,
         MetaFn::LetBuf,
         MetaFn::StaticBuf,
+        MetaFn::Kind,
+        MetaFn::KindCode,
+        MetaFn::Op,
+        MetaFn::OpCode,
+        MetaFn::MapKeys,
+        MetaFn::Parent,
     ];
 
     /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
@@ -274,6 +287,12 @@ impl MetaFn {
             MetaFn::ParseType => "parse_type",
             MetaFn::LetBuf => "let_buf",
             MetaFn::StaticBuf => "static_buf",
+            MetaFn::Kind => "kind",
+            MetaFn::KindCode => "kind_code",
+            MetaFn::Op => "op",
+            MetaFn::OpCode => "op_code",
+            MetaFn::MapKeys => "map_keys",
+            MetaFn::Parent => "parent",
         }
     }
 
@@ -300,7 +319,13 @@ impl MetaFn {
             | MetaFn::ChildCount
             | MetaFn::IntValue
             | MetaFn::TypeOf
-            | MetaFn::ParseType => 1,
+            | MetaFn::ParseType
+            | MetaFn::Kind
+            | MetaFn::KindCode
+            | MetaFn::Op
+            | MetaFn::OpCode
+            | MetaFn::MapKeys
+            | MetaFn::Parent => 1,
             MetaFn::ExpectWord
             | MetaFn::ExpectSymbol
             | MetaFn::PeekWord
@@ -352,6 +377,17 @@ mod tests {
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
         }
-        assert_eq!(MetaFn::ALL.len(), 46, "27 eski + 19 yeni işlev olmalı");
+        assert_eq!(MetaFn::ALL.len(), 52, "27 eski + 19 M4-1 + 6 M4-1b işlevi olmalı");
+    }
+
+    #[test]
+    fn yeni_metafn_adlari_m4b() {
+        // M4-1b 00-ortak tablosu: (ad, arity)
+        let tablo = [("kind", 1), ("kind_code", 1), ("op", 1), ("op_code", 1), ("map_keys", 1), ("parent", 1)];
+        for (ad, arity) in tablo {
+            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
+            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
+            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
+        }
     }
 }
