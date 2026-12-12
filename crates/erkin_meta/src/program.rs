@@ -199,7 +199,7 @@ fn item_kind(item: &Item) -> Option<Kind> {
             Expr::Int(..) => Kind::Int,
             Expr::Str(..) => Kind::Str,
             Expr::Name(..) => Kind::Name,
-            Expr::AddrOf(..) => Kind::Addr,
+            Expr::AddrOf(..) | Expr::AddrOfPlace { .. } => Kind::Addr,
             Expr::Call { .. } => Kind::Call,
             Expr::Unary { .. } => Kind::Unary,
             Expr::Binary { .. } => Kind::Binary,
@@ -450,6 +450,11 @@ impl Build<'_, '_, '_, '_> {
             }
             Expr::Name(x, s) => self.named(Kind::Name, x, *s),
             Expr::AddrOf(x, s) => self.named(Kind::Addr, x, *s),
+            // Adsız `addr`, 0. çocuk sonek zinciri (M4-3).
+            Expr::AddrOfPlace { place, span } => {
+                let k = self.expr(place)?;
+                self.with_kids(Node::new(Kind::Addr), vec![k], *span)
+            }
             Expr::Call { name, args, span } => {
                 let kids = args.iter().map(|a| self.expr(a)).collect::<Result<_, _>>()?;
                 let mut n = Node::new(Kind::Call);
@@ -552,6 +557,7 @@ pub(crate) fn node_expr(host: &Host, h: u64) -> Result<Expr, Diagnostic> {
             _ => Expr::Str(Vec::new(), sp),
         },
         Kind::Name => Expr::Name(name_of(host, n, h)?, sp),
+        Kind::Addr if n.name.is_none() && !n.kids.is_empty() => Expr::AddrOfPlace { place: k(0)?, span: sp },
         Kind::Addr => Expr::AddrOf(name_of(host, n, h)?, sp),
         Kind::Call => {
             let args = n.kids.iter().map(|&a| node_expr(host, a)).collect::<Result<_, _>>()?;
@@ -1658,5 +1664,28 @@ fn main() { return 0 }
             ret(i(0)),
         ], &["boyut yanlış", "s"]);
         kos(c, src).unwrap();
+    }
+
+    #[test]
+    fn addr_sonek_dugumu() {
+        let src = "fn f(a) {\n return &a.b[1]\n}\nfn main() { return &a }";
+        let prog = parse(src).unwrap();
+        let c = Cell::new(0);
+        let mut h = Host::for_program("deneme", &c, 2);
+        let root = build_program(&mut h, &prog).unwrap();
+        let donus = h.child_of(h.child_of(h.child_of(root, 0).unwrap(), 1).unwrap(), 0).unwrap();
+        let addr = h.child_of(donus, 0).unwrap();
+        assert_eq!(h.kind_name(addr), Some("addr"));
+        assert_eq!(h.child_count(addr).unwrap(), 1, "sonek zincirli `&`'in tek çocuğu taban ifade");
+        assert_eq!(h.kind_name(h.child_of(addr, 0).unwrap()), Some("index"));
+        assert!(h.item_name(addr).is_none(), "yer adresinin adı yok");
+        // Adlı `&a` çocuksuz kalır.
+        let main_ret = h.child_of(h.child_of(h.child_of(root, 1).unwrap(), 1).unwrap(), 0).unwrap();
+        let ad = h.child_of(main_ret, 0).unwrap();
+        assert_eq!(h.child_count(ad).unwrap(), 0);
+        assert_eq!(h.item_name(ad).as_deref(), Some("a"));
+        // Gidiş-dönüş: boş kanca programı değiştirmez.
+        let bos = kanca(0, 0, vec![ret(i(0))], &[]);
+        assert_eq!(kos(bos, src).unwrap(), prog, "yer adresi düğümden aynen geri dönmeli");
     }
 }

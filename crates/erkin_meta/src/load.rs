@@ -495,7 +495,7 @@ mod tests {
         use erkin_core::ir::MetaFn;
         struct Bos;
         impl MetaHost for Bos {
-            fn call(&mut self, _: MetaFn, _: &[u64], _: &Memory) -> Result<u64, Diagnostic> {
+            fn call(&mut self, _: MetaFn, _: &[u64], _: &mut Memory) -> Result<u64, Diagnostic> {
                 panic!("meta çağrısı beklenmiyordu")
             }
         }

@@ -166,6 +166,9 @@ pub enum Expr {
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr>, span: Span },
     /// `&ad`
     AddrOf(String, Span),
+    /// `&ad.f`, `&ad[i]`, `&ad.f[i].g` (M4-3): `place` sonek zinciridir (`Field`/`Index`).
+    /// Çekirdek anlamlandırmaz; bir kontrat (`types`) çevirir, kalırsa E0053.
+    AddrOfPlace { place: Box<Expr>, span: Span },
     /// `meta.ad(..)` / `base.ad(..)`; yalnız kontrat dosyasında. `ns`: "meta" | "base".
     QualCall { ns: String, name: String, args: Vec<Expr>, span: Span },
     /// `e.ad`

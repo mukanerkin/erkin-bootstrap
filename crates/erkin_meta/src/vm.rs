@@ -61,6 +61,13 @@ impl Memory {
         Ok(())
     }
 
+    /// `bytes`'ı `addr`'den başlayarak yazar (aralık önce bütünüyle doğrulanır).
+    pub fn write_bytes(&mut self, addr: u64, bytes: &[u8]) -> Result<(), Diagnostic> {
+        let at = self.check(addr, bytes.len() as u64)?;
+        self.data[at..at + bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    }
+
     /// `addr`'deki NUL ile biten baytları (NUL hariç) okur.
     pub fn read_cstr(&self, addr: u64) -> Result<Vec<u8>, Diagnostic> {
         let at = self.check(addr, 1)?;
@@ -73,7 +80,7 @@ impl Memory {
 
 /// `meta.*` çağrılarını karşılayan taraf (genişletici).
 pub trait MetaHost {
-    fn call(&mut self, f: MetaFn, args: &[u64], mem: &Memory) -> Result<u64, Diagnostic>;
+    fn call(&mut self, f: MetaFn, args: &[u64], mem: &mut Memory) -> Result<u64, Diagnostic>;
 }
 
 struct Frame {
@@ -362,7 +369,7 @@ mod tests {
         read_arg: Option<usize>,
     }
     impl MetaHost for FakeHost {
-        fn call(&mut self, f: MetaFn, args: &[u64], mem: &Memory) -> Result<u64, Diagnostic> {
+        fn call(&mut self, f: MetaFn, args: &[u64], mem: &mut Memory) -> Result<u64, Diagnostic> {
             self.calls.push((f, args.to_vec()));
             if let Some(i) = self.read_arg {
                 self.strs.push(mem.read_cstr(args[i])?);
@@ -683,7 +690,7 @@ mod tests {
     fn host_hatasi_yayilir() {
         struct Hata;
         impl MetaHost for Hata {
-            fn call(&mut self, _: MetaFn, _: &[u64], _: &Memory) -> Result<u64, Diagnostic> {
+            fn call(&mut self, _: MetaFn, _: &[u64], _: &mut Memory) -> Result<u64, Diagnostic> {
                 Err(erkin_syntax::diag::contract_error("x", "olmaz", None))
             }
         }

@@ -165,12 +165,13 @@ fn no_type(ty: &Option<TypeExpr>) -> Result<(), Diagnostic> {
     }
 }
 
-/// `Field`/`Index`/`Cast` için E0053; ötekiler için `None`.
+/// `Field`/`Index`/`Cast`/`AddrOfPlace` için E0053; ötekiler için `None`.
 fn foreign_form(e: &Expr) -> Option<Diagnostic> {
     match e {
         Expr::Field { span, .. } => Some(diag::form_without_contract("`.` alan erişimi", *span)),
         Expr::Index { span, .. } => Some(diag::form_without_contract("`[]` indeks", *span)),
         Expr::Cast { span, .. } => Some(diag::form_without_contract("`as` dönüşümü", *span)),
+        Expr::AddrOfPlace { span, .. } => Some(diag::addr_place_without_contract(*span)),
         _ => None,
     }
 }
@@ -524,8 +525,8 @@ impl FnCx<'_> {
                 Some(cc) => self.qual_call(cc, ns, name, args, *span)?,
                 None => return Err(diag::outside_contract(&format!("{ns}."), *span)),
             },
-            Expr::Field { .. } | Expr::Index { .. } | Expr::Cast { .. } => {
-                return Err(foreign_form(e).expect("üç biçim de E0053"));
+            Expr::Field { .. } | Expr::Index { .. } | Expr::Cast { .. } | Expr::AddrOfPlace { .. } => {
+                return Err(foreign_form(e).expect("dört biçim de E0053"));
             }
             Expr::AddrOf(name, span) => {
                 if self.g.statics.contains_key(name.as_str()) || self.bufs.contains_key(name) {
@@ -1351,5 +1352,16 @@ fn main() { }"), "E0008");
     fn tampon_atanamaz() {
         assert_eq!(code_of("fn main() {\n let b[8]\n b = 1\n}"), "E0036");
         assert_eq!(code_of("fn main() {\n let b[8]\n return &b\n}"), "E0036");
+    }
+
+    #[test]
+    fn addr_alan_indeks_e0053() {
+        for (src, col) in [("fn main() { return &h.n }", 20), ("fn main() { return &x[1] }", 20)] {
+            let e = hata(src);
+            assert_eq!(e.code, "E0053", "{src}");
+            assert!(e.message.contains("`&` alan/indeks adresi"), "mesaj biçimi anmalı: {}", e.message);
+            assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
+            assert_eq!(e.span.map(|s| s.col), Some(col), "konum `&` olmalı: {src}");
+        }
     }
 }

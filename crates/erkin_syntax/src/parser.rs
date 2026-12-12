@@ -807,7 +807,12 @@ impl<'h> Parser<'h> {
             }
             Tok::Op("&") => {
                 self.bump();
-                let (name, _) = self.name("ad (`&` yalnız ad alır)")?;
+                let (name, ns) = self.name("ad (`&` ad ya da ad ile başlayan alan/indeks zinciri alır)")?;
+                // `&ad` ardından `.f`/`[i]` gelirse bütün zincirin adresi (M4-3).
+                if matches!(self.peek(), Tok::Op(".") | Tok::LBracket) {
+                    let place = self.suffixes(Expr::Name(name, ns), ns)?;
+                    return Ok(Expr::AddrOfPlace { place: Box::new(place), span });
+                }
                 Ok(Expr::AddrOf(name, span))
             }
             _ => self.postfix(),
@@ -817,7 +822,12 @@ impl<'h> Parser<'h> {
     /// Birincil ifade ve sonekleri: `.ad`, `[e]`.
     fn postfix(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.span();
-        let mut e = self.primary()?;
+        let e = self.primary()?;
+        self.suffixes(e, span)
+    }
+
+    /// `e`'ye ardışık `.ad` ve `[e]` soneklerini ekler; `span` zincirin başıdır.
+    fn suffixes(&mut self, mut e: Expr, span: Span) -> Result<Expr, Diagnostic> {
         loop {
             match self.peek() {
                 Tok::Op(".") => {
@@ -1019,6 +1029,7 @@ mod tests {
             Expr::Str(..) => "str".into(),
             Expr::Name(n, _) => n.clone(),
             Expr::AddrOf(n, _) => format!("&{n}"),
+            Expr::AddrOfPlace { place, .. } => format!("&{}", show(place)),
             Expr::QualCall { ns, name, args, .. } => {
                 format!("{ns}.{name}({})", args.iter().map(show).collect::<Vec<_>>().join(","))
             }
@@ -1754,5 +1765,21 @@ mod tests {
         assert_eq!(e.code, "E0005", "`)` beklenirken `]` E0005 olmalı: {}", e.message);
         assert!(e.message.contains("`)`"), "mesaj beklenen `)`'yi anmalı: {}", e.message);
         assert_eq!(e.span, Some(Span { line: 2, col: 10 }), "konum `]` olmalı");
+    }
+
+    #[test]
+    fn addr_sonek_zinciri() {
+        // `&ad` eskisi gibi.
+        assert!(matches!(ret("&x"), Expr::AddrOf(n, _) if n == "x"));
+        let Expr::AddrOfPlace { place, span } = ret("&h.n") else { panic!("yer adresi bekleniyordu") };
+        assert_eq!(show(&place), "h.n");
+        assert_eq!(span, Span { line: 1, col: 20 }, "konum `&` olmalı");
+        let Expr::AddrOfPlace { place, .. } = ret("&a[1].c[i + 2]") else { panic!("yer adresi bekleniyordu") };
+        assert_eq!(show(&place), "a[1].c[(Add i 2)]", "sonek zinciri bütün olarak taban olmalı");
+        // `&` sonekten gevşek, `as`'tan sıkı.
+        let Expr::Cast { expr, .. } = ret("&h.n as word") else { panic!("cast bekleniyordu") };
+        assert!(matches!(*expr, Expr::AddrOfPlace { .. }));
+        // `&a.f(..)` yöntem çağrısı çekirdekte yok.
+        assert_eq!(ilk_hata("return &a.f(1)").code, "E0006");
     }
 }
