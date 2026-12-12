@@ -5,6 +5,7 @@
 ## 8. Yol haritası
 
 > 2026-12-12 (kullanıcı kararı): Thomas'a hazırlık için yeni bir M5 eklendi; optimizasyon M6'ya, arm64 M7'ye kaydı.
+> 2026-12-12 (kullanıcı kararı, M5 sonrası): M6/M7 yerine yetenek merdiveni (§8.1).
 
 Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 
@@ -16,9 +17,40 @@ Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 | **M3 — Kontrat motoru** | Meta-VM, meta API, genel biçim ayrıştırma, `config.contracts`, kontrat arama | `while` ve `for` kontrat olarak yazılır ve çalışır; config'te yoksa adıyla reddedilir; kullanılmayan kontrat ikiliye bayt eklemez |
 | **M4 — Türler kontrat olarak** | Tür işareti kancası; `u8…u64`, `i8…i64`, `struct`, dizi kontratları | Türlü bir program türsüz çekirdeğe iner; tür hatası kontratın teşhisiyle reddedilir |
 | **M5 — Thomas hazırlığı** | Çok dosyalı projeler (`use`, `pub`), ilk değerli `static` ([m5-thomas-hazirlik.md](../m5-thomas-hazirlik.md)) | Üç dosyalı proje ve üç dosyaya bölünmüş SHA-256 çalışır; görünürlük hataları dosya yoluyla reddedilir |
-| **M6 — Optimizasyon + profil** | IR→IR kancası, profil dosyaları, örnek `constfold` ve `strength` kontratları | Aynı program `profile = none` ile ve hız profiliyle derlenir; çıktı aynı, ikincisi ölçülebilir hızlı |
-| **M7 — İkinci hedef** | arm64 (QEMU ile test); hedefin kontrata açılması kararı | Test takımı iki mimaride geçer |
-| Sonra | `class`/`interface` kontratları, heap kontratı, `uncle doc`, `@script` yorumlama, `.e`, Windows/PE, self-host | — |
+| **M6 → ayrı yol** | Optimizasyon + profil (IR→IR kancası, `constfold`, `strength`) | Performans projeleri (kitapların "ölç-hızlandır" ailesi) isteyince açılır |
+| **M7 → Basamak 7** | arm64 (QEMU); hedefin kontrata açılması kararı | Basamak 7'nin kabul testleriyle |
+
+### 8.1 Yetenek merdiveni (M5'ten sonra)
+
+> 2026-12-12 (kullanıcı kararı): M5'ten sonra Erkin, kullanıcının Türkçe programlama dilleri kitap
+> serisindeki (`/projects/books/programlama-dilleri`) mini projeler ve capstone'lar yazılarak büyür.
+> Girdi: [envanter-kitap-projeleri.md](../envanter-kitap-projeleri.md). Ürünler (Thomas, scbot,
+> Ekmekçi, ERP …) acele değildir; "bu dille şu yapılabiliyor" vitrini ve piyasa ihtiyacını görmek
+> içindir, uygun basamakta devreye girer.
+
+**İlkeler**
+- **Çekirdek ilkel kalır.** Yeni yetenek önce kontrat ya da Erkin ile yazılmış `use`'lanabilir
+  dosya olarak aranır. Çekirdeğe (sözdizimi, IR, kodlayıcı) dokunmak ancak kontratla yapılamadığı
+  gösterilirse ve kullanıcı onayıyla olur.
+- **Her basamak bir capstone ile kapanır.** Kabul testi: kitap projelerinin Erkin sürümü, başvuru
+  kodunun bir kez üretilip dondurulmuş çıktısıyla aynı çıktıyı verir.
+- **Doğruluk dış ölçüyle:** başvuru çıktıları, Intel kılavuzu, bağımsız uygulamalar. Self-host sabit
+  noktası tek başına doğruluk kanıtı sayılmaz.
+- **Büyük dil kararları sırası gelince**, ayrı tasarım turuyla, seçenekli sorulur.
+- Dile özgü projeler (sahiplik, Makefile, gas …) atlanır.
+
+| Basamak | Erkin'e eklenen | Kabul (kitaplardan) | Karar | Vitrin |
+|---|---|---|---|---|
+| **0 — Güvenlik ağı** | Kullanıcı programını meta-VM'de koşturma (bellek erişimi denetimli, sistem çağrıları taklit); makine kodu ↔ VM çıktı karşılaştırması; kitap çıktısı karşılaştırma düzeni | Mevcut bütün e2e programları iki yolda aynı sonucu verir; sınır dışı erişim adıyla teşhis | Küçük | — |
+| **1 — Bugün + küçük kütüphane** | Erkin ile yazılmış ortak yardımcılar (sayı↔metin, satır okuma, rastgele, zaman); projeler arası kütüphane paylaşımı | Envanterin `BUGUN` listesi (21) + **CHIP-8** | Kütüphanenin yeri | scbot backtest çekirdeği |
+| **2 — Bellek ve veri yapıları** | Ayırıcı, dinamik dize, büyüyen liste, sözlük | Kelime sayaçları, vektör, log analizi, ADT'ler | **Büyük:** serbest bırakma modeli | Thomas (Rust sürümü ölçü) |
+| **3 — Kimlik** | Fonksiyon işaretçisi / dolaylı çağrı; kontratla ön/son koşul, değişmez | Ada sözleşmeli projeler + **raykilit** | Orta | — |
+| **4 — Ondalık** | `f64` ya da kontratla sabit nokta | **Güdüm** + **mikrograd** | **Büyük** | SLM yolu |
+| **5 — Dil yazmak** | Generic (kontratla şablon açma), zengin metin işleme | **minicw** | Büyük | Self-host provası |
+| **6 — Eşzamanlılık ve ağ** | İş parçacığı, soket, HTTP | İşçi havuzu + **goping** | Büyük | Ekmekçi |
+| **7 — Hedefler** | arm64 (eski M7), RISC-V, çıplak donanım, en son 16 bit | ARM/RISC-V projeleri + çekirdek capstone'ları | Orta | — |
+| Ayrı yollar | Optimizasyon (eski M6), C ABI, EVM | İsteyen proje çıkınca | Sırası gelince | — |
+| Sonra | `class`/`interface` kontratları, `uncle doc`, `@script` yorumlama, `.e`, Windows/PE, **self-host** (ölçüt: kendini derleyen derleyici bütün testleri ve kitap projelerini aynı ikiliyle derler) | — | — | — |
 
 ## 9. Test stratejisi
 
