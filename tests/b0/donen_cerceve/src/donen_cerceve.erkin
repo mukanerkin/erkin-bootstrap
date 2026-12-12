@@ -1,0 +1,24 @@
+@sys
+
+// Bilerek hatalı (B0): dönmüş bir çerçevenin yerelinin adresini kullanır.
+// Makine kodunda `adres`'in `x`'i, `boz` çağrısında `boz`'un saklanan rbp'sinin yuvasına düşer;
+// yazma onu sıfırlar, `boz` dönünce `main` yerellerini 0 adresinin altında arar: SIGSEGV (139).
+// vm: `boz`'un yazması kendi (yeniden açılmış) çerçevesine düşer ve yakalanmaz (aralık düzeyinde
+// denetim, bilinen sınır); `boz` dönünce `main`'deki okuma dönmüş çerçeveye erişir:
+// E0067 (`main` fonksiyonunda, 23. satır).
+
+fn adres() {
+    let x = 7
+    return &x
+}
+
+fn boz(p) {
+    store64(p, 0)
+    return 0
+}
+
+fn main() {
+    let p = adres()
+    boz(p)
+    return load64(p)
+}

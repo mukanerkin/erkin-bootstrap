@@ -11,8 +11,10 @@ use erkin_meta::contract::ContractSet;
 use erkin_meta::expand::{Expander, ExpanderFactory};
 use erkin_meta::load::{load_contracts, SearchPaths};
 use erkin_meta::program::run_program_hooks;
+use erkin_meta::run::{run_program, ProgramIo, RealIo};
 use erkin_meta::vm::Vm;
-use erkin_syntax::ast::Program;
+use erkin_syntax::ast::{FileInfo, Program};
+use erkin_syntax::span::Span;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -88,6 +90,45 @@ fn hook_layer(prog: &Program, cfg: &Config) -> Result<Layer, Diagnostic> {
     Ok(highest.unwrap_or(cfg.layer))
 }
 
+/// Hedef adları (`config.erkin`'deki `target`).
+pub const MACHINE: &str = "x86_64-linux-elf";
+pub const VM: &str = "vm";
+
+/// Ön yüzün çıktısı: indirilmiş modül, çözülmüş kontratlar, etkin hedef (config + `with`) ve
+/// VM teşhislerini doğru dosyaya bağlamak için konumlayıcı.
+pub struct Frontend {
+    pub module: Module,
+    pub contracts: Vec<(ResolvedContract, bool)>,
+    pub target: String,
+    pub locator: Locator,
+}
+
+/// Birleşik programın dosyaları ve kontrat genişletmeleri: bir teşhisin `span.file`'ından yolu
+/// bulur, genişletme konumundaki teşhise kontrat notunu ekler, iç önekleri siler.
+pub struct Locator {
+    files: Vec<PathBuf>,
+    info: Vec<FileInfo>,
+    expansions: Vec<(Span, String)>,
+}
+
+impl Locator {
+    /// Teşhisin dosyası konumundan; konumsuz teşhis giriş dosyasına aittir. Konum bir kontrat
+    /// genişletmesinin kelimesiyse mesaja *(`ad` kontratının açtığı kodda)* eklenir (M3 kuralı).
+    pub fn locate(&self, d: Diagnostic) -> Failure {
+        let owner = self.expansions.iter().find(|(s, _)| Some(*s) == d.span).map(|(_, c)| c.clone());
+        let d = match owner {
+            Some(c) => diag::in_contract_code(d, &c),
+            None => d,
+        };
+        self.place(d)
+    }
+
+    fn place(&self, d: Diagnostic) -> Failure {
+        let file = d.span.map_or(0, |s| s.file as usize);
+        (self.files.get(file).unwrap_or(&self.files[0]).clone(), hide_prefixes(d, &self.info))
+    }
+}
+
 /// Bir projeyi kod üretmeden indirir: config → kontratlar → kaynakları bulma ve her dosyayı
 /// ayrıştırma (kontrat genişletmesiyle) → birleştirme ve görünürlük → `program` kancaları →
 /// katman kuralı (dosya başına) → `lower`. Teşhisle birlikte teşhisin ait olduğu dosyanın
@@ -98,7 +139,7 @@ pub fn front_end_full(
     entry_module: &str,
     test_file: Option<&Path>,
     overrides: &Overrides,
-) -> Result<(Module, Vec<(ResolvedContract, bool)>), Failure> {
+) -> Result<Frontend, Failure> {
     let config = root.join("src/config.erkin");
     let read = |p: &Path| fs::read_to_string(p).map_err(|e| (p.to_path_buf(), diag::io(&p.display().to_string(), e)));
     let cfg_text = read(&config)?;
@@ -117,43 +158,27 @@ pub fn front_end_full(
     })?;
     let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
     let (prog, files) = load_project_sources(root, entry_module, test_file, &expander)?;
-    // Teşhisin dosyası konumundan; konumsuz teşhis giriş dosyasına aittir. İç önekler silinir.
-    let info = prog.files.clone();
-    let at = |d: Diagnostic| {
-        let file = d.span.map_or(0, |s| s.file as usize);
-        (files.get(file).unwrap_or(&files[0]).clone(), hide_prefixes(d, &info))
-    };
+    let mut locator = Locator { files, info: prog.files.clone(), expansions: Vec::new() };
     // Kancalar config sırasıyla, katman numarasıyla koşar: 0 @metal … 3 @script.
-    let layer = hook_layer(&prog, &cfg).map_err(at)?;
-    let prog = run_program_hooks(&set, prog, layer as u64).map_err(at)?;
+    let layer = hook_layer(&prog, &cfg).map_err(|d| locator.place(d))?;
+    let prog = run_program_hooks(&set, prog, layer as u64).map_err(|d| locator.place(d))?;
     check_contract_layers(&set, &cfg)?;
+    locator.expansions = prog.expansions.clone();
     // `lower` katman kuralını birleşik programın bütün `@katman` satırlarına uygular: config
     // katmanı her dosyanın katmanından düşük olamaz (E0011, o dosyanın konumuyla).
-    let module = lower(&prog, &cfg).map_err(|d| {
-        let owner = prog.expansions.iter().find(|(s, _)| Some(*s) == d.span).map(|(_, c)| c.clone());
-        at(match owner {
-            Some(c) => diag::in_contract_code(d, &c),
-            None => d,
-        })
-    })?;
-    let resolved = set
+    let module = lower(&prog, &cfg).map_err(|d| locator.locate(d))?;
+    let contracts = set
         .contracts
         .iter()
         .zip(&set.exposed)
         .map(|(c, e)| (ResolvedContract { name: c.name.clone(), chain: c.chain.clone() }, *e))
         .collect();
-    Ok((module, resolved))
+    Ok(Frontend { module, contracts, target: cfg.target, locator })
 }
 
-/// Bir projeyi (ya da `test_file` ile bir test programını) derler ve kod üretir.
-pub fn build_file(
-    root: &Path,
-    entry_module: &str,
-    test_file: Option<&Path>,
-    overrides: &Overrides,
-) -> Result<Vec<u8>, (PathBuf, Diagnostic)> {
-    let (module, _) = front_end_full(root, entry_module, test_file, overrides)?;
-    Ok(erkin_x86_64::compile(&module))
+/// Modülü meta-VM'de koşturur (`target = vm`). `Ok(çıkış kodu)` ya da VM teşhisi, dosyasıyla.
+pub fn run_vm(fe: &Frontend, args: &[Vec<u8>], io: &mut dyn ProgramIo) -> Result<i32, Failure> {
+    run_program(&fe.module, args, io).map_err(|d| fe.locator.locate(d))
 }
 
 /// Komut satırının `with` öğelerinden gelen config ezmeleri (`profil < config < komut`).
@@ -242,30 +267,39 @@ fn print_diag(d: &Diagnostic, path: &Path) {
     eprint!("{}", d.render(&path.display().to_string()));
 }
 
+/// Teşhiste yol, kullanıcının verdiği köke göreli basılır.
+fn shown_path(args: &BuildArgs, project: &Project, p: &Path) -> PathBuf {
+    args.source.join(p.strip_prefix(&project.root).unwrap_or(p))
+}
+
 /// Projeyi çözer ve ön yüzden (ayrıştırma + indirme) geçirir. `compile` ve
 /// `check` aynı yolu izler; teşhisi kendisi stderr'e basar.
-fn front_end_project(args: &BuildArgs) -> Result<(Project, Module, Vec<(ResolvedContract, bool)>), ()> {
+fn front_end_project(args: &BuildArgs) -> Result<(Project, Frontend), ()> {
     let fail = |d: &Diagnostic| print_diag(d, &args.source);
     let project = resolve_project(&args.source).map_err(|d| fail(&d))?;
     let overrides = Overrides::parse(&args.with).map_err(|d| fail(&d))?;
     let entry = project.root.join("src").join(format!("{}.erkin", project.name));
-    // Teşhiste yol, kullanıcının verdiği köke göreli basılır.
-    let shown = |p: &Path| args.source.join(p.strip_prefix(&project.root).unwrap_or(p));
+    let shown = |p: &Path| shown_path(args, &project, p);
     if !entry.is_file() {
         let d = diag::project_entry_missing(&shown(&entry).display().to_string());
         return Err(fail(&d));
     }
-    let (module, contracts) = front_end_full(&project.root, &project.name, None, &overrides).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
-    Ok((project, module, contracts))
+    let fe = front_end_full(&project.root, &project.name, None, &overrides).map_err(|(p, d)| print_diag(&d, &shown(&p)))?;
+    Ok((project, fe))
 }
 
-/// Çözümleme + derleme + yazım; `out_dir` yoksa `<root>/<default_dir>` kullanılır.
-pub fn compile_into(args: &BuildArgs, out_dir: Option<&Path>, default_dir: &str) -> Result<PathBuf, ()> {
-    let (project, module, _) = front_end_project(args)?;
-    let bytes = erkin_x86_64::compile(&module);
+/// Makine kodu yazım yeri: `out_dir` yoksa `<root>/<default_dir>`; ad `as:` ya da proje adı.
+fn output_path(args: &BuildArgs, project: &Project, out_dir: Option<&Path>, default_dir: &str) -> (PathBuf, String) {
     let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(|| project.root.join(default_dir));
-    let name = args.as_name.as_deref().unwrap_or(&project.name);
-    write_atomic(&dir, name, &bytes).map_err(|d| print_diag(&d, &args.source))
+    let name = args.as_name.as_deref().unwrap_or(&project.name).to_string();
+    (dir, name)
+}
+
+/// Kod üretip yazar (`vm` hedefi buraya gelmez).
+fn write_machine_code(args: &BuildArgs, project: &Project, fe: &Frontend, out_dir: Option<&Path>, default_dir: &str) -> Result<PathBuf, ()> {
+    let bytes = erkin_x86_64::compile(&fe.module);
+    let (dir, name) = output_path(args, project, out_dir, default_dir);
+    write_atomic(&dir, &name, &bytes).map_err(|d| print_diag(&d, &args.source))
 }
 
 /// `uncle check` çıktısı: config'te listelenen her kontrat ve `extends` zinciri.
@@ -283,18 +317,24 @@ fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
 /// `uncle check`: `compile` ile aynı ön yüz, ama kod üretmez ve hiçbir şey yazmaz.
 pub fn check(args: &BuildArgs) -> i32 {
     match front_end_project(args) {
-        Ok((project, _, contracts)) => {
+        Ok((project, fe)) => {
             println!("sorun yok: {}", project.name);
-            print_contracts(&project, &contracts);
+            print_contracts(&project, &fe.contracts);
             0
         }
         Err(()) => 2,
     }
 }
 
-/// `uncle compile`: çıktıyı yazar, teşhisleri kendisi stderr'e basar.
+/// `uncle compile`: çıktıyı yazar, teşhisleri kendisi stderr'e basar. `vm` hedefinin derleme
+/// çıktısı yoktur: E0070, hiçbir şey yazılmaz.
 pub fn compile(args: &BuildArgs) -> Result<PathBuf, ()> {
-    compile_into(args, args.to.as_deref(), "target")
+    let (project, fe) = front_end_project(args)?;
+    if fe.target == VM {
+        print_diag(&diag::vm_compile_only(), &args.source);
+        return Err(());
+    }
+    write_machine_code(args, &project, &fe, args.to.as_deref(), "target")
 }
 
 /// Çalıştırılan sürecin çıkış kodu; sinyalle ölürse `128 + sinyal`.
@@ -304,13 +344,30 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 /// `uncle run`: `<root>/cache/<ad>`'a derler ve `args` ile çalıştırır (`argv(0)` ikilinin yolu).
-/// Dönen değer uncle'ın çıkış kodudur: derleme teşhisinde 2, aksi halde programın kodu.
+/// `vm` hedefinde ikili yazılmaz; modül meta-VM'de koşar (`argv(0)` aynı yol, iki hedef aynı
+/// argv'yi görsün). Dönen değer uncle'ın çıkış kodudur: derleme ya da VM teşhisinde 2, aksi
+/// halde programın kodu.
 pub fn run(args: &BuildArgs) -> i32 {
     if args.to.is_some() {
         print_diag(&diag::run_takes_no_to(), &args.source);
         return 2;
     }
-    let Ok(out) = compile_into(args, None, "cache") else {
+    let Ok((project, fe)) = front_end_project(args) else {
+        return 2;
+    };
+    if fe.target == VM {
+        let (dir, name) = output_path(args, &project, None, "cache");
+        let mut argv = vec![dir.join(name).into_os_string().into_encoded_bytes()];
+        argv.extend(args.args.iter().map(|a| a.as_bytes().to_vec()));
+        return match run_vm(&fe, &argv, &mut RealIo::new(None, false)) {
+            Ok(code) => code,
+            Err((p, d)) => {
+                print_diag(&d, &shown_path(args, &project, &p));
+                2
+            }
+        };
+    }
+    let Ok(out) = write_machine_code(args, &project, &fe, None, "cache") else {
         return 2;
     };
     // Aynı dosyayı yeni yazmışken başka bir fork yazma tutamacını miras almışsa ETXTBSY döner.

@@ -99,8 +99,9 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
             "layer" => {
                 cfg.layer = Layer::parse(value).ok_or_else(|| diag::unknown_layer(value, val_span))?;
             }
+            // `vm`: program uncle'ın meta-VM'inde koşar (Basamak 0); yalnız `run` ve `test`.
             "target" => {
-                if value != "x86_64-linux-elf" {
+                if value != "x86_64-linux-elf" && value != "vm" {
                     return Err(diag::config_bad_value(key, value, val_span));
                 }
                 cfg.target = value.to_string();
@@ -215,8 +216,10 @@ mod tests {
     }
 
     #[test]
-    fn hedef_yalniz_x86_64_linux_elf() {
+    fn hedef_yalniz_x86_64_linux_elf_ya_da_vm() {
         assert_eq!(parse_config("target = arm64").unwrap_err().code, "E0021");
+        assert_eq!(parse_config("target = vm").unwrap().target, "vm", "`vm` hedefi kabul edilmeli");
+        assert_eq!(parse_config("target = x86_64-linux-elf").unwrap().target, "x86_64-linux-elf");
     }
 
     #[test]

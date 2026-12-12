@@ -1,0 +1,17 @@
+@sys
+
+// Bilerek hatalı (B0): `while` kontratının açtığı döngüde, 1 MiB adımlarla tamponun ötesine okur.
+// vm: E0067 (`tara` fonksiyonunda, 9. satır); makine kodu: SIGSEGV (139).
+static tampon[16]
+
+fn tara(p) {
+    let i = 0
+    while load64(p + i) != 1 {
+        i = i + 0x100000
+    }
+    return i
+}
+
+fn main() {
+    return tara(tampon)
+}

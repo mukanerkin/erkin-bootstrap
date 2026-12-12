@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M5)
+# Erkin dil tanımı (Basamak 0)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -8,7 +8,7 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 
 - Proje: `src/<ad>.erkin` (giriş), öteki `src/*.erkin` dosyaları (M5, bkz. **Çok dosyalı projeler**),
   `src/config.erkin`, `src/contracts/` (proje kontratları), `tests/*.erkin`.
-- `config.erkin`: `layer`, `target = x86_64-linux-elf`, `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
+- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, bkz. **Meta-VM'de koşturma**), `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
 - Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Katman **dosya başınadır** (M5).
   Config katmanı, dosyaların (ve kontratların) en yüksek katmanından küçük olamaz (E0011; teşhis o dosyayı
   gösterir). `uncle compile ... with layer:X` config'i ezer.
@@ -621,15 +621,83 @@ Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kayna�
   İlk değerli `static` yoksa düzen yukarıdakiyle (3 yuva, `0x4000E8`) **bayt bayt aynıdır**. Meta-VM'de de ilk
   değerler belleğe yazılır (kontrat kodu aynı biçimi kullanabilir).
 
+## Meta-VM'de koşturma (B0, `target = vm`)
+
+`uncle run <kaynak> with target:vm` (ya da config'te `target = vm`; `with` config'i ezer) programı makine kodu
+yerine uncle'ın meta-VM'inde koşturur. Ön yüz aynıdır (kontratlar, kancalar, katman, `lower`); VM, kod
+üreticinin okuduğu IR'ı yorumlar. Amaç iki yönlüdür: segfault yerine adıyla teşhis, ve derleyiciyi bağımsız bir
+çalıştırıcıyla ölçmek (`uncle test` her programı iki hedefte koşturur, aşağıda). `vm` yalnız `run` ve `test` ile
+çalışır; `compile`'da E0070. `check` iki hedefi de kabul eder.
+
+**Komutlar.** Kontrat kipindeki IR komutları aynı anlamla (aritmetik kod üreticiyle aynı: işaretsiz/işaretli,
+kaydırma maskesi, `load` sıfır genişletme, `&&`/`||` kısa devre). `argc`/`argv`: argümanlar VM belleğine
+NUL'lu dizeler olarak yazılır, `argv(0)` program adı. `raw` yorumlanamaz: modül yüklenirken, hiç çalışmasa da
+**E0065** (konum `raw` deyimi). Adım sınırı yoktur (makine kodu gibi).
+
+**Taklit edilen sistem çağrıları** (x86-64 Linux numaraları; dönüşler Linux gibi, hata `-errno`). Başka numara
+**E0066** (numara ve bilinen ad mesajda).
+
+| No | Ad | VM'deki karşılığı |
+|---|---|---|
+| 0 | `read` | fd 0 → gerçek stdin (testte `girdi`); açılmış dosya → gerçek dosya |
+| 1 | `write` | fd 1/2 → gerçek stdout/stderr; açılmış dosya |
+| 2 | `open` | gerçek dosya; bayraklar `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`; başka bayrak E0066; fd'ler 3'ten başlar |
+| 3 | `close` | |
+| 8 | `lseek` | |
+| 9 | `mmap` | yalnız `mmap(0, n, 3, 0x22, -1, 0)` (okunur-yazılır, özel, anonim); yeni sıfırlı bölge; başka biçim E0066; toplam 1 GiB üstü `-ENOMEM` |
+| 11 | `munmap` | bölgeyi bütün olarak geçersizleştirir (bir kısmı E0066) |
+| 60, 231 | `exit`, `exit_group` | programı bitirir, çıkış kodu düşük 8 bit |
+| 228 | `clock_gettime` | gerçek saat (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`; başkası `-EINVAL`) |
+| 318 | `getrandom` | gerçek rastgelelik |
+
+**Bellek kuralı.** Bellek ayrı bölgelerdir: rodata (dizeler, salt okunur), veri (`static`'ler; ilk değerler
+kopyalı), argümanlar, yığın çerçeveleri ve her `mmap` için bir bölge. Her erişim (sistem çağrısı tamponları
+dahil) tek bir canlı bölgenin içinde kalmalıdır; değilse **E0067** (genişlik, okuma/yazma, adres). Dönen
+çerçevenin belleği ve `munmap` edilen bölge geçersizleşir; 0 ve düşük adresler hiçbir bölgeye düşmez. Çerçeve
+belleği 8 MiB'ı aşarsa **E0069** (yığın taştı). Sıfıra bölme ve `sdiv(en küçük, -1)` **E0068** (makine
+kodunda SIGFPE, 136). Adresler makine kodundakinden farklıdır: adres yazdıran program iki hedefte farklı sonuç
+verir.
+
+**Bilinen sınır.** Denetim bölge düzeyindedir: bir yerel tamponun ya da `static`'in taşması aynı
+çerçevedeki/veri bölgesindeki komşuya yazıyorsa yakalanmaz (makine kodunda da sessizdir). Dönmüş bir çerçevenin
+adresi, aynı yerde yeni bir çerçeve açıldıysa yeniden geçerlidir (`tests/b0/donen_cerceve`: yazma yakalanmaz,
+çerçeve kapandıktan sonraki okuma yakalanır).
+
+**Teşhis.** Program o ana kadar yazdığını yazmış olabilir; teşhis stderr'e, çıkış kodu **2**. Konum hatayı
+doğuran IR komutunun konumudur ve kendi dosyasını gösterir (çok dosyalı projede başka dosya da); mesaj fonksiyon
+adını iç önek (`$<modül>$`) gizlenmiş olarak taşır. Konum bir kontrat kelimesinin kendisiyse **Açılan kodda
+hata** kuralı geçerlidir.
+
+```
+hata[E0067]: vm: geçersiz bellek erişimi: 8 bayt okuma, adres 0x140000000 (`eleman` fonksiyonunda)
+  --> cok_dosya/src/dizi.erkin:7:12
+```
+
+**IR konumları.** `ir::Function.spans` her komutun kaynak konumunu taşır (`body` ile aynı uzunlukta). Kod
+üretici bu alanı okumaz: **ikililer bayt bayt değişmez.**
+
+**İki hedefte test.** `uncle test` her test programını makine kodunda ve VM'de koşturur; ikisi de beklentiyi
+tutmalıdır. VM'e `girdi` aynı baytlarla verilir (yoksa stdin boş), `argumanlar` aynı argv olur. Rapor hedefi
+adlandırır: `ok   ad (x86_64-linux-elf, vm)`, `HATA ad: başarısız (vm): …`; iki hedef farklı sonuç verirse
+ayrıca `makine kodu ile vm farklı: çıkış kodu 1 / 0` (yalnız farklı alanlar; teşhiste ikisinin tamamı).
+`// hedef:` başlığı testi tek hedefe bağlar (ör. `raw` kullanan test `// hedef: x86_64-linux-elf`).
+
+**Çapraz tarama** (`crates/uncle/tests/b0.rs`): `tests/**` altındaki her proje (ve `vakalar/` programları)
+iki hedefte koşar, çıkış kodu, stdout ve stderr aynı olmalıdır; `tests/*.erkin` programları `uncle test` ile.
+`raw` kullananlar (`tests/b0/ham`) ve bilerek hatalı örnekler (`tests/b0/`: sınır dışı okuma/yazma, dönen
+çerçeve, sıfıra bölme, sonsuz özyineleme, çok dosyalı proje, `while` açılımı) açık listelerdedir: VM'de doğru
+kod, dosya, satır ve fonksiyonla teşhis, makine kodunda çöküş (≥128) doğrulanır. Liste dışında hiçbir proje
+atlanamaz.
+
 ## uncle komutları
 
 | Komut | Davranış |
 |---|---|
 | `uncle new <ad>` | Proje iskeleti (merhaba dünya + test) |
-| `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`) |
-| `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal) |
+| `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`); hedef `vm` ise (config ya da `with target:vm`) konumsuz E0070, hiçbir şey yazılmaz |
+| `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal). Hedef `vm` ise ikili yazılmaz, program meta-VM'de koşar (`argv(0)` yine `cache/<ad>` yolu); VM teşhisi stderr'e, çıkış 2 |
 | `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak); çıkış 0 |
-| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (B0: `vm` testi koşmaz, `atlandı <ad>: vm hedefi henüz yok` diye listelenir; başka değer testi düşürür); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
+| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (testi yalnız o hedefte koşar; başka değer testi düşürür). Başlıksız her test **iki hedefte** koşar (bkz. **Meta-VM'de koşturma**); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
 
 **Komut biçimi (B0):** `to:` ve `as:` tek token, `with`'ten önce, her biri bir kez (`check` almaz,
 `run` `to:` almaz). `with`'ten sonra `anahtar:değer` öğeleri; aralarında `and` ya da `,` (ayrı token ya da
@@ -647,7 +715,7 @@ geçerlidir. Bilinmeyen ya da
 tekrarlanan anahtar, eksik/fazla ayırıcı ve eski biçim (`to out`, `with -layer:sys`) CLI hatasıdır
 (`hata: …`, ipuçlu); geçersiz değer konumsuz E0021.
 
-Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1 (atlanan test başarısızlık sayılmaz). Teşhiste stdout boş kalır ve çıktı dosyası
+Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1. Teşhiste stdout boş kalır ve çıktı dosyası
 yazılmaz (eski çıktı da korunur). Çıktı geçici dosyaya yazılıp `rename` edilir.
 
 ## Teşhis kodları
@@ -707,6 +775,12 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0062 | `main` giriş dosyası dışında ya da `pub main` |
 | E0063 | `src/` altında tanınmayan dosya ya da dizin (`contracts/` ve `config.erkin` hariç); konumsuz, yol mesajda |
 | E0064 | ilk değerli static: öğe 0..=255 dışında ya da öğe sayısı N'den fazla |
+| E0065 | `vm` hedefi `raw` çalıştıramaz (yüklemede; konum `raw` deyimi) |
+| E0066 | vm: taklit edilmeyen sistem çağrısı ya da desteklenmeyen biçim (`open` bayrağı, `mmap` biçimi, kısmi `munmap`) |
+| E0067 | vm: geçersiz bellek erişimi (genişlik, okuma/yazma, adres; fonksiyon adı) |
+| E0068 | vm: sıfıra bölme ya da işaretli bölme taşması |
+| E0069 | vm: yığın taştı (çerçeveler 8 MiB'ı aştı) |
+| E0070 | `vm` hedefi yalnız `run` ve `test` ile çalışır (`compile`'da; konumsuz) |
 
 Teşhisin konumu her zaman kendi dosyasını gösterir (M5): `--> <proje>/src/<dosya>.erkin:satır:sütun`.
 

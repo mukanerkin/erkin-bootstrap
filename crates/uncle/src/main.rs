@@ -23,7 +23,7 @@ Kullanım:
                                          derler ve argümanlarla çalıştırır (çıktı: cache/)
   uncle check <kaynak> [with anahtar:değer and ...]
                                          derlemeden denetler; hiçbir dosya yazmaz
-  uncle test <kaynak>                    tests/ altındaki programları sınar
+  uncle test <kaynak>                    tests/ altındaki programları iki hedefte sınar
   uncle help                             bu yardımı gösterir
 
 <kaynak> bir proje dizinidir; bulunduğun dizin için `.` yeter.
@@ -34,6 +34,10 @@ virgül ve boşluk olduğu gibi kalır (grubun içinde }} yazılamaz):
   uncle run . as:ornek with layer:sys, args:\"input:girdi.txt, repeat:5\"
   uncle run . with args:\"title:{{Merhaba, dünya}}, repeat:5\"
   uncle run . with contracts:\"while, for\"
+
+Hedefler: x86_64-linux-elf (makine kodu, varsayılan) ve vm (uncle'ın meta-VM'i: bellek erişimi
+denetlenir, hatalar dosya:satır ve fonksiyon adıyla). vm yalnız run ve test ile çalışır:
+  uncle run . with target:vm
 ";
 
 fn main() -> ExitCode {

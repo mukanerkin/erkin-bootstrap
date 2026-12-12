@@ -1,0 +1,9 @@
+@sys
+
+// `raw` kullanan program (B0): makine kodunda koşar, vm'de yüklemede E0065 ile reddedilir.
+// 0x90 = nop.
+
+fn main() {
+    raw [0x90] clobbers [rax]
+    return 5
+}

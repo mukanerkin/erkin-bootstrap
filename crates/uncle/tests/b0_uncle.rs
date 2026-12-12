@@ -228,8 +228,8 @@ fn to_ve_as_yeni_bicimde_calisir() {
 #[test]
 fn with_degerleri_denetlenir() {
     let p = proje("with-deger", "sys", "", ARGC_PROG);
-    // `vm` hedefi bu görevde yok: bugünkü gibi E0021.
-    for (item, neden) in [("target:vm", "vm"), ("target:arm", "arm"), ("profile:rocket", "profil"), ("layer:xyz", "katman")] {
+    // `target:vm` geçerli bir değerdir (B0 Görev 3; `compile`'da E0070, bkz. `b0.rs`).
+    for (item, neden) in [("target:arm", "arm"), ("profile:rocket", "profil"), ("layer:xyz", "katman")] {
         let err = teshis(&uncle(&p, &["compile", "p", "with", item]), neden);
         assert!(err.starts_with("hata[E0021]"), "{neden}: E0021 bekleniyordu: {err}");
         let (k, v) = item.split_once(':').unwrap();
@@ -356,17 +356,15 @@ fn test_hedef_basligi() {
 }
 
 #[test]
-fn test_hedef_vm_listelenir() {
+fn test_hedef_vm_kosar() {
     let p = proje("t-vm", "sys", "", ARGC_PROG);
     test_dosyasi(&p, "elf", &format!("// beklenen-cikis: 1\n{ARGC_PROG}"));
-    // Derlenemeyen gövde: koşmadığı (derlenmediği de) görülsün.
-    test_dosyasi(&p, "vmde", "// hedef: vm\n// beklenen-cikis: 1\n@sys\nfn main() {\n");
+    test_dosyasi(&p, "vmde", &format!("// hedef: vm\n// beklenen-cikis: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     let s = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(o.status.code(), Some(0), "atlanan test başarısızlık değildir: {}", out(&o));
-    assert!(s.contains("atlandı vmde") && s.contains("vm hedefi henüz yok"), "atlanan test adıyla listelenmeli: {s}");
-    assert!(s.contains("1/2 geçti, 1 atlandı"), "özet atlananı saymalı: {s}");
-    assert!(!p.join("cache/tests/vmde").exists(), "vm testi koşmamalı");
+    assert_eq!(o.status.code(), Some(0), "`hedef: vm` testi koşmalı: {}", out(&o));
+    assert!(s.contains("ok   vmde (vm)") && s.contains("2/2 geçti"), "vm testi koşup geçmeli: {s}");
+    assert!(!p.join("cache/tests/vmde").exists(), "vm testi ikili yazmamalı");
 }
 
 #[test]

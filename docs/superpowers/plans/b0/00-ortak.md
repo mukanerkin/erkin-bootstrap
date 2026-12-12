@@ -75,6 +75,11 @@ Fonksiyon adı mesajda iç önek (`$<modül>$`) gizlenerek, `(`ad` fonksiyonunda
 |---|---|---|---|---|---|---|
 | 1 | [gorev-01.md](gorev-01.md) | IR konumları, VM program kipi, sistem çağrısı taklidi, E0065–E0070 | `erkin_core/{ir,lower}.rs`, `erkin_meta/{run,lib}.rs` (+ `vm.rs` paylaşımı), `erkin_syntax/diag.rs`; `Function` kurulan yerlerde mekanik `spans` | — | 1 | ✅ `5eb2d74` |
 | 2 | [gorev-02.md](gorev-02.md) | yeni komut biçimi (`to:`/`as:`/`with … and …`/`args:"…"`), `uncle test` başlıkları (`argumanlar`, `girdi`, `hedef`) — makine kodunda | `uncle/src/{cli,build,test,main}.rs` | — | 1 | ✅ `81fb04c`, `0ccb82a`, `816bd91` |
-| 3 | [gorev-03.md](gorev-03.md) | `target = vm` bütünleşmesi, iki hedefte test, bütün e2e programlarının çapraz taraması, hatalı örnekler, `docs/spec.md` | `erkin_core/config.rs`, `uncle`, `tests/b0/`, `docs` | 1, 2 | 2 | — |
+| 3 | [gorev-03.md](gorev-03.md) | `target = vm` bütünleşmesi, iki hedefte test, bütün e2e programlarının çapraz taraması, hatalı örnekler, `docs/spec.md` | `erkin_core/config.rs`, `uncle`, `tests/b0/`, `docs` | 1, 2 | 2 | ✅ (commit mesajında) |
 
 **Dalga 1 notu (birleştirme `03c3f16`):** 820 test, 5 stres turu yeşil, 30 projenin ikilisi M5 ile bayt bayt aynı. Komut biçimi kullanıcı kararlarıyla genişledi: tırnak içi değerler virgülden bölünür, `{{ … }}` değişmez grup, `args` öğeleri (`ad:değer`) programa olduğu gibi geçer (adla arama Basamak 1 kütüphanesinde). `target:vm` henüz E0021 — Görev 3 bağlar.
+
+**Dalga 2 notu (Görev 3):** `target = vm` bağlandı (`run` VM'de, `compile` E0070, `uncle test` iki hedefte).
+Çapraz tarama 97 programı (54 proje, 8'i `tests/b0`, + 43 vaka) ve 3 projenin 16 `uncle test` testini iki
+hedefte koşturdu: **kod üretici ile VM arasında fark çıkmadı.** `raw` kullanan tek program `tests/b0/ham`
+(korpusta başka yok). 33 projenin ikilisi `c3b040e` ile bayt bayt aynı, 13 teşhis projesi aynı teşhisi verir.

@@ -1,0 +1,13 @@
+@sys
+
+// Bilerek hatalı (B0): 16 baytlık tamponun 1 GiB ötesinden okur.
+// vm: E0067 (`oku` fonksiyonunda, 8. satır); makine kodu: SIGSEGV (139).
+static tampon[16]
+
+fn oku(p) {
+    return load64(p)
+}
+
+fn main() {
+    return oku(tampon + 0x40000000)
+}
