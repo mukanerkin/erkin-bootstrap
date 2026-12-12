@@ -24,7 +24,7 @@ ve Erkin ile yazılmış kütüphane (`text`, `io`, `args`, `rand`, `time`) resm
 `~/.erkin` (ya da `$ERKIN_HOME`) altında arar:
 
 ```bash
-git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin
+git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
 Bu depoyu geliştirirken paketler `paketler/erkin-contracts` submodule'üdür; testlerden önce:

@@ -52,7 +52,7 @@ kontratları gelir (`while`, `for`, `types`). Çekirdek dışı resmi kontratlar
 (`match`, `enum`, sonra HTTP, PostgreSQL, model kontratları…) ve Erkin ile
 yazılmış kütüphane (`lib/`) ayrı `erkin-contracts` deposundadır. Depo
 `contracts/` ve `lib/` dizinleriyle kullanıcı kademesinin düzenindedir:
-`git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin` (ya da
+`git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin` (ya da
 `ERKIN_HOME`) hepsini kurar. erkin-lang deposunda `paketler/erkin-contracts`
 git submodule'üdür.
 

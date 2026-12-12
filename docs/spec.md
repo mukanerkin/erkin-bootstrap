@@ -502,7 +502,7 @@ ile bayt bayt aynı ikiliyi üretir).
 dizinleriyle uncle'ın kullanıcı kademesinin düzenindedir, bu yüzden kurulum tek klondur:
 
 ```bash
-git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin
+git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
 Başka yere klonlanırsa `ERKIN_HOME` klonun yoluna ayarlanır. uncle paketleri `$ERKIN_HOME/contracts/<ad>.erkin` ve
