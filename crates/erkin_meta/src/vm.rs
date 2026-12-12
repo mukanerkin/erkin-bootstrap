@@ -20,7 +20,7 @@ pub const PROGRAM_STEP_LIMIT: u64 = 200_000_000;
 /// İç içe çağrı derinliği sınırı; sonsuz özyineleme Rust yığınını değil, bunu aşar.
 const DEPTH_LIMIT: usize = 100_000;
 /// Bu adresin altı geçersizdir (0 = boş tutamaç / boş gösterici).
-const GUARD: u64 = 16;
+pub(crate) const GUARD: u64 = 16;
 
 /// Kontratın doğrusal belleği.
 pub struct Memory {
@@ -28,7 +28,7 @@ pub struct Memory {
     data: Vec<u8>,
 }
 
-fn width_bytes(w: Width) -> u64 {
+pub(crate) fn width_bytes(w: Width) -> u64 {
     match w {
         Width::W8 => 1,
         Width::W16 => 2,
@@ -113,7 +113,17 @@ fn forbidden(i: &Inst) -> Option<&'static str> {
     }
 }
 
-fn eval_bin(op: BinOp, a: u64, b: u64, contract: &str) -> Result<u64, Diagnostic> {
+/// İkili işlemin donanım istisnası olan durumları; her kip kendi teşhisine çevirir.
+pub(crate) enum ArithError {
+    /// Sıfıra bölme ya da kalan.
+    DivZero,
+    /// `i64::MIN / -1` (ya da kalanı): x86 `idiv` #DE verir.
+    SignedOverflow,
+}
+
+/// İkili işlemin anlamı: kontrat kipi ve program kipi (B0) bu tek tanımı paylaşır,
+/// böylece ikisi de x86-64 kod üreticisiyle aynı sonucu verir.
+pub(crate) fn arith(op: BinOp, a: u64, b: u64) -> Result<u64, ArithError> {
     let (sa, sb) = (a as i64, b as i64);
     Ok(match op {
         BinOp::Add => a.wrapping_add(b),
@@ -134,17 +144,20 @@ fn eval_bin(op: BinOp, a: u64, b: u64, contract: &str) -> Result<u64, Diagnostic
         BinOp::Uge => (a >= b) as u64,
         BinOp::Slt => (sa < sb) as u64,
         BinOp::Sle => (sa <= sb) as u64,
-        BinOp::Udiv | BinOp::Urem | BinOp::Sdiv | BinOp::Srem if b == 0 => {
-            return Err(diag::contract_div_zero(contract))
-        }
+        BinOp::Udiv | BinOp::Urem | BinOp::Sdiv | BinOp::Srem if b == 0 => return Err(ArithError::DivZero),
         BinOp::Udiv => a / b,
         BinOp::Urem => a % b,
         // x86 `idiv` MIN / -1'de #DE verir; VM çökmek yerine teşhis üretir.
-        BinOp::Sdiv | BinOp::Srem if sa == i64::MIN && sb == -1 => {
-            return Err(diag::meta_signed_div_overflow(contract))
-        }
+        BinOp::Sdiv | BinOp::Srem if sa == i64::MIN && sb == -1 => return Err(ArithError::SignedOverflow),
         BinOp::Sdiv => (sa / sb) as u64,
         BinOp::Srem => (sa % sb) as u64,
+    })
+}
+
+fn eval_bin(op: BinOp, a: u64, b: u64, contract: &str) -> Result<u64, Diagnostic> {
+    arith(op, a, b).map_err(|e| match e {
+        ArithError::DivZero => diag::contract_div_zero(contract),
+        ArithError::SignedOverflow => diag::meta_signed_div_overflow(contract),
     })
 }
 
@@ -385,7 +398,7 @@ mod tests {
     }
 
     fn func(name: &str, params: u32, locals: u32, labels: u32, body: Vec<Inst>) -> Function {
-        Function { name: name.into(), params, locals, labels, body }
+        Function { name: name.into(), params, locals, labels, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }
     }
 
     fn modul(functions: Vec<Function>, strings: Vec<&[u8]>, statics: Vec<u64>) -> Module {

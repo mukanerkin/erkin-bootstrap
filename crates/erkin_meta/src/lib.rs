@@ -7,3 +7,4 @@ pub mod vm;
 pub mod expand;
 pub mod host;
 pub mod program;
+pub mod run;

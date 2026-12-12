@@ -453,6 +453,146 @@ pub fn meta_not_code_fn(contract: &str, func: &str, span: Span) -> Diagnostic {
     at("E0045", format!("`{contract}` kontratı: `meta.{func}` sayı kodu işlevi değil"), span)
 }
 
+// ---- B0: meta-VM'in program kipi (`target = vm`, E0065–E0070) ----
+// `func`: hatanın olduğu fonksiyonun kullanıcıya görünen adı (iç önek gizlenmiş).
+
+/// x86-64 Linux sistem çağrısı numarasının bilinen adı (E0066 mesajı için).
+fn syscall_name(nr: u64) -> Option<&'static str> {
+    Some(match nr {
+        0 => "read",
+        1 => "write",
+        2 => "open",
+        3 => "close",
+        4 => "stat",
+        5 => "fstat",
+        6 => "lstat",
+        7 => "poll",
+        8 => "lseek",
+        9 => "mmap",
+        10 => "mprotect",
+        11 => "munmap",
+        12 => "brk",
+        13 => "rt_sigaction",
+        14 => "rt_sigprocmask",
+        16 => "ioctl",
+        17 => "pread64",
+        18 => "pwrite64",
+        19 => "readv",
+        20 => "writev",
+        21 => "access",
+        22 => "pipe",
+        23 => "select",
+        24 => "sched_yield",
+        25 => "mremap",
+        32 => "dup",
+        33 => "dup2",
+        35 => "nanosleep",
+        39 => "getpid",
+        41 => "socket",
+        42 => "connect",
+        43 => "accept",
+        44 => "sendto",
+        45 => "recvfrom",
+        49 => "bind",
+        50 => "listen",
+        56 => "clone",
+        57 => "fork",
+        59 => "execve",
+        60 => "exit",
+        61 => "wait4",
+        62 => "kill",
+        63 => "uname",
+        72 => "fcntl",
+        74 => "fsync",
+        76 => "truncate",
+        77 => "ftruncate",
+        78 => "getdents",
+        79 => "getcwd",
+        80 => "chdir",
+        82 => "rename",
+        83 => "mkdir",
+        84 => "rmdir",
+        87 => "unlink",
+        89 => "readlink",
+        90 => "chmod",
+        96 => "gettimeofday",
+        102 => "getuid",
+        110 => "getppid",
+        186 => "gettid",
+        201 => "time",
+        217 => "getdents64",
+        228 => "clock_gettime",
+        230 => "clock_nanosleep",
+        231 => "exit_group",
+        257 => "openat",
+        262 => "newfstatat",
+        293 => "pipe2",
+        318 => "getrandom",
+        _ => return None,
+    })
+}
+
+fn in_fn(func: &str) -> String {
+    format!(" (`{func}` fonksiyonunda)")
+}
+
+pub fn vm_raw(func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0065", format!("`vm` hedefi `raw` çalıştıramaz; makine koduna özgü baytlar yorumlanamaz{}", in_fn(func)), span)
+}
+
+pub fn vm_unknown_syscall(nr: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    let name = syscall_name(nr).map_or(String::new(), |n| format!(" (`{n}`)"));
+    maybe_at("E0066", format!("vm: taklit edilmeyen sistem çağrısı {nr}{name}{}", in_fn(func)), span)
+}
+
+/// `bits`: desteklenmeyen bayrak bitleri.
+pub fn vm_open_flags(bits: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at(
+        "E0066",
+        format!("vm: `open` bayrağı desteklenmiyor: {bits:#x} (yalnız O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND){}", in_fn(func)),
+        span,
+    )
+}
+
+pub fn vm_mmap_form(prot: u64, flags: u64, fd: u64, off: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at(
+        "E0066",
+        format!(
+            "vm: `mmap` biçimi desteklenmiyor: koruma {prot:#x}, bayraklar {flags:#x}, fd {}, ofset {off} (yalnız `mmap(0, n, 3, 0x22, -1, 0)`: okunur-yazılır, özel, anonim){}",
+            fd as i64,
+            in_fn(func)
+        ),
+        span,
+    )
+}
+
+pub fn vm_munmap_partial(addr: u64, len: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0066", format!("vm: `munmap({addr:#x}, {len})` bir bölgenin yalnız bir kısmını kaldırıyor; vm bölgeleri bütün olarak kaldırır{}", in_fn(func)), span)
+}
+
+/// `write`: yazma mı okuma mı; `len`: erişilen bayt sayısı.
+pub fn vm_bad_access(write: bool, len: u64, addr: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    let kind = if write { "yazma" } else { "okuma" };
+    maybe_at("E0067", format!("vm: geçersiz bellek erişimi: {len} bayt {kind}, adres {addr:#x}{}", in_fn(func)), span)
+}
+
+pub fn vm_div_zero(func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0068", format!("vm: sıfıra bölme{}", in_fn(func)), span)
+}
+
+pub fn vm_signed_div_overflow(func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0068", format!("vm: işaretli bölme taşması (en küçük sayı / -1){}", in_fn(func)), span)
+}
+
+/// `callee`: çağrılırken yığını taşıran fonksiyon.
+pub fn vm_stack_overflow(callee: &str, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0069", format!("vm: yığın taştı: çerçeveler 8 MiB'ı aştı, `{callee}` çağrılırken{}", in_fn(func)), span)
+}
+
+pub fn vm_compile_only() -> Diagnostic {
+    bare("E0070", "`vm` hedefi yalnız `run` ve `test` ile çalışır; `compile` makine kodu hedefi ister".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,5 +770,34 @@ mod tests {
             assert_eq!(d.message, metin, "taşınan metin değişmemeli");
             assert_eq!(d.span, konum, "konum korunmalı: {}", d.message);
         }
+    }
+
+    #[test]
+    fn yeni_teshis_kodlari_b0() {
+        let s = Some(Span::new(12, 9));
+        let durumlar = [
+            (vm_raw("kur", s), "E0065", vec!["raw", "`kur` fonksiyonunda"]),
+            (vm_unknown_syscall(39, "main", s), "E0066", vec!["39", "getpid", "`main` fonksiyonunda"]),
+            (vm_unknown_syscall(999, "main", s), "E0066", vec!["999"]),
+            (vm_open_flags(0x10000, "ac", s), "E0066", vec!["open", "0x10000", "`ac` fonksiyonunda"]),
+            (vm_mmap_form(3, 0x21, u64::MAX, 0, "m", s), "E0066", vec!["mmap", "0x21"]),
+            (vm_munmap_partial(0x1000, 16, "m", s), "E0066", vec!["munmap", "0x1000"]),
+            (vm_bad_access(false, 8, 0x1f40, "topla", s), "E0067", vec!["geçersiz bellek erişimi", "8 bayt okuma", "0x1f40", "(`topla` fonksiyonunda)"]),
+            (vm_bad_access(true, 1, 0x10, "f", s), "E0067", vec!["1 bayt yazma", "0x10"]),
+            (vm_div_zero("bol", s), "E0068", vec!["sıfıra bölme", "`bol` fonksiyonunda"]),
+            (vm_signed_div_overflow("bol", s), "E0068", vec!["taşma"]),
+            (vm_stack_overflow("derin", "f", s), "E0069", vec!["yığın taştı", "8 MiB", "`derin`", "`f` fonksiyonunda"]),
+        ];
+        for (d, kod, parcalar) in durumlar {
+            assert_eq!(d.code, kod, "yanlış kod: {}", d.message);
+            for p in parcalar {
+                assert!(d.message.contains(p), "{kod} mesajı `{p}` içermeli: {}", d.message);
+            }
+            assert_eq!(d.span, s, "{kod} konum taşımalı");
+        }
+        assert!(vm_bad_access(false, 8, 0x1f40, "f", s).message.starts_with("vm: "), "VM teşhisleri `vm:` ile başlar");
+        let d = vm_compile_only();
+        assert_eq!((d.code, d.span), ("E0070", None), "E0070 konumsuz");
+        assert!(d.message.contains("run") && d.message.contains("test"), "E0070 `run` ve `test`'i anmalı: {}", d.message);
     }
 }

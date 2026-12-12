@@ -2,6 +2,8 @@
 //!
 //! Her komut değer yığınını yorumunda yazdığı gibi değiştirir.
 
+use erkin_syntax::span::Span;
+
 pub type FuncId = usize;
 pub type StrId = usize;
 pub type LabelId = u32;
@@ -34,6 +36,9 @@ pub struct Function {
     pub locals: u32,
     pub labels: u32,
     pub body: Vec<Inst>,
+    /// `body[i]`'yi doğuran ifadenin/deyimin kaynak konumu; `spans.len() == body.len()`.
+    /// Meta-VM'in program kipi teşhislerde kullanır; kod üretici okumaz (ikililer değişmez).
+    pub spans: Vec<Span>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
