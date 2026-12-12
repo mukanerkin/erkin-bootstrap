@@ -9,7 +9,7 @@
 **Mimari:**
 - `erkin_core/ir.rs` + `lower.rs`: her IR komutuna kaynak konumu (`Function.spans`); kod üretici okumaz.
 - `erkin_meta/run.rs` (yeni): VM'in program kipi — `run_program`, `ProgramIo`, `RealIo`.
-- `uncle`: `target = vm`, `run … -- argümanlar`, `uncle test`'te `argumanlar`/`girdi`/`hedef` başlıkları ve iki hedefte koşturma.
+- `uncle`: yeni komut biçimi (`to:`, `as:`, `with k:v and k:v`, `args:"…"`), `target = vm`, `uncle test`'te `argumanlar`/`girdi`/`hedef` başlıkları ve iki hedefte koşturma.
 
 ## Genel Kısıtlar
 
@@ -44,7 +44,7 @@ impl ProgramIo for RealIo { .. }
 pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) -> Result<i32, Diagnostic>;
 
 // uncle  (Görev 2: başlıklar ve argümanlar; Görev 3: hedef)
-// `uncle run <kaynak> [as ad] [with ...] [-- arg ...]`
+// `uncle <compile|run|check> <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and|,) k:v ...]`; anahtarlar layer target profile contracts args
 // tests/*.erkin başlıkları: `// argumanlar: a b`, `// girdi: …`, `// hedef: x86_64-linux-elf|vm`
 ```
 
@@ -74,5 +74,5 @@ Fonksiyon adı mesajda iç önek (`$<modül>$`) gizlenerek, `(`ad` fonksiyonunda
 | # | Dosya | Konu | Alan | Bağlı | Dalga | Durum |
 |---|---|---|---|---|---|---|
 | 1 | [gorev-01.md](gorev-01.md) | IR konumları, VM program kipi, sistem çağrısı taklidi, E0065–E0070 | `erkin_core/{ir,lower}.rs`, `erkin_meta/{run,lib}.rs` (+ `vm.rs` paylaşımı), `erkin_syntax/diag.rs`; `Function` kurulan yerlerde mekanik `spans` | — | 1 | — |
-| 2 | [gorev-02.md](gorev-02.md) | `uncle run -- args`, `uncle test` başlıkları (`argumanlar`, `girdi`, `hedef`) — makine kodunda | `uncle/src/{cli,build,test,main}.rs` | — | 1 | — |
+| 2 | [gorev-02.md](gorev-02.md) | yeni komut biçimi (`to:`/`as:`/`with … and …`/`args:"…"`), `uncle test` başlıkları (`argumanlar`, `girdi`, `hedef`) — makine kodunda | `uncle/src/{cli,build,test,main}.rs` | — | 1 | — |
 | 3 | [gorev-03.md](gorev-03.md) | `target = vm` bütünleşmesi, iki hedefte test, bütün e2e programlarının çapraz taraması, hatalı örnekler, `docs/spec.md` | `erkin_core/config.rs`, `uncle`, `tests/b0/`, `docs` | 1, 2 | 2 | — |

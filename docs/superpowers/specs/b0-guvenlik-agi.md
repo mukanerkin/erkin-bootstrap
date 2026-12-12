@@ -47,12 +47,28 @@ değildir, **bir hedeftir**: `target = vm`.
 
 ## 3. Kullanıcıya görünen
 
-- `uncle run <kaynak> with -target:vm`: programı VM'de koşturur. `config.erkin`'de `target = vm` de yazılabilir
+- **Komut biçimi (kullanıcı kararı, 2026-12-12; bugünkü `to d` / `as ad` / `with -anahtar:değer` biçiminin yerini alır):**
+
+  ```
+  uncle run . to:out as:ornek with target:vm and profile:aerospace and args:"girdi.txt -n 5"
+  ```
+
+  - `to:<dizin>`, `as:<ad>`; `with`'ten sonra `anahtar:değer` öğeleri, aralarında `and` ya da `,`
+    (`with target:vm, layer:sys` da olur). İsimli olsun ki hem doğal konuşma gibi dursun hem neyin ne olduğu
+    belli olsun.
+  - Anahtarlar: config anahtarları (`layer`, `target`, `profile`, `contracts`) ve `args`. Bilinmeyen anahtar,
+    aynı anahtarın iki kez verilmesi, `and`/`,` eksikliği ya da fazlalığı CLI hatası (sessizce geçmez).
+  - Çok parçalı değer çift tırnakla gruplanır: `args:"a b c"`, `contracts:"while for"`. Kabuk tırnağı
+    kaldırır, uncle değeri boşluklardan böler. Bu yüzden tek bir argümanın içinde boşluk olamaz (bilinen sınır).
+    `&` kullanılmaz: kabukta komut ayırıcıdır.
+  - `args` yalnız `run`'da; programın argümanlarıdır (iki hedefte de), `argv(0)` program adıdır.
+    `compile`/`check`'te `args` hata.
+  - Yalnız yeni biçim geçerlidir; eski biçim (`to out`, `with -layer:sys`) uncle'dan, testlerden ve belgelerden
+    kaldırılır.
+- `uncle run <kaynak> with target:vm`: programı VM'de koşturur. `config.erkin`'de `target = vm` de yazılabilir
   (`with` config'i ezer, `profil < config < komut`).
-- `uncle compile … with -target:vm` ve config'te `target = vm` ile `compile`: **E0070** ("`vm` hedefi yalnız
+- `uncle compile … with target:vm` ve config'te `target = vm` ile `compile`: **E0070** ("`vm` hedefi yalnız
   `run` ve `test` ile çalışır"). İleride taşınabilir `.e` biçimi bu hedefin derleme çıktısı olabilir.
-- `uncle run <kaynak> … -- a b c`: `--`'den sonrası programın argümanlarıdır (iki hedefte de). **(Ana
-  oturum kararı: kitap projelerinin çoğu argv istiyor; bugün `uncle run` argüman geçiremiyor.)**
 - `uncle test`: her test programı **iki hedefte** koşar; ikisi de beklentiyi tutmalı. Yeni başlıklar:
   - `// argumanlar: a b c` (boşlukla ayrılır; `beklenen-stdout` ile aynı kaçışlar),
   - `// girdi: …` (stdin; kaçışlar aynı). Yoksa stdin boştur.
