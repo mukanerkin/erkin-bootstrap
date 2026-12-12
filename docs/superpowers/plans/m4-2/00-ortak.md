@@ -95,8 +95,8 @@ Kontrat adı mesajda zaten yer alır (E0045 biçimi: "`types` kontratı: …").
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga |
 |---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | `contracts/types.erkin` (tamsayılar, katman tablosu) ve kendi temel testleri | `contracts/`, `crates/uncle/tests/m42_temel.rs`, `tests/m42/temel/` | — | ✅ dalda |
-| 2 | [gorev-02.md](gorev-02.md) | kör test takımı: sözleşmeden türetilmiş uçtan uca testler | `crates/uncle/tests/m42.rs`, `tests/m42/` (temel/ hariç) | — | ✅ dalda |
-| 3 | [gorev-03.md](gorev-03.md) | Görev 2'nin takımını geçirmek, adım ölçümü, `docs/spec.md` | Görev 1'in oturumu | 1, 2 | ✅ dalda (inceleme bekliyor) |
+| 1 | [gorev-01.md](gorev-01.md) | `contracts/types.erkin` (tamsayılar, katman tablosu) ve kendi temel testleri | `contracts/`, `crates/uncle/tests/m42_temel.rs`, `tests/m42/temel/` | — | ✅ ana dalda |
+| 2 | [gorev-02.md](gorev-02.md) | kör test takımı: sözleşmeden türetilmiş uçtan uca testler | `crates/uncle/tests/m42.rs`, `tests/m42/` (temel/ hariç) | — | ✅ ana dalda |
+| 3 | [gorev-03.md](gorev-03.md) | Görev 2'nin takımını geçirmek, adım ölçümü, `docs/spec.md` | Görev 1'in oturumu | 1, 2 | ✅ M4-2 tamam |
 
 Görev 2, kontratı görmeden yalnız bu sözleşmeden test yazar; böylece testler kontratın çıktısından kopyalanmaz. Dalga 1'in birleştirmesinde Görev 2'nin bazı testleri kırmızı kalabilir; PM birleşik dalı `main`'e almadan Görev 3'e (Görev 1'in oturumuna) verir.
