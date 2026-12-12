@@ -1,0 +1,14 @@
+// Kitap 08 (x86-64 assembly), Kısım 0 mini-proje `selam`: iki satır yazar, 42 koduyla çıkar.
+// Başvuru: kod/kisim-0/selam_intel.asm ve selam_att.s (iki sözdizimi, aynı davranış).
+//
+// Uyarlama: assembly'deki `mov rax, 1 / syscall` dizisi doğrudan `syscall(1, …)` olur; uzunluğu
+// assembler'ın `equ $ - satir1` hesabı yerine `len("…")` verir (derleme anında, bayt sayısı).
+// Çıkış `sys_exit` yerine `main`'in dönüşüdür: Erkin'in `_start`'ı onu `exit`'e verir.
+// İki sözdizimi dersi (Intel/AT&T) Erkin'de karşılıksızdır.
+@sys
+
+fn main() -> u64 {
+    syscall(1, 1, "x86-64 makinesindeyim.\n", len("x86-64 makinesindeyim.\n"))
+    syscall(1, 1, "Cikis kodunu ben belirliyorum.\n", len("Cikis kodunu ben belirliyorum.\n"))
+    return 42
+}

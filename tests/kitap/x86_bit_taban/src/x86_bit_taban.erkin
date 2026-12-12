@@ -1,0 +1,136 @@
+// popcount ve taban çevirme: Kitap 08 Kısım 3 mini-proje `bit-taban` ile Kitap 10'un `bitler`'i.
+// - `rutin:popcount` — Kitap 08 kod/kisim-3/popcount.asm: en alt biti maskele (`and 1`), say,
+//   sağa kaydır (`shr 1`), sayı sıfırlanınca dur. Stdout boş, çıkış kodu = 1 bit sayısı (64 bit).
+// - `rutin:tohex` — Kitap 08 kod/kisim-3/tohex.asm: 32 bitlik sayıyı 4'er bit maskeleyip (`and 0xF`)
+//   hane tablosundan büyük harfle, tampona sondan başa yazar; `0x` öneki ve satır sonuyla basar.
+// - `rutin:bitler` — Kitap 10 kod/kisim-3/bitler.s: baytın 7..0 bitlerini `'0'`/`'1'` olarak yazar
+//   (+ `\n`), çıkış kodu = o bayttaki 1 bit sayısı.
+//
+// Sayı `sayi:` argümanıyla verilir: ondalık, `0x…` ya da `0b…` (u64). Başvurularda sayı koda gömülü
+// sabittir (`mov rbx, 0b10110101`, `mov eax, 0xDEADBEEF`, `li t0, 0xAB`). Başvurunun yazmaç
+// genişliği korunur: tohex sayının düşük 32 bitini (`eax`), bitler düşük 8 bitini işler.
+// Eksik ya da geçersiz argüman stderr'e kullanım yazar, çıkış 1.
+//
+// Uyarlama: donanımın `popcnt` komutuyla karşılaştırma (kitapta gdb ile) Erkin'de yoktur; sayı
+// ayrıştırma (`0x`/`0b`) kütüphanede olmadığı için burada yazıldı.
+@sys
+use io, args, text
+
+static hexrakam: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70]
+static tampon: [u8; 16]
+
+fn main() -> u64 {
+    let r: *u8 = arg("rutin")
+    let s: *u8 = arg("sayi")
+    let v: u64 = 0
+    if r == 0 || s == 0 {
+        return kullanim()
+    }
+    if sayi_coz(s, &v) == 0 {
+        return kullanim()
+    }
+    if str_eq(r, "popcount") {
+        return popcount(v)
+    }
+    if str_eq(r, "tohex") {
+        return tohex(v)
+    }
+    if str_eq(r, "bitler") {
+        return bitler(v)
+    }
+    return kullanim()
+}
+
+// test rbx, rbx / and rcx, 1 / add eax, ecx / shr rbx, 1
+fn popcount(sayi: u64) -> u64 {
+    let x: u64 = sayi
+    let sayac: u64 = 0
+    while x != 0 {
+        sayac = sayac + (x & 1)
+        x = x >> 1
+    }
+    return sayac
+}
+
+// 8 hane, en sağdakinden (en düşük 4 bit) başlayarak; `shr eax, 4` ile bir sonraki hane.
+fn tohex(sayi: u64) -> u64 {
+    let x: u64 = sayi & 0xFFFFFFFF
+    let i: u64 = 8
+    while i != 0 {
+        i = i - 1
+        tampon[i] = hexrakam[x & 0xF]
+        x = x >> 4
+    }
+    print_n("0x", 2)
+    print_n(&tampon[0], 8)
+    print_n("\n", 1)
+    return 0
+}
+
+// Bit indeksi 7'den 0'a: `srl t3, t0, t2; andi t3, t3, 1`; tampon indeksi 7 − bit indeksi.
+fn bitler(sayi: u64) -> u64 {
+    let pop: u64 = 0
+    let b: u64 = 8
+    while b != 0 {
+        b = b - 1
+        let bit: u64 = (sayi >> b) & 1
+        pop = pop + bit
+        tampon[7 - b] = (48 + bit) as u8
+    }
+    tampon[8] = 10
+    print_n(&tampon[0], 9)
+    return pop
+}
+
+// "123", "0x1F", "0b101" → `out`; 1 geçerli, 0 boş / rakam dışı / 64 bit taşması.
+fn sayi_coz(s: *u8, out: *u64) -> u64 {
+    let n: u64 = str_len(s)
+    let taban: u64 = 10
+    let i: u64 = 0
+    if n > 2 && s[0] == 48 {
+        if s[1] == 120 {
+            taban = 16
+            i = 2
+        } else if s[1] == 98 {
+            taban = 2
+            i = 2
+        }
+    }
+    if i == n {
+        return 0
+    }
+    let v: u64 = 0
+    while i < n {
+        let d: u64 = rakam(s[i])
+        if d >= taban {
+            return 0
+        }
+        // v · taban + d taşmasın: v ≤ (MAX − d) / taban
+        if v > (0xFFFFFFFFFFFFFFFF - d) / taban {
+            return 0
+        }
+        v = v * taban + d
+        i = i + 1
+    }
+    out[0] = v
+    return 1
+}
+
+// Rakamın değeri ('0'..'9', 'a'..'f', 'A'..'F'); rakam değilse 99.
+fn rakam(c: u8) -> u64 {
+    if c >= 48 && c <= 57 {
+        return (c - 48) as u64
+    }
+    if c >= 97 && c <= 102 {
+        return (c - 87) as u64
+    }
+    if c >= 65 && c <= 70 {
+        return (c - 55) as u64
+    }
+    return 99
+}
+
+fn kullanim() -> u64 {
+    eprint("kullanım: rutin:popcount|tohex|bitler sayi:<ondalık|0x…|0b…>\n")
+    return 1
+}

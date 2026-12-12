@@ -1,0 +1,51 @@
+// Kitap 08 (x86-64 assembly), Kısım 11 mini-proje `crackme`, yazma kısmı (kod/kisim-11/crackme.c).
+// "Parola: " yazar, stdin'den bir satır okur, satır sonunu atar ve gömülü parolayla karşılaştırır.
+// Projenin asıl dersi bu ikiliyi `strings`/`objdump`/gdb ile çözmektir (beyaz şapka); o analiz
+// portlanmaz, Erkin ikilisi de aynı yollarla çözülebilir (parola rodata'da düz durur).
+//
+// Davranış başvuruyla aynı:
+// - `fgets(girdi, 64, stdin)`: en çok 63 bayt ya da satır sonuna kadar (satır sonu dahil) okunur;
+//   hiç bayt okunamazsa (boş stdin) `return 1` — "Parola: " yine yazılmıştır.
+// - `girdi[strcspn(girdi, "\n")] = 0`: ilk `\n` atılır; `\r` kalır.
+// - `strcmp`: NUL'da durur; girdideki gömülü NUL'dan sonrası karşılaştırmaya girmez.
+//
+// Uyarlama: `fgets`'in stdio tamponu yerine stdin bayt bayt `read` edilir; böylece satırdan sonraki
+// baytlar okunmadan kalır. `printf` yerine `print` (stdout'a sırası aynı, tamponsuz).
+@sys
+use io, text
+
+static girdi: [u8; 64]
+
+fn main() -> u64 {
+    print("Parola: ")
+    if satir_oku(&girdi[0], 64) == 0 {
+        return 1
+    }
+    if str_eq(&girdi[0], "Sim_Sala_Bim") {
+        print("Dogru! Erisim verildi.\n")
+    } else {
+        print("Yanlis parola.\n")
+    }
+    return 0
+}
+
+// fgets + strcspn: en çok `max − 1` bayt ya da ilk `\n`'e kadar okur, `\n`'i NUL yapar, sonuna NUL
+// koyar. Okunan bayt sayısını (satır sonu dahil) döner; 0 = dosya sonu (fgets NULL).
+fn satir_oku(buf: *u8, max: u64) -> u64 {
+    let n: u64 = 0
+    let bitti: u64 = 0
+    while bitti == 0 && n + 1 < max {
+        if syscall(0, 0, buf + n, 1) != 1 {
+            // dosya sonu ya da okuma hatası
+            bitti = 1
+        } else {
+            n = n + 1
+            if buf[n - 1] == 10 {
+                buf[n - 1] = 0
+                bitti = 1
+            }
+        }
+    }
+    buf[n] = 0
+    return n
+}
