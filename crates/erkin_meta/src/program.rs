@@ -340,11 +340,11 @@ impl Build<'_, '_, '_, '_> {
 
     fn function(&mut self, f: &FnDef) -> Result<u64, Diagnostic> {
         let mut params = Vec::new();
-        for (name, ty) in f.params.iter().zip(&f.param_types) {
+        for ((name, ty), at) in f.params.iter().zip(&f.param_types).zip(&f.param_spans) {
             let mut n = Node::new(Kind::Param);
             n.name = Some(name.clone());
             n.ty = ty.as_ref().map(|t| self.ty(t));
-            params.push(self.put(n, f.span));
+            params.push(self.put(n, *at));
         }
         let list = self.with_kids(Node::new(Kind::List), params, f.span);
         let body = self.block(&f.body, f.span)?;
@@ -670,9 +670,10 @@ fn node_top(host: &Host, h: u64, out: &mut Program) -> Result<(), Diagnostic> {
         }
         Kind::Fn => {
             let (list, _) = node_of(host, kid(host, n, h, 0)?)?;
-            let (mut params, mut param_types) = (Vec::new(), Vec::new());
+            let (mut params, mut param_types, mut param_spans) = (Vec::new(), Vec::new(), Vec::new());
             for &x in &list.kids {
-                let (pn, _) = node_of(host, x)?;
+                let (pn, at) = node_of(host, x)?;
+                param_spans.push(at);
                 if pn.kind != Kind::Param {
                     return Err(host.bad("program", "parametre", x));
                 }
@@ -681,7 +682,7 @@ fn node_top(host: &Host, h: u64, out: &mut Program) -> Result<(), Diagnostic> {
             }
             let body = node_stmts(host, kid(host, n, h, 1)?)?;
             let ret = n.ty.map(|t| node_type(host, t)).transpose()?;
-            out.functions.push(FnDef { name: name_of(host, n, h)?, params, param_types, ret, body, span });
+            out.functions.push(FnDef { name: name_of(host, n, h)?, params, param_types, param_spans, ret, body, span });
         }
         _ => return Err(host.bad("program", &format!("`{}` yerine decl, static ya da fn", n.kind.name()), h)),
     }
@@ -1279,6 +1280,16 @@ fn main() { return 0 }
 
     fn hata(body: Vec<Vec<Inst>>, strings: &[&str], src: &str) -> Diagnostic {
         kos(kanca(4, 4, body, strings), src).unwrap_err()
+    }
+
+    #[test]
+    fn param_dugumu_kendi_konumunda() {
+        // `meta.error(ilk fonksiyonun ikinci parametresi, "`{ad}` parametresi")`
+        let src = "fn f(a, bc) {\n return a\n}";
+        let param = ch(ch(mc(MetaFn::Child, vec![p(0), i(0)]), 0), 1);
+        let e = hata(vec![drop_(mc(MetaFn::Error, vec![param, s(0)])), ret(i(0))], &["`{ad}` parametresi"], src);
+        assert_eq!(e.span, Some(Span { line: 1, col: 9 }), "param düğümü kendi konumunu taşımalı");
+        assert!(e.message.contains("`bc` parametresi"), "{{ad}} parametrenin adıyla değişmeli: {}", e.message);
     }
 
     #[test]

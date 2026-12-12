@@ -1,0 +1,696 @@
+@metal
+
+// `types` — tamsayı türleri (M4-2). Çekirdek türsüzdür; bu kontrat tür işaretlerini
+// okur, denetler ve türlü programı türsüz çekirdek koda çevirir.
+//
+// Akış (`program` kancası):
+//   1. geçiş: kökteki her `fn`'nin imzası (dönüş + parametre türleri) `sigs` tablosuna
+//      yazılır; katman kuralı (türsüz parametre/dönüş) burada denetlenir, işaretler silinir.
+//   2. geçiş: her `fn` için ad tablosu kurulur, gövde deyim deyim gezilir. Her ifadenin
+//      türü `infer` ile alttan üste hesaplanır, `lower_expr` ile hedef türe göre denetlenip
+//      çevrilir (başa sarma, işaretli bölme/karşılaştırma/kaydırma, `as`).
+//
+// Kanonik biçim: her türlü değer 64 bitte tutulur; işaretsizler sıfırla, işaretliler
+// işaretle genişletilmiş. Dar türde her işlemden sonra `& maske` ya da `sar(x << k, k)`.
+//
+// Tür kodları: 1 u8, 2 u16, 3 u32, 4 u64, 5 i8, 6 i16, 7 i32, 8 i64, 9 word,
+// 10 literal (henüz bağlanmamış: bağlam gelince sınır denetimiyle bağlanır).
+//
+// Bağlam tamponu `c` (program kancasının yığınında):
+//   [0] katman  [8] imza tablosu  [16] fn'nin ad tablosu  [24] fn'nin dönüş türü
+//   [32] mesaj tamponu adresi  [40] mesaj uzunluğu
+contract types {
+    uses [while, for]
+
+    program(p) {
+        let c[48]
+        let msg[256]
+        store64(c, meta.layer())
+        store64(c + 8, meta.map())
+        store64(c + 32, msg)
+        let n = meta.child_count(p)
+        let i = 0
+        while i < n {
+            let f = meta.child(p, i)
+            if meta.kind(f) == 2 {
+                signature(f, c)
+            }
+            // Türlü `static` (yerleşimi, load/store'a inişi) M4-3'ün işi.
+            if meta.kind(f) == 4 && meta.type_of(f) != 0 {
+                meta.error(f, "`{ad}`: türlü `static` M4-3'te gelecek; şimdilik `static {ad}[N]` tamponu yaz")
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < n {
+            let g = meta.child(p, i)
+            if meta.kind(g) == 2 {
+                body(g, c)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // ---- tür kodları ----
+
+    // Türün bit genişliği (word 64).
+    fn bits(t) {
+        if t == 9 {
+            return 64
+        }
+        if t > 4 {
+            t = t - 4
+        }
+        return 4 << t
+    }
+
+    // İşaretli tür mü (i8..i64).
+    fn signed(t) {
+        return t > 4 && t < 9
+    }
+
+    // Dar işaretsiz türün maskesi; 64 bitte bütün bitler.
+    fn mask(t) {
+        let b = bits(t)
+        if b == 64 {
+            return 0 - 1
+        }
+        return (1 << b) - 1
+    }
+
+    // Tür adının dizesi (mesajlar için).
+    fn tname(t) {
+        if t == 1 { return "u8" }
+        if t == 2 { return "u16" }
+        if t == 3 { return "u32" }
+        if t == 4 { return "u64" }
+        if t == 5 { return "i8" }
+        if t == 6 { return "i16" }
+        if t == 7 { return "i32" }
+        if t == 8 { return "i64" }
+        if t == 9 { return "word" }
+        return "literal"
+    }
+
+    // Tür düğümünü koda çevirir; bilinmeyen ad, işaretçi ve dizi teşhistir.
+    fn type_code(tn, c) {
+        if meta.kind(tn) == 28 {
+            if meta.name_eq(tn, "u8") { return 1 }
+            if meta.name_eq(tn, "u16") { return 2 }
+            if meta.name_eq(tn, "u32") { return 3 }
+            if meta.name_eq(tn, "u64") { return 4 }
+            if meta.name_eq(tn, "i8") { return 5 }
+            if meta.name_eq(tn, "i16") { return 6 }
+            if meta.name_eq(tn, "i32") { return 7 }
+            if meta.name_eq(tn, "i64") { return 8 }
+            if meta.name_eq(tn, "word") { return 9 }
+            meta.error(tn, "bilinmeyen tür adı `{ad}`; tamsayı türleri: u8 u16 u32 u64 i8 i16 i32 i64 word")
+        }
+        // İşaretçi ve dizi: önce en içteki ad denetlenir (bilinmiyorsa teşhis orada),
+        // sonra yazılan tür mesaja kurulur: "`[u8; 4]` türü henüz yok".
+        let leaf = tn
+        while meta.kind(leaf) != 28 {
+            leaf = meta.child(leaf, 0)
+        }
+        type_code(leaf, c)
+        msg_start(c)
+        msg_str(c, "`")
+        type_text(tn, c)
+        msg_str(c, "` türü henüz yok: işaretçi ve dizi türleri M4-3'te gelir")
+        msg_fail(tn, c)
+        return 0
+    }
+
+    // Tür ifadesini yazıldığı gibi mesaja ekler (iç adlar bilinen türlerdir).
+    fn type_text(tn, c) {
+        let k = meta.kind(tn)
+        if k == 28 {
+            msg_str(c, tname(type_code(tn, c)))
+            return 0
+        }
+        if k == 29 {
+            msg_str(c, "*")
+            type_text(meta.child(tn, 0), c)
+            return 0
+        }
+        msg_str(c, "[")
+        type_text(meta.child(tn, 0), c)
+        msg_str(c, "; ")
+        msg_num(c, meta.int_value(tn))
+        msg_str(c, "]")
+        return 0
+    }
+
+    // ---- dönüşüm kuralları ----
+
+    // Örtük dönüşüm S → T olur mu (literal ayrıca sınır denetiminden geçer).
+    fn conv(s, t, c) {
+        if s == t || t == 9 || s == 10 {
+            return 1
+        }
+        if s == 9 {
+            return load64(c) == 0
+        }
+        if bits(s) >= bits(t) {
+            return 0
+        }
+        return signed(s) == signed(t) || signed(t)
+    }
+
+    // İki türü tek türe birleştirir; olmazsa 0.
+    fn unify(a, b, c) {
+        if a == b || b == 10 {
+            return a
+        }
+        if a == 10 {
+            return b
+        }
+        if load64(c) == 0 {
+            if a == 9 { return b }
+            if b == 9 { return a }
+        }
+        if conv(a, b, c) {
+            return b
+        }
+        if conv(b, a, c) {
+            return a
+        }
+        return 0
+    }
+
+    // Bağlamsız literal u64 olur; öbür türler olduğu gibi.
+    fn concrete(t) {
+        if t == 10 {
+            return 4
+        }
+        return t
+    }
+
+    // ---- tür hesabı ----
+
+    // İfadenin türü (düğümü değiştirmez). Birleşemeyen ikili işlem teşhistir.
+    fn infer(h, c) {
+        let k = meta.kind(h)
+        if k == 18 {
+            return 10
+        }
+        if k == 20 {
+            let t = meta.map_get(load64(c + 16), h)
+            if t == 0 {
+                return 9
+            }
+            return t
+        }
+        if k == 22 {
+            return call_type(h, c)
+        }
+        if k == 23 {
+            return infer(meta.child(h, 0), c)
+        }
+        if k == 24 {
+            return binary_type(h, c)
+        }
+        if k == 27 {
+            return type_code(meta.type_of(h), c)
+        }
+        // str, addr; field/index M4-3'e kadar çekirdeğe kalır.
+        return 9
+    }
+
+    // İkili işlemin türü: aritmetik birleşir, kaydırma sol tarafın, karşılaştırma literal.
+    fn binary_type(h, c) {
+        let o = meta.op(h)
+        if o == 17 || o == 18 {
+            return 10
+        }
+        if o == 7 || o == 8 {
+            return infer(meta.child(h, 0), c)
+        }
+        let a = infer(meta.child(h, 0), c)
+        let b = infer(meta.child(h, 1), c)
+        let u = unify(a, b, c)
+        if u == 0 {
+            msg_start(c)
+            msg_type(c, a)
+            msg_str(c, " ile ")
+            msg_type(c, b)
+            msg_str(c, " birleşemez; birini `as` ile dönüştür")
+            msg_fail(h, c)
+        }
+        if o >= 9 && o <= 14 {
+            return 10
+        }
+        return u
+    }
+
+    // Çağrının dönüş türü: kullanıcı fonksiyonu imzadan, yerleşik ad tablodan, gerisi word.
+    fn call_type(h, c) {
+        let sig = meta.map_get(load64(c + 8), h)
+        if sig != 0 {
+            return meta.list_get(sig, 0)
+        }
+        if meta.name_eq(h, "load8") { return 1 }
+        if meta.name_eq(h, "load16") { return 2 }
+        if meta.name_eq(h, "load32") { return 3 }
+        if meta.name_eq(h, "load64") { return 4 }
+        if meta.name_eq(h, "syscall") { return 8 }
+        if meta.name_eq(h, "argc") { return 4 }
+        if meta.name_eq(h, "len") { return 4 }
+        return 9
+    }
+
+    // ---- denetim ve çeviri ----
+
+    // `h` ifadesini T türünde kanonik değer verecek biçimde denetler ve çevirir.
+    fn lower_expr(h, t, c) {
+        let s = infer(h, c)
+        if s == 10 {
+            lower_at(h, t, c)
+            return 0
+        }
+        lower_at(h, s, c)
+        // @metal'de word → dar tür örtüktür; kanonik biçim için kırpılır.
+        if s == 9 && t != 9 {
+            wrap(h, t)
+        }
+        return 0
+    }
+
+    // `h` ifadesini kendi türünde çevirir (bağlamsız literal u64).
+    fn lower_own(h, c) {
+        lower_expr(h, concrete(infer(h, c)), c)
+        return 0
+    }
+
+    // Atama/argüman/dönüş: S → T örtük dönüşmüyorsa teşhis, sonra çeviri.
+    fn coerce(h, t, c) {
+        let s = infer(h, c)
+        if conv(s, t, c) == 0 {
+            msg_start(c)
+            msg_type(c, s)
+            msg_str(c, " değeri ")
+            msg_type(c, t)
+            msg_str(c, " türüne örtük dönüşmez; `as ")
+            msg_str(c, tname(t))
+            msg_str(c, "` yaz")
+            msg_fail(h, c)
+        }
+        lower_expr(h, t, c)
+        return 0
+    }
+
+    // İfadeyi T türünde çevirir (T somut: 1..9). Önce çocuklar, sonra düğümün kendisi.
+    fn lower_at(h, t, c) {
+        let k = meta.kind(h)
+        if k == 18 {
+            check_lit(h, meta.int_value(h), 0, t, c)
+            return 0
+        }
+        if k == 22 {
+            return lower_call(h, c)
+        }
+        if k == 23 {
+            return lower_unary(h, t, c)
+        }
+        if k == 24 {
+            return lower_binary(h, t, c)
+        }
+        if k == 27 {
+            return lower_cast(h, c)
+        }
+        return 0
+    }
+
+    // Tekli `-` ve `~`. `-literal` birlikte sınır denetiminden geçer.
+    fn lower_unary(h, t, c) {
+        let a = meta.child(h, 0)
+        if meta.op(h) == 2 {
+            if meta.kind(a) == 18 {
+                check_lit(h, meta.int_value(a), 1, t, c)
+                return 0
+            }
+            lower_expr(a, t, c)
+            wrap(h, t)
+            return 0
+        }
+        lower_expr(a, t, c)
+        // İşaretli kanonik değerin tümleyeni de kanoniktir; yalnız işaretsiz kırpılır.
+        if signed(t) == 0 {
+            wrap(h, t)
+        }
+        return 0
+    }
+
+    // İkili işlemler; işlenenler birleşik türde çevrilir.
+    fn lower_binary(h, t, c) {
+        let o = meta.op(h)
+        let a = meta.child(h, 0)
+        let b = meta.child(h, 1)
+        if o == 17 || o == 18 {
+            lower_own(a, c)
+            lower_own(b, c)
+            return 0
+        }
+        if o >= 9 && o <= 14 {
+            return lower_compare(h, o, a, b, c)
+        }
+        if o == 7 || o == 8 {
+            return lower_shift(h, o, a, b, t, c)
+        }
+        lower_expr(a, t, c)
+        lower_expr(b, t, c)
+        if o == 15 || o == 16 {
+            return lower_div(h, o, a, b, t)
+        }
+        // + - * başa sarar; & | ^ kanonik biçimi korur.
+        if o <= 3 {
+            wrap(h, t)
+        }
+        return 0
+    }
+
+    // `/` `%` → udiv/urem ya da sdiv/srem. Dar işaretli bölüm (−128 / −1) yeniden genişletilir.
+    fn lower_div(h, o, a, b, t) {
+        let args = meta.list()
+        meta.list_push(args, a)
+        meta.list_push(args, b)
+        if signed(t) {
+            if o == 15 {
+                meta.replace(h, meta.call("sdiv", args))
+                wrap(h, t)
+                return 0
+            }
+            meta.replace(h, meta.call("srem", args))
+            return 0
+        }
+        if o == 15 {
+            meta.replace(h, meta.call("udiv", args))
+            return 0
+        }
+        meta.replace(h, meta.call("urem", args))
+        return 0
+    }
+
+    // Karşılaştırma: iki taraf birleşir; işaretlide slt/sle, `>`/`>=` işlenenleri çevirir.
+    fn lower_compare(h, o, a, b, c) {
+        let u = concrete(unify(infer(a, c), infer(b, c), c))
+        lower_expr(a, u, c)
+        lower_expr(b, u, c)
+        if signed(u) == 0 || o <= 10 {
+            return 0
+        }
+        let args = meta.list()
+        if o <= 12 {
+            meta.list_push(args, a)
+            meta.list_push(args, b)
+        } else {
+            meta.list_push(args, b)
+            meta.list_push(args, a)
+        }
+        if o == 11 || o == 13 {
+            meta.replace(h, meta.call("slt", args))
+        } else {
+            meta.replace(h, meta.call("sle", args))
+        }
+        return 0
+    }
+
+    // Kaydırma: sonuç sol tarafın türü; miktar bit genişliğiyle maskelenir; işaretli `>>` sar.
+    fn lower_shift(h, o, a, b, t, c) {
+        lower_expr(a, t, c)
+        lower_own(b, c)
+        let w = bits(t)
+        if w < 64 {
+            meta.replace(b, meta.binary("&", b, meta.int(w - 1)))
+        }
+        if o == 7 {
+            wrap(h, t)
+            return 0
+        }
+        if signed(t) {
+            let args = meta.list()
+            meta.list_push(args, a)
+            meta.list_push(args, b)
+            meta.replace(h, meta.call("sar", args))
+        }
+        return 0
+    }
+
+    // `e as T`: kaynak kendi türünde (literal word olarak) çevrilir, hedefe kırpılır ya da genişletilir.
+    fn lower_cast(h, c) {
+        let t = type_code(meta.type_of(h), c)
+        let a = meta.child(h, 0)
+        let s = infer(a, c)
+        if s == 10 {
+            s = 9
+        }
+        lower_expr(a, s, c)
+        meta.replace(h, a)
+        if s != t {
+            wrap(h, t)
+        }
+        return 0
+    }
+
+    // Çağrı: kullanıcı fonksiyonunda argümanlar parametre türüne denetlenir; yerleşiklerde
+    // her tamsayı kabul edilir.
+    fn lower_call(h, c) {
+        let sig = meta.map_get(load64(c + 8), h)
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            let a = meta.child(h, i)
+            if sig != 0 && i + 1 < meta.list_len(sig) {
+                coerce(a, meta.list_get(sig, i + 1), c)
+            } else {
+                lower_own(a, c)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Kanonik biçimi geri kurar: dar işaretsizde `& maske`, dar işaretlide `sar(x << k, k)`.
+    fn wrap(h, t) {
+        let w = bits(t)
+        if w == 64 {
+            return 0
+        }
+        if signed(t) {
+            let args = meta.list()
+            meta.list_push(args, meta.binary("<<", h, meta.int(64 - w)))
+            meta.list_push(args, meta.int(64 - w))
+            meta.replace(h, meta.call("sar", args))
+            return 0
+        }
+        meta.replace(h, meta.binary("&", h, meta.int(mask(t))))
+        return 0
+    }
+
+    // Literal sınırı: `v` (neg ise `-v`) T'ye sığmıyorsa teşhis. word her literali alır.
+    fn check_lit(h, v, neg, t, c) {
+        if t == 9 {
+            return 0
+        }
+        let ok = 0
+        if signed(t) {
+            let top = 1 << (bits(t) - 1)
+            ok = v < top || (neg && v == top)
+        } else if neg {
+            ok = v == 0
+        } else {
+            ok = v <= mask(t)
+        }
+        if ok {
+            return 0
+        }
+        msg_start(c)
+        msg_str(c, "`")
+        if neg {
+            msg_str(c, "-")
+        }
+        msg_num(c, v)
+        msg_str(c, "` literali ")
+        msg_type(c, t)
+        msg_str(c, " türüne sığmıyor")
+        msg_fail(h, c)
+        return 0
+    }
+
+    // ---- deyimler ----
+
+    // 1. geçiş: imzayı tabloya yazar, katman kuralını denetler, işaretleri siler.
+    fn signature(f, c) {
+        let sig = meta.list()
+        let rt = meta.type_of(f)
+        if rt != 0 {
+            meta.list_push(sig, type_code(rt, c))
+            meta.set_type(f, 0)
+        } else {
+            if load64(c) != 0 {
+                meta.error(f, "`{ad}` fonksiyonunun dönüş türü yazılmalı (`@sys` ve üstünde zorunlu): `-> u64` gibi")
+            }
+            meta.list_push(sig, 9)
+        }
+        let ps = meta.child(f, 0)
+        let n = meta.child_count(ps)
+        let i = 0
+        while i < n {
+            let p = meta.child(ps, i)
+            let pt = meta.type_of(p)
+            if pt != 0 {
+                meta.list_push(sig, type_code(pt, c))
+                meta.set_type(p, 0)
+            } else {
+                if load64(c) != 0 {
+                    meta.error(p, "`{ad}` parametresinin türü yazılmalı (`@sys` ve üstünde zorunlu): `{ad}: u64` gibi")
+                }
+                meta.list_push(sig, 9)
+            }
+            i = i + 1
+        }
+        meta.map_set(load64(c + 8), f, sig)
+        return 0
+    }
+
+    // 2. geçiş: fonksiyonun ad tablosunu kurar ve gövdeyi gezer.
+    fn body(f, c) {
+        let names = meta.map()
+        let sig = meta.map_get(load64(c + 8), f)
+        store64(c + 16, names)
+        store64(c + 24, meta.list_get(sig, 0))
+        let ps = meta.child(f, 0)
+        let n = meta.child_count(ps)
+        let i = 0
+        while i < n {
+            meta.map_set(names, meta.child(ps, i), meta.list_get(sig, i + 1))
+            i = i + 1
+        }
+        stmt(meta.child(f, 1), c)
+        return 0
+    }
+
+    // Deyim: let/atama/dönüş değerleri hedef türe denetlenir; koşullar kendi türünde çevrilir.
+    fn stmt(h, c) {
+        let k = meta.kind(h)
+        if k == 6 {
+            let n = meta.child_count(h)
+            let i = 0
+            while i < n {
+                stmt(meta.child(h, i), c)
+                i = i + 1
+            }
+            return 0
+        }
+        if k == 8 {
+            return stmt_let(h, c)
+        }
+        if k == 9 {
+            meta.map_set(load64(c + 16), h, 9)
+            return 0
+        }
+        if k == 10 {
+            let t = meta.map_get(load64(c + 16), h)
+            if t == 0 {
+                t = 9
+            }
+            coerce(meta.child(h, 0), t, c)
+            return 0
+        }
+        if k == 12 {
+            coerce(meta.child(h, 0), load64(c + 24), c)
+            return 0
+        }
+        if k == 13 {
+            lower_own(meta.child(h, 0), c)
+            return 0
+        }
+        if k == 14 {
+            lower_own(meta.child(h, 0), c)
+            stmt(meta.child(h, 1), c)
+            if meta.child_count(h) > 2 {
+                stmt(meta.child(h, 2), c)
+            }
+            return 0
+        }
+        return 0
+    }
+
+    // `let`: türlüyse değer o türe denetlenir ve işaret silinir; türsüzse değerin türünü alır.
+    fn stmt_let(h, c) {
+        let tn = meta.type_of(h)
+        let has = meta.child_count(h) > 0
+        let t = 9
+        if tn != 0 {
+            // Değersiz türlü `let` (tür silinince çekirdekte `let x` kalırdı) M4-3'ün işi.
+            if has == 0 {
+                meta.error(h, "`{ad}`: değersiz türlü `let` M4-3'te gelecek; şimdilik bir başlangıç değeri ver: `let {ad}: T = 0`")
+            }
+            t = type_code(tn, c)
+            meta.set_type(h, 0)
+            if has {
+                coerce(meta.child(h, 0), t, c)
+            }
+        } else if has {
+            t = concrete(infer(meta.child(h, 0), c))
+            lower_expr(meta.child(h, 0), t, c)
+        }
+        meta.map_set(load64(c + 16), h, t)
+        return 0
+    }
+
+    // ---- mesaj tamponu ----
+
+    // Mesajı boşaltır.
+    fn msg_start(c) {
+        store64(c + 40, 0)
+        store8(load64(c + 32), 0)
+        return 0
+    }
+
+    // Dizeyi mesaja ekler (255 baytta keser).
+    fn msg_str(c, s) {
+        let buf = load64(c + 32)
+        let n = load64(c + 40)
+        while load8(s) != 0 && n < 255 {
+            store8(buf + n, load8(s))
+            n = n + 1
+            s = s + 1
+        }
+        store8(buf + n, 0)
+        store64(c + 40, n)
+        return 0
+    }
+
+    // Tür adını ters tırnak içinde ekler.
+    fn msg_type(c, t) {
+        msg_str(c, "`")
+        msg_str(c, tname(t))
+        msg_str(c, "`")
+        return 0
+    }
+
+    // Sayıyı ondalık ekler.
+    fn msg_num(c, v) {
+        let d[24]
+        let i = 23
+        store8(d + i, 0)
+        i = i - 1
+        store8(d + i, 48 + urem(v, 10))
+        v = udiv(v, 10)
+        while v != 0 {
+            i = i - 1
+            store8(d + i, 48 + urem(v, 10))
+            v = udiv(v, 10)
+        }
+        msg_str(c, d + i)
+        return 0
+    }
+
+    // Mesajla teşhis verir (dönmez).
+    fn msg_fail(h, c) {
+        meta.error(h, load64(c + 32))
+        return 0
+    }
+}

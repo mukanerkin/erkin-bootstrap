@@ -1,0 +1,30 @@
+@metal
+
+// `>>`: işaretli türlerde `sar` (aritmetik), işaretsizlerde mantıksal.
+// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let a: i8 = -128
+    let b = a >> 1             // sar: −64 = 0xFFFFFFFFFFFFFFC0
+    if b as u64 != 0xFFFFFFFFFFFFFFC0 { return 1 }
+    let c = a >> 7             // sar: −1
+    if c != -1 { return 2 }
+    let g: u8 = 128
+    let h = g >> 1             // mantıksal: 64
+    if h != 64 { return 3 }
+    let k: i32 = -8
+    let m = k >> 1             // sar: −4
+    if m != -4 { return 4 }
+    let n: i64 = -1
+    let p = n >> 63            // sar: −1 (mantıksal olsa 1)
+    if p != -1 { return 5 }
+    let q: u64 = 0x8000000000000000
+    let r = q >> 63            // mantıksal: 1
+    if r != 1 { return 6 }
+    let s: i16 = -32768
+    let t = s >> 15            // sar: −1
+    if t != -1 { return 7 }
+    let v: i32 = 0x40000000
+    let z = v >> 30            // pozitifte sar ile mantıksal aynı: 1
+    if z != 1 { return 8 }
+    return 0
+}

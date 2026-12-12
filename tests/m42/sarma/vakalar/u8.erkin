@@ -1,0 +1,35 @@
+@metal
+
+// u8 sarma: her `+ - *`, tekli `-`, `~`, `<<` sonucu `& 0xFF` ile kanonik kalır.
+// `v as u64` hedef 64 bit olduğu için dokunulmaz: 64 bitlik kanonik biti olduğu gibi gösterir.
+// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let ust: u8 = 255
+    let alt: u8 = 0
+    let bir: u8 = 1
+    let a: u8 = ust + 1        // 255 + 1 = 256 → & 0xFF = 0
+    if a as u64 != 0 { return 1 }
+    let b: u8 = alt - 1        // 0 − 1 = 2^64 − 1 → & 0xFF = 255
+    if b as u64 != 255 { return 2 }
+    let c: u8 = ust * 2        // 510 = 0x1FE → & 0xFF = 254
+    if c as u64 != 254 { return 3 }
+    let on6: u8 = 16
+    let d: u8 = on6 * on6      // 256 → & 0xFF = 0
+    if d as u64 != 0 { return 4 }
+    let e: u8 = -bir           // −1 = 2^64 − 1 → & 0xFF = 255
+    if e as u64 != 255 { return 5 }
+    let f: u8 = -ust           // −255 = 0x…FF01 → & 0xFF = 1
+    if f as u64 != 1 { return 6 }
+    let g: u8 = ~alt           // ~0 = hepsi 1 → & 0xFF = 255
+    if g as u64 != 255 { return 7 }
+    let h: u8 = ~ust           // ~0xFF = 0x…FF00 → & 0xFF = 0
+    if h as u64 != 0 { return 8 }
+    let k: u8 = 0x81
+    let m: u8 = k << 1         // 0x102 → & 0xFF = 2
+    if m as u64 != 2 { return 9 }
+    let n: u8 = bir << 7       // 0x80 = 128, sığar
+    if n as u64 != 128 { return 10 }
+    let p: u8 = ust << 4       // 0xFF0 → & 0xFF = 0xF0 = 240
+    if p as u64 != 240 { return 11 }
+    return 0
+}

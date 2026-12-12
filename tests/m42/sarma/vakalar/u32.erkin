@@ -1,0 +1,33 @@
+@metal
+
+// u32 sarma: sonuçlar `& 0xFFFFFFFF` ile kanonik kalır. Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let ust: u32 = 0xFFFFFFFF
+    let alt: u32 = 0
+    let bir: u32 = 1
+    let a: u32 = ust + 1       // 2^32 → & 0xFFFFFFFF = 0
+    if a as u64 != 0 { return 1 }
+    let b: u32 = alt - 1       // 2^64 − 1 → & 0xFFFFFFFF = 0xFFFFFFFF
+    if b as u64 != 0xFFFFFFFF { return 2 }
+    let c: u32 = ust * 2       // 0x1FFFFFFFE → & 0xFFFFFFFF = 0xFFFFFFFE
+    if c as u64 != 0xFFFFFFFE { return 3 }
+    let iki16: u32 = 65536
+    let d: u32 = iki16 * iki16 // 2^32 → & 0xFFFFFFFF = 0
+    if d as u64 != 0 { return 4 }
+    let e: u32 = -bir          // −1 → & 0xFFFFFFFF = 0xFFFFFFFF
+    if e as u64 != 0xFFFFFFFF { return 5 }
+    let f: u32 = -ust          // −0xFFFFFFFF = 0xFFFFFFFF00000001 → & 0xFFFFFFFF = 1
+    if f as u64 != 1 { return 6 }
+    let g: u32 = ~alt          // ~0 → & 0xFFFFFFFF = 0xFFFFFFFF
+    if g as u64 != 0xFFFFFFFF { return 7 }
+    let h: u32 = ~ust          // ~0xFFFFFFFF = 0xFFFFFFFF00000000 → & 0xFFFFFFFF = 0
+    if h as u64 != 0 { return 8 }
+    let k: u32 = 0x80000001
+    let m: u32 = k << 1        // 0x100000002 → & 0xFFFFFFFF = 2
+    if m as u64 != 2 { return 9 }
+    let n: u32 = bir << 31     // 0x80000000, sığar
+    if n as u64 != 0x80000000 { return 10 }
+    let p: u32 = ust << 16     // 0xFFFFFFFF0000 → & 0xFFFFFFFF = 0xFFFF0000
+    if p as u64 != 0xFFFF0000 { return 11 }
+    return 0
+}
