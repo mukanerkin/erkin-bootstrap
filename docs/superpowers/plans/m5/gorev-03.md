@@ -13,7 +13,7 @@
 - **Teşhis yolu:** her teşhis `span.file`'a göre doğru dosyanın yoluyla basılır; kontrat genişletmesi ve `program` kancası teşhisleri dahil. M3'teki "(`<kontrat>` kontratının açtığı kodda)" notu korunur.
 - **Tek dosya:** birleştirme hiçbir adı değiştirmez; ikili bayt bayt aynı.
 - **`uncle test`:** `tests/x.erkin` dosya 0 (giriş) olarak, `use` ettiği `src/` dosyalarıyla birlikte derlenir; `src/<proje>.erkin`'in `main`'i dahil edilmez (o dosya `use` edilirse `main` atlanır, diğer adları görünür).
-- **`lower`:** `StaticDef.init` → `ir::Static.init` (E0064 denetimi Görev 1'de).
+- **`lower`:** `StaticDef.init` → `ir::Static.init` aktarımı dalga 1 birleştirmesinde yapıldı (`4c69104`); bu görevde `lower.rs`'e dokunma, yalnız uçtan uca testi yaz.
 
 - [ ] **Adım 1: Başarısız testleri yaz** (`crates/uncle/tests/m5_kaynak.rs`, geçici dizinlerde gerçek projeler)
 
