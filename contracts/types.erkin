@@ -7,9 +7,11 @@
 // Akış (`program` kancası):
 //   0. geçiş: `struct` bildirimleri yapı tablosuna yazılır (ad, alanlar), yerleşim (ofset,
 //      boyut, hiza; C kuralı) hesaplanır, bildirim silinir.
-//   1. geçiş: türlü `static`'ler `static_buf`'a iner (yapı/dizi boyutunda, skaler 8 bayt).
+//   1. geçiş: türlü `static`'ler `static_buf`'a iner (yapı/dizi boyutunda, skaler 8 bayt);
+//      ilk değerliler denetlenip baytlara çevrilir ve `static_data`'ya iner.
 //   2. geçiş: kökteki her `fn`'nin imzası (dönüş + parametre türleri) `sigs` tablosuna
-//      yazılır; katman kuralı (türsüz parametre/dönüş) burada denetlenir, işaretler silinir.
+//      yazılır; katman kuralı (türsüz parametre/dönüş) fn'nin kendi dosyasının katmanıyla
+//      (`layer_of`) burada denetlenir, işaretler silinir.
 //   3. geçiş: her `fn` için ad tablosu kurulur, gövde deyim deyim gezilir. Her ifadenin
 //      türü `infer` ile alttan üste hesaplanır, `lower_expr` ile hedef türe göre denetlenip
 //      çevrilir (başa sarma, işaretli bölme/karşılaştırma/kaydırma, `as`, alan/indeks
@@ -31,7 +33,7 @@
 // (yapı/dizi yereli ya da static'i: adın değeri adresidir), 2 türlü skaler static (bellekte).
 //
 // Bağlam tamponu `c` (program kancasının yığınında):
-//   [0] katman  [8] imza tablosu  [16] fn'nin ad tablosu  [24] fn'nin dönüş türü
+//   [0] geçerli fn'nin katmanı (`layer_of`; dosya başına)  [8] imza tablosu  [16] fn'nin ad tablosu  [24] fn'nin dönüş türü
 //   [32] mesaj tamponu adresi  [40] mesaj uzunluğu  [48] tür tablosu  [56] yapı tablosu
 //   (ad → tür kodu)  [64] static ad tablosu
 contract types {
@@ -470,16 +472,106 @@ contract types {
         return v & 65535
     }
 
-    // 1. geçiş: türlü `static` → `static_buf` (yapı/dizi boyutunda; skaler 8 bayt).
+    // 1. geçiş: türlü `static` → `static_buf` (yapı/dizi boyutunda; skaler 8 bayt). İlk
+    // değerliyse (0. çocuk) değer denetlenir, küçük sonlu baytlara çevrilir ve `static_data`
+    // ile çekirdeğin bayt ilk değerli static'ine iner.
     fn static_decl(s, c) {
         let t = type_code(meta.type_of(s), c)
+        let loc = 2
+        let sz = 8
         if is_agg(t, c) {
-            meta.map_set(load64(c + 64), s, t + 65536)
-            meta.replace(s, meta.static_buf(s, size(t, c)))
+            loc = 1
+            sz = size(t, c)
+        }
+        meta.map_set(load64(c + 64), s, t + loc * 65536)
+        if meta.child_count(s) == 0 {
+            meta.replace(s, meta.static_buf(s, sz))
             return 0
         }
-        meta.map_set(load64(c + 64), s, t + 2 * 65536)
-        meta.replace(s, meta.static_buf(s, 8))
+        let v = meta.child(s, 0)
+        if meta.kind(v) == 19 {
+            init_fail(s, v, "` için dize ilk değeri M5'te yok; baytları liste olarak yaz: `[0x61, 0x62]`", c)
+        }
+        let k = cls(t, c)
+        if k == 2 {
+            if is_agg(part(t, c), c) {
+                k = 3
+            }
+        }
+        if k == 3 {
+            init_fail(s, v, "` için yapı ilk değeri M5'te yok; alanları çalışırken ata", c)
+        }
+        let bytes = meta.list()
+        if k == 2 {
+            if meta.kind(v) != 7 {
+                init_fail(s, v, "` dizi; ilk değeri liste olmalı: `[1, 2]`", c)
+            }
+            let n = meta.child_count(v)
+            let m = alen(t, c)
+            if n > m {
+                msg_start(c)
+                msg_str(c, "`")
+                msg_name(c, s)
+                msg_str(c, "` için ")
+                msg_num(c, n)
+                msg_str(c, " öğe verildi; ")
+                msg_type(c, t)
+                msg_str(c, " en fazla ")
+                msg_num(c, m)
+                msg_str(c, " öğe alır")
+                msg_fail(meta.child(v, m), c)
+            }
+            let i = 0
+            while i < n {
+                init_elem(s, meta.child(v, i), part(t, c), bytes, c)
+                i = i + 1
+            }
+        } else {
+            if meta.kind(v) == 7 {
+                init_fail(s, v, "` skaler; ilk değeri liste değil tek bir literal olmalı: `= 5`", c)
+            }
+            init_elem(s, v, t, bytes, c)
+        }
+        meta.replace(s, meta.static_data(s, sz, bytes))
+        return 0
+    }
+
+    // İlk değer öğesi: `literal` ya da `-literal`, T'ye sığmalı. T'nin boyutu kadar bayt
+    // (ikiye tümleyen, küçük sonlu) `bytes` listesine eklenir.
+    fn init_elem(s, h, t, bytes, c) {
+        let v = 0
+        let neg = 0
+        let lit = h
+        if meta.kind(h) == 23 {
+            if meta.op(h) == 2 {
+                lit = meta.child(h, 0)
+                neg = 1
+            }
+        }
+        if meta.kind(lit) != 18 {
+            init_fail(s, h, "` için ilk değer literal olmalı (`5`, `-1`, `0xFF`); ifade ve ad M5'te yok", c)
+        }
+        v = meta.int_value(lit)
+        check_lit(h, v, neg, t, c)
+        if neg {
+            v = 0 - v
+        }
+        let n = size(t, c)
+        let i = 0
+        while i < n {
+            meta.list_push(bytes, (v >> (i * 8)) & 255)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // "`<static adı>` …" teşhisi, konum `h` (dönmez).
+    fn init_fail(s, h, tail, c) {
+        msg_start(c)
+        msg_str(c, "`")
+        msg_name(c, s)
+        msg_str(c, tail)
+        msg_fail(h, c)
         return 0
     }
 
@@ -1020,6 +1112,7 @@ contract types {
 
     // 1. geçiş: imzayı tabloya yazar, katman kuralını denetler, işaretleri siler.
     fn signature(f, c) {
+        store64(c, meta.layer_of(f))
         let sig = meta.list()
         let rt = meta.type_of(f)
         if rt != 0 {
@@ -1074,6 +1167,7 @@ contract types {
 
     // 2. geçiş: fonksiyonun ad tablosunu kurar ve gövdeyi gezer.
     fn body(f, c) {
+        store64(c, meta.layer_of(f))
         let names = meta.map()
         let sig = meta.map_get(load64(c + 8), f)
         store64(c + 16, names)
