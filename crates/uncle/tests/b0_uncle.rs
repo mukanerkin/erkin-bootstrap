@@ -118,6 +118,61 @@ fn main() {
 }
 ";
 
+/// Her argümanı (`argv(1)`'den başlayarak) arkasına `|` koyup basar; argc'yi döndürür.
+const ECHO_PROG: &str = "\
+@sys
+fn main() {
+    let ayrac = \"|\"
+    let i = 1
+    let p = 0
+    label dis
+    if i == argc() {
+        goto son
+    }
+    p = argv(i)
+    label ic
+    if load8(p) == 0 {
+        goto bitti
+    }
+    syscall(1, 1, p, 1)
+    p = p + 1
+    goto ic
+    label bitti
+    syscall(1, 1, ayrac, 1)
+    i = i + 1
+    goto dis
+    label son
+    return argc()
+}
+";
+
+#[test]
+fn run_grup_degismez_kalir() {
+    let p = proje("run-grup", "sys", "", ECHO_PROG);
+    let o = uncle(&p, &["run", "p", "with", "args:title:{{Merhaba, dünya}}, repeat:5, {{ iki }}"]);
+    assert_eq!(o.status.code(), Some(4), "üç öğe geçmeli: {}", out(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "title:Merhaba, dünya|repeat:5| iki |", "grup içi virgül ve boşluk korunmalı");
+    for (bad, neden) in [("args:a, {{b", "kapanmamış"), ("args:a}}", "eşi olmayan")] {
+        let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
+        assert!(err.contains(neden), "{bad}: `{neden}` bekleniyordu: {err}");
+    }
+    let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:{{while"]), "kapanmamış kontrat grubu");
+    assert!(err.starts_with("hata[E0021]"), "kontrat listesinde E0021 olmalı: {err}");
+}
+
+#[test]
+fn test_argumanlar_grubu() {
+    let p = proje("t-grup", "sys", "", ARGC_PROG);
+    test_dosyasi(&p, "grup", &format!("// argumanlar: title:{{{{Merhaba, dünya}}}}, repeat:5\n// beklenen-cikis: 3\n// beklenen-stdout: title:Merhaba, dünya|repeat:5|\n{ECHO_PROG}"));
+    let o = uncle(&p, &["test", "p"]);
+    assert_eq!(o.status.code(), Some(0), "grup başlıkta da çalışmalı: {}", out(&o));
+    test_dosyasi(&p, "grup", &format!("// argumanlar: {{{{a\n// beklenen-cikis: 2\n{ECHO_PROG}"));
+    let o = uncle(&p, &["test", "p"]);
+    let s = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(1), "kapanmamış grup testi düşürmeli: {}", out(&o));
+    assert!(s.contains("HATA grup") && s.contains("`argumanlar`") && s.contains("kapanmamış"), "{s}");
+}
+
 #[test]
 fn run_oge_icinde_bosluk_korunur() {
     let p = proje("run-bosluk", "sys", "", BOSLUKLU_PROG);

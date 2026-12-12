@@ -28,9 +28,11 @@ Kullanım:
 
 <kaynak> bir proje dizinidir; bulunduğun dizin için `.` yeter.
 `with` öğeleri `and` ya da `,` ile ayrılır; anahtarlar: layer, target, profile, contracts
-(config'i ezer) ve args (yalnız run; programın argümanları). Çok parçalı değeri tırnakla ver,
-öğeleri virgülle ayır (kenar boşlukları kırpılır, öğe içinde virgül olamaz):
+(config'i ezer) ve args (yalnız run; programın argümanları). Çok parçalı değer tırnak içinde
+yazılır; öğeler virgülle ayrılır, kenar boşlukları kırpılır. {{ … }} değişmez gruptur: içindeki
+virgül ve boşluk olduğu gibi kalır (grubun içinde }} yazılamaz):
   uncle run . as:ornek with layer:sys, args:\"input:girdi.txt, repeat:5\"
+  uncle run . with args:\"title:{{Merhaba, dünya}}, repeat:5\"
   uncle run . with contracts:\"while, for\"
 ";
 

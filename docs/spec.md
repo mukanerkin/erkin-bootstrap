@@ -637,8 +637,13 @@ Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kayna�
 `contracts:"while, for"` listenin yerine geçer, `contracts:""` boş liste) ve `args` (yalnız `run`; öğeler
 programa olduğu gibi geçer, uncle isimleri çözmez: `args:"input:a.txt, repeat:5"` → `argv(1)` =
 `input:a.txt`, `argv(2)` = `repeat:5`). Çok parçalı değer kabuğun tırnağıyla gelir; uncle onu virgüllerden
-böler ve öğelerin kenar boşluklarını kırpar (öğe içinde boşluk olabilir, virgül olamaz). Boş öğe
-(`a,,b`, `a, `) hatadır; boş değer (`args:""`) boş listedir. Bilinmeyen ya da
+böler ve öğelerin kenar boşluklarını kırpar (öğe içinde boşluk olabilir). Değer tırnak içinde yazılır
+(tırnaksız `{{…}}`'yi kabuk açabilir). `{{ … }}` değişmez bir gruptur: içi virgül, boşluk ve baş/son
+boşluklarıyla olduğu gibi kalır, `{{` ve `}}` atılır; öğenin herhangi bir yerinde, birden çok kez olabilir
+(`args:"title:{{Merhaba, dünya}}, repeat:5"` → `title:Merhaba, dünya` ve `repeat:5`). Bilinen sınırlar:
+grup dışında öğe içinde virgül, grubun içinde `}}` olamaz. Boş öğe (`a,,b`, `a, `), kapanmamış `{{` ve eşi
+olmayan `}}` hatadır; boş değer (`args:""`) boş listedir. Aynı kural `contracts` ve `// argumanlar:` için
+geçerlidir. Bilinmeyen ya da
 tekrarlanan anahtar, eksik/fazla ayırıcı ve eski biçim (`to out`, `with -layer:sys`) CLI hatasıdır
 (`hata: …`, ipuçlu); geçersiz değer konumsuz E0021.
 

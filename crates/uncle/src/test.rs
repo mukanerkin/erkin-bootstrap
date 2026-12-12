@@ -4,7 +4,7 @@
 //!
 //! Başlıklar: `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: a b`,
 //! `// girdi: …` (stdin), `// hedef: x86_64-linux-elf|vm`. Kaçışlar `\n`, `\t`, `\\`. `argumanlar`
-//! kaçış çözüldükten sonra virgüllerden bölünür, öğeler kırpılır; öğe içinde virgül olamaz.
+//! kaçış çözüldükten sonra `cli::split_list` ile bölünür (virgül; `{{ … }}` değişmez grup).
 
 use crate::build::{build_file, exit_code, resolve_project, write_atomic, Overrides};
 use erkin_syntax::diag::{self, Diagnostic};
@@ -51,7 +51,7 @@ fn read_headers(src: &str) -> Result<Expect, String> {
             "argumanlar" => {
                 let text = String::from_utf8_lossy(&unescape(raw)).into_owned();
                 e.args = crate::cli::split_list(&text)
-                    .map_err(|_| format!("`argumanlar` başlığında boş öğe var: `{}`", text.trim()))?;
+                    .map_err(|why| format!("`argumanlar` başlığı geçersiz: {why}: `{}`", text.trim()))?;
             }
             "girdi" => e.stdin = Some(unescape(raw)),
             _ => e.target = Some(value.trim().to_string()),

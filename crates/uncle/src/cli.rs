@@ -15,17 +15,46 @@ use std::path::PathBuf;
 pub const CONFIG_KEYS: [&str; 4] = ["layer", "target", "profile", "contracts"];
 
 /// Çok parçalı değeri virgüllerden böler, her öğenin kenar boşluklarını kırpar. Öğe içindeki
-/// boşluk korunur; öğe içinde virgül olamaz (bilinen sınır). Yalnız boşluktan oluşan değer boş
-/// listedir; boş öğe (`a,,b`, `a, `) `Err` döner.
-pub fn split_list(value: &str) -> Result<Vec<String>, ()> {
+/// boşluk korunur. `{{ … }}` değişmez bir gruptur: içi (virgül, boşluk, baş/son boşluk dahil)
+/// olduğu gibi kalır, `{{` ve `}}` atılır; öğenin herhangi bir yerinde ve birden çok kez olabilir.
+/// Grubun içinde `}}` yazılamaz, grup dışında öğe içinde virgül olamaz (bilinen sınırlar).
+/// Yalnız boşluktan oluşan değer boş listedir. Boş öğe (`a,,b`, `a, `), kapanmamış `{{` ve eşi
+/// olmayan `}}` hatadır; `Err` kullanıcıya gösterilecek nedeni taşır.
+pub fn split_list(value: &str) -> Result<Vec<String>, String> {
     if value.trim().is_empty() {
         return Ok(vec![]);
     }
-    let items: Vec<String> = value.split(',').map(|i| i.trim().to_string()).collect();
-    if items.iter().any(String::is_empty) {
-        return Err(());
+    // Her öğe (karakter, gruptan mı) dizisi olarak toplanır; kırpma yalnız grup dışındakine dokunur.
+    let mut items: Vec<Vec<(char, bool)>> = vec![vec![]];
+    let mut rest = value;
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("{{") {
+            let Some(end) = after.find("}}") else {
+                return Err("kapanmamış `{{` (grup `}}` ile kapanır)".to_string());
+            };
+            items.last_mut().unwrap().extend(after[..end].chars().map(|c| (c, true)));
+            rest = &after[end + 2..];
+        } else if rest.starts_with("}}") {
+            return Err("eşi olmayan `}}` (grup `{{` ile açılır)".to_string());
+        } else {
+            if c == ',' {
+                items.push(vec![]);
+            } else {
+                items.last_mut().unwrap().push((c, false));
+            }
+            rest = &rest[c.len_utf8()..];
+        }
     }
-    Ok(items)
+    let mut out = Vec::new();
+    for item in items {
+        let start = item.iter().position(|&(c, g)| g || !c.is_whitespace());
+        let Some(start) = start else {
+            return Err("boş öğe var; öğeler virgülle ayrılır".to_string());
+        };
+        let end = item.iter().rposition(|&(c, g)| g || !c.is_whitespace()).unwrap();
+        out.push(item[start..=end].iter().map(|&(c, _)| c).collect());
+    }
+    Ok(out)
 }
 
 /// `compile`, `run` ve `check` komutlarının ortak argümanları.
@@ -176,8 +205,7 @@ fn parse_with(items: &[String], out: &mut BuildArgs) -> Result<bool, String> {
         }
         seen.push(key.to_string());
         if key == "args" {
-            out.args = split_list(value)
-                .map_err(|_| format!("`args:{value}` içinde boş öğe var; öğeler virgülle ayrılır (örnek: `args:\"a, b\"`)"))?;
+            out.args = split_list(value).map_err(|why| format!("`args:{value}` geçersiz: {why} (örnek: `args:\"a, b\"`)"))?;
         } else if value.is_empty() && key != "contracts" {
             return Err(format!("`{key}:` bir değer bekliyor"));
         } else {
@@ -315,6 +343,44 @@ mod tests {
             Ok(Command::Run(build("x"))),
             "yalnız boşluk argümansızdır"
         );
+    }
+
+    fn liste(v: &str) -> Result<Vec<String>, String> {
+        split_list(v)
+    }
+
+    #[test]
+    fn grup_virgulu_korur() {
+        assert_eq!(
+            liste("title:{{Merhaba, dünya}}, repeat:5"),
+            Ok(vec!["title:Merhaba, dünya".to_string(), "repeat:5".to_string()])
+        );
+        // Bir öğede birden fazla grup, öğenin herhangi bir yerinde.
+        assert_eq!(liste("{{a,}}b{{,c}}, d"), Ok(vec!["a,b,c".to_string(), "d".to_string()]));
+    }
+
+    #[test]
+    fn grup_boslugu_korur() {
+        // Grubun içindeki baş/son boşluk kalır; dışındaki kırpılır.
+        assert_eq!(liste("  {{ a  b }}  , x"), Ok(vec![" a  b ".to_string(), "x".to_string()]));
+        assert_eq!(liste("t: {{ y }} "), Ok(vec!["t:  y ".to_string()]));
+    }
+
+    #[test]
+    fn kapanmamis_grup_reddedilir() {
+        let e = liste("a, {{b, c").unwrap_err();
+        assert!(e.contains("kapanmamış") && e.contains("{{"), "{e}");
+        let e = parse_args(&s(&["run", "x", "with", "args:{{a"])).unwrap_err();
+        assert!(e.contains("kapanmamış"), "{e}");
+    }
+
+    #[test]
+    fn esi_olmayan_kapanis_reddedilir() {
+        let e = liste("a}}, b").unwrap_err();
+        assert!(e.contains("eşi olmayan") && e.contains("}}"), "{e}");
+        let e = liste("{{a}}}}").unwrap_err();
+        assert!(e.contains("eşi olmayan"), "{e}");
+        assert!(parse_args(&s(&["run", "x", "with", "args:b}}"])).unwrap_err().contains("eşi olmayan"));
     }
 
     #[test]
