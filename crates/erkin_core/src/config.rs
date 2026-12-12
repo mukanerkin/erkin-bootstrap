@@ -80,7 +80,7 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
         // Sütun karakter sayar; baştaki boşluklar da sayılır.
         let col_of = |byte: usize| raw[..byte].chars().count() as u32 + 1;
         let lead = line.len() - line.trim_start().len();
-        let key_span = Span { line: line_no, col: col_of(lead) };
+        let key_span = Span::new(line_no, col_of(lead));
         let Some(eq) = line.find('=') else {
             return Err(diag::expected("`anahtar = değer`", &format!("`{}`", line.trim()), key_span));
         };
@@ -88,7 +88,7 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
         let rest = &line[eq + 1..];
         let value = rest.trim();
         let value_lead = rest.len() - rest.trim_start().len();
-        let val_span = Span { line: line_no, col: col_of(eq + 1 + value_lead) };
+        let val_span = Span::new(line_no, col_of(eq + 1 + value_lead));
         if key.is_empty() {
             return Err(diag::expected("config anahtarı", "`=`", key_span));
         }
@@ -147,7 +147,7 @@ fn parse_contract_refs(
         while i < bytes.len() && bytes[i] == b' ' {
             i += 1;
         }
-        let span = Span { line, col: col_at(i) };
+        let span = Span::new(line, col_at(i));
         let item = if bytes.get(i) == Some(&b'"') {
             let rest = &inner[i + 1..];
             let end = rest.find('"').ok_or_else(bad)?;

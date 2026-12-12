@@ -2,7 +2,7 @@
 
 use crate::span::Span;
 
-/// Bir kaynak dosya: `@katman` satırları, `static`lar ve fonksiyonlar.
+/// Bir kaynak dosya ya da birleşik program: `@katman` satırları, `use`, `static`lar ve fonksiyonlar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub layers: Vec<(String, Span)>,
@@ -12,6 +12,18 @@ pub struct Program {
     pub decls: Vec<Decl>,
     /// Kontratlara devredilen biçimler: (kelimenin kaynak konumu, kontrat adı).
     pub expansions: Vec<(Span, String)>,
+    /// `use a, b` satırındaki dosya adları ve konumları.
+    pub uses: Vec<(String, Span)>,
+    /// Birleşik programın dosya tablosu (indeks = `Span.file`); tek dosyada boş.
+    pub files: Vec<FileInfo>,
+}
+
+/// Birleşik programda bir kaynak dosya: modül adı, yolu ve `@katman`'ı.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileInfo {
+    pub module: String,
+    pub path: String,
+    pub layer: Option<String>,
 }
 
 /// Bir kontrat dosyası: `@katman` satırları ve tam bir `contract` bildirimi.
@@ -51,7 +63,21 @@ pub struct StaticDef {
     pub name: String,
     pub size: Option<u64>,
     pub ty: Option<TypeExpr>,
+    /// `static ad[N] = [b0, ..]`: öğeler ve konumları; aralık ve sayı denetimi `lower`'da.
+    pub init: Option<Vec<(u64, Span)>>,
+    /// Türlü `static ad: T = ..`; anlamını (ve indirmesini) bir kontrat verir.
+    pub init_expr: Option<StaticInit>,
+    /// `pub static`
+    pub public: bool,
     pub span: Span,
+}
+
+/// Türlü static'in ilk değeri: `= 5` ya da `= [a, b, c]` (liste yalnız burada okunur).
+#[derive(Debug, Clone, PartialEq)]
+pub enum StaticInit {
+    Scalar(Expr),
+    /// Öğeler ve `[` konumu.
+    List(Vec<Expr>, Span),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +91,8 @@ pub struct FnDef {
     /// `-> T`
     pub ret: Option<TypeExpr>,
     pub body: Vec<Stmt>,
+    /// `pub fn`
+    pub public: bool,
     pub span: Span,
 }
 
@@ -91,6 +119,8 @@ pub struct Decl {
     pub keyword: String,
     pub contract: String,
     pub form: Form,
+    /// `pub` ile başlayan bildirim (`pub struct ..`); görünürlüğü kontrat uygular.
+    pub public: bool,
     pub span: Span,
 }
 

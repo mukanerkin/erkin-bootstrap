@@ -217,6 +217,69 @@ pub fn decl_without_program(keyword: &str, contract: &str, span: Span) -> Diagno
     at("E0054", format!("`{keyword}` bildirimi `{contract}` kontratının `program` kancası tarafından işlenmedi"), span)
 }
 
+// ---- M5: çok dosyalı projeler ve ilk değerli static (E0055–E0064) ----
+
+/// `use` satırında dosya adı yerine başka bir şey (boş liste, sonda virgül, anahtar kelime).
+pub fn use_syntax(found: &str, span: Span) -> Diagnostic {
+    at("E0055", format!("`use` satırında dosya adı bekleniyordu, {found} bulundu (biçim: `use a, b`)"), span)
+}
+
+/// `use` dosyanın başında değil ya da ikinci kez yazılmış.
+pub fn use_misplaced(span: Span) -> Diagnostic {
+    at("E0055", "`use` yalnız dosyanın başında, `@katman` satırlarından sonra ve en fazla bir kez yazılır".to_string(), span)
+}
+
+/// `searched`: aranan dosyanın yolu.
+pub fn use_missing_file(module: &str, searched: &str, span: Span) -> Diagnostic {
+    at("E0056", format!("`use {module}`: dosya bulunamadı (aranan: `{searched}`)"), span)
+}
+
+pub fn use_self(module: &str, span: Span) -> Diagnostic {
+    at("E0057", format!("`{module}` dosyası kendini `use` ediyor"), span)
+}
+
+/// Başka dosyanın `pub` adı, o dosya `use` edilmeden kullanılmış.
+pub fn name_not_used(name: &str, module: &str, span: Span) -> Diagnostic {
+    at("E0058", format!("`{name}` `{module}` dosyasında tanımlı ama bu dosya onu `use` etmiyor; ipucu: `use {module}` ekle"), span)
+}
+
+/// Başka dosyanın `pub` olmayan adı.
+pub fn name_private(name: &str, module: &str, span: Span) -> Diagnostic {
+    at("E0059", format!("`{name}` `{module}` dosyasına özel; başka dosyadan kullanmak için `pub` olmalı"), span)
+}
+
+/// Aynı `pub` ad iki dosyada: `span` biri, öteki mesajda `yol:satır:sütun` olarak.
+pub fn pub_duplicate(name: &str, span: Span, other_path: &str, other: Span) -> Diagnostic {
+    at("E0060", format!("`{name}` iki dosyada `pub` olarak tanımlı; öteki tanım: {other_path}:{}:{}", other.line, other.col), span)
+}
+
+/// Dosyanın özel adı, `use` edilen dosyanın `pub` adıyla aynı.
+pub fn ambiguous_name(name: &str, module: &str, span: Span) -> Diagnostic {
+    at("E0061", format!("`{name}` belirsiz: hem bu dosyanın özel adı hem `use` edilen `{module}` dosyasının `pub` adı"), span)
+}
+
+/// `entry`: giriş dosyasının yolu.
+pub fn main_outside_entry(entry: &str, span: Span) -> Diagnostic {
+    at("E0062", format!("`main` yalnız giriş dosyasında (`{entry}`) tanımlanır"), span)
+}
+
+pub fn pub_main(span: Span) -> Diagnostic {
+    at("E0062", "`main` `pub` olamaz; giriş fonksiyonu başka dosyaya açılmaz".to_string(), span)
+}
+
+/// `src/` altında `.erkin` olmayan dosya ya da `contracts/` dışında alt dizin.
+pub fn unknown_src_entry(path: &str) -> Diagnostic {
+    bare("E0063", format!("`src/` altında tanınmayan dosya ya da dizin: `{path}` (yalnız `.erkin` dosyaları, `contracts/` ve `config.erkin` olur)"))
+}
+
+pub fn static_init_byte(name: &str, value: u64, span: Span) -> Diagnostic {
+    at("E0064", format!("`{name}` ilk değerinde {value} bir bayta (0..=255) sığmıyor"), span)
+}
+
+pub fn static_init_too_many(name: &str, count: usize, size: u64, span: Span) -> Diagnostic {
+    at("E0064", format!("`{name}` için {count} ilk değer verildi; boyut {size} bayt"), span)
+}
+
 /// `what`: `meta.`, `base.` ya da `contract`.
 pub fn outside_contract(what: &str, span: Span) -> Diagnostic {
     at("E0040", format!("`{what}` yalnız kontrat dosyasında anlamlıdır"), span)
@@ -402,14 +465,14 @@ mod tests {
 
     #[test]
     fn acilan_kodda_not_eklenir() {
-        let d = in_contract_code(unknown_name("x", Span { line: 2, col: 3 }), "while");
+        let d = in_contract_code(unknown_name("x", Span::new(2, 3)), "while");
         assert!(d.message.ends_with("(`while` kontratının açtığı kodda)"), "{}", d.message);
         assert_eq!(d.code, "E0007", "kod değişmemeli");
     }
 
     #[test]
     fn render_konumlu() {
-        let d = unknown_name("x", Span { line: 3, col: 7 });
+        let d = unknown_name("x", Span::new(3, 7));
         assert_eq!(
             d.render("src/a.erkin"),
             "hata[E0007]: tanımsız ad: `x`\n  --> src/a.erkin:3:7\n",
@@ -425,7 +488,7 @@ mod tests {
 
     #[test]
     fn her_kurucu_kendi_kodunu_tasir() {
-        let s = Span { line: 1, col: 1 };
+        let s = Span::new(1, 1);
         let kodlar = [
             (unexpected_char('#', s).code, "E0001"),
             (unterminated_string(s).code, "E0002"),
@@ -474,8 +537,35 @@ mod tests {
     }
 
     #[test]
+    fn yeni_teshis_kodlari() {
+        let s = Span::new(4, 9);
+        let durumlar = [
+            (use_syntax("`fn`", s), "E0055", "fn"),
+            (use_misplaced(s), "E0055", "use"),
+            (use_missing_file("ozet", "src/ozet.erkin", s), "E0056", "src/ozet.erkin"),
+            (use_self("nesne", s), "E0057", "nesne"),
+            (name_not_used("yaz", "nesne", s), "E0058", "use nesne"),
+            (name_private("yardimci", "nesne", s), "E0059", "`yardimci` `nesne` dosyasına özel"),
+            (pub_duplicate("yaz", s, "src/b.erkin", Span::new(7, 3)), "E0060", "src/b.erkin:7:3"),
+            (ambiguous_name("yaz", "nesne", s), "E0061", "nesne"),
+            (main_outside_entry("src/p.erkin", s), "E0062", "src/p.erkin"),
+            (pub_main(s), "E0062", "pub"),
+            (static_init_byte("t", 256, s), "E0064", "256"),
+            (static_init_too_many("t", 5, 4, s), "E0064", "4"),
+        ];
+        for (d, kod, parca) in durumlar {
+            assert_eq!(d.code, kod, "yanlış kod: {}", d.message);
+            assert!(d.message.contains(parca), "{kod} mesajı `{parca}` içermeli: {}", d.message);
+            assert_eq!(d.span, Some(s), "{kod} konum taşımalı");
+        }
+        let d = unknown_src_entry("src/notlar.txt");
+        assert_eq!((d.code, d.span), ("E0063", None), "E0063 konumsuz");
+        assert!(d.message.contains("src/notlar.txt"), "yol anılmalı: {}", d.message);
+    }
+
+    #[test]
     fn kontrat_motoru_kurucu_kodlari() {
-        let s = Span { line: 1, col: 1 };
+        let s = Span::new(1, 1);
         assert_eq!(contract_forbidden_op("while", "f", "syscall").code, "E0041");
         assert_eq!(contract_step_limit("while", 10).code, "E0042");
         assert_eq!(contract_error("while", "m", Some(s)).code, "E0045");
@@ -490,7 +580,7 @@ mod tests {
 
     #[test]
     fn mesajlar_degerleri_icerir() {
-        let s = Span { line: 1, col: 1 };
+        let s = Span::new(1, 1);
         assert!(not_in_core_yet("while", s).message.contains("while"));
         assert!(arity("f", 1, 2, s).message.contains('f'));
         assert!(layer_too_low("metal", "sys", s).message.contains("sys"));
@@ -515,7 +605,7 @@ mod tests {
     /// korunur. Beklenen metinler taşınmadan önceki çağrı yerlerinden alındı.
     #[test]
     fn tasinan_kontrat_metinleri_aynen_korunur() {
-        let s = Span { line: 2, col: 5 };
+        let s = Span::new(2, 5);
         let durumlar: [(Diagnostic, &str, &str, Option<Span>); 17] = [
             (meta_signed_div_overflow("k"), "E0045", "`k` kontratı: işaretli bölme taşması", None),
             (meta_stack_empty("k"), "E0045", "`k` kontratı: değer yığını boş (bozuk IR)", None),

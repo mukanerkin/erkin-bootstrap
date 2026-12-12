@@ -10,14 +10,14 @@ use crate::contract::ContractSet;
 use crate::host::{expr_span, Host, Item};
 use crate::vm::{Memory, Vm};
 use erkin_core::ir::MetaFn;
-use erkin_syntax::ast::{BinOp, Decl, Expr, FnDef, Form, Program, StaticDef, Stmt, TypeExpr, UnOp};
+use erkin_syntax::ast::{BinOp, Decl, Expr, FnDef, Form, Program, StaticDef, StaticInit, Stmt, TypeExpr, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::span::Span;
 use std::cell::Cell;
 
 /// Program kancasında kurulan öğelerin geçici konumu (satırlar 1 tabanlı olduğundan
 /// gerçek bir konumla karışmaz). `replace` onu değiştirilen düğümün konumuyla değiştirir.
-pub(crate) const BUILT: Span = Span { line: 0, col: 0 };
+pub(crate) const BUILT: Span = Span::new(0, 0);
 
 /// Düğüm türü; `is(h, "ad")` adlarıyla. `kind(h)` kodu `KINDS`'teki sırasıdır (1 tabanlı).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,11 +271,13 @@ pub struct Node {
     pub atom: bool,
     /// Üst düğüm (`parent`); kök ve henüz yerleştirilmemiş düğüm 0.
     pub parent: u64,
+    /// `pub` bayrağı (`fn`, `static`, `decl`); ağaç → AST dönüşünde geri verilir.
+    pub public: bool,
 }
 
 impl Node {
     fn new(kind: Kind) -> Node {
-        Node { kind, name: None, int: None, op: None, ty: None, kids: Vec::new(), extra: Extra::None, atom: false, parent: 0 }
+        Node { kind, name: None, int: None, op: None, ty: None, kids: Vec::new(), extra: Extra::None, atom: false, parent: 0, public: false }
     }
 }
 
@@ -314,12 +316,12 @@ impl Build<'_, '_, '_, '_> {
             kids.push(self.decl(d)?);
         }
         for s in &p.statics {
-            kids.push(self.static_def(s));
+            kids.push(self.static_def(s)?);
         }
         for f in &p.functions {
             kids.push(self.function(f)?);
         }
-        Ok(self.with_kids(Node::new(Kind::Program), kids, Span { line: 1, col: 1 }))
+        Ok(self.with_kids(Node::new(Kind::Program), kids, Span::new(1, 1)))
     }
 
     fn decl(&mut self, d: &Decl) -> Result<u64, Diagnostic> {
@@ -327,15 +329,39 @@ impl Build<'_, '_, '_, '_> {
         let mut n = Node::new(Kind::Decl);
         n.name = Some(d.keyword.clone());
         n.extra = Extra::Owner(d.contract.clone());
+        n.public = d.public;
         Ok(self.with_kids(n, vec![form], d.span))
     }
 
-    fn static_def(&mut self, s: &StaticDef) -> u64 {
+    /// İlk değer 0. çocuktur: bayt listesi `int`'lerden bir `list`, türlü liste `list`,
+    /// skaler ilk değer ifade düğümü. İlk değersiz static çocuksuzdur.
+    fn static_def(&mut self, s: &StaticDef) -> Result<u64, Diagnostic> {
         let mut n = Node::new(Kind::Static);
         n.name = Some(s.name.clone());
         n.int = s.size;
+        n.public = s.public;
         n.ty = s.ty.as_ref().map(|t| self.ty(t));
-        self.put(n, s.span)
+        let mut kids = Vec::new();
+        if let Some(bytes) = &s.init {
+            let items = bytes
+                .iter()
+                .map(|&(v, at)| {
+                    let mut b = Node::new(Kind::Int);
+                    b.int = Some(v);
+                    self.put(b, at)
+                })
+                .collect();
+            kids.push(self.with_kids(Node::new(Kind::List), items, s.span));
+        }
+        match &s.init_expr {
+            Some(StaticInit::Scalar(e)) => kids.push(self.expr(e)?),
+            Some(StaticInit::List(v, at)) => {
+                let items = v.iter().map(|e| self.expr(e)).collect::<Result<_, _>>()?;
+                kids.push(self.with_kids(Node::new(Kind::List), items, *at));
+            }
+            None => {}
+        }
+        Ok(self.with_kids(n, kids, s.span))
     }
 
     fn function(&mut self, f: &FnDef) -> Result<u64, Diagnostic> {
@@ -351,6 +377,7 @@ impl Build<'_, '_, '_, '_> {
         let mut n = Node::new(Kind::Fn);
         n.name = Some(f.name.clone());
         n.ty = f.ret.as_ref().map(|t| self.ty(t));
+        n.public = f.public;
         Ok(self.with_kids(n, vec![list, body], f.span))
     }
 
@@ -668,11 +695,34 @@ fn node_top(host: &Host, h: u64, out: &mut Program) -> Result<(), Diagnostic> {
                 _ => String::new(),
             };
             let form = node_form(host, kid(host, n, h, 0)?)?;
-            out.decls.push(Decl { keyword: name_of(host, n, h)?, contract, form, span });
+            out.decls.push(Decl { keyword: name_of(host, n, h)?, contract, form, public: n.public, span });
         }
         Kind::Static => {
             let ty = n.ty.map(|t| node_type(host, t)).transpose()?;
-            out.statics.push(StaticDef { name: name_of(host, n, h)?, size: n.int, ty, span });
+            let (mut init, mut init_expr) = (None, None);
+            if let Some(&x) = n.kids.first() {
+                let (k, at) = node_of(host, x)?;
+                if n.int.is_some() {
+                    // Boyutlu static: `int`'lerden oluşan `list`.
+                    if k.kind != Kind::List {
+                        return Err(host.bad("program", "static ilk değeri olarak `list`", x));
+                    }
+                    let mut bytes = Vec::new();
+                    for &b in &k.kids {
+                        match node_of(host, b)? {
+                            (Node { kind: Kind::Int, int, .. }, bs) => bytes.push((int.unwrap_or(0), bs)),
+                            _ => return Err(host.bad("program", "static ilk değerinde `int`", b)),
+                        }
+                    }
+                    init = Some(bytes);
+                } else if k.kind == Kind::List {
+                    let items = k.kids.iter().map(|&e| node_expr(host, e)).collect::<Result<_, _>>()?;
+                    init_expr = Some(StaticInit::List(items, at));
+                } else {
+                    init_expr = Some(StaticInit::Scalar(node_expr(host, x)?));
+                }
+            }
+            out.statics.push(StaticDef { name: name_of(host, n, h)?, size: n.int, ty, init, init_expr, public: n.public, span });
         }
         Kind::Fn => {
             let (list, _) = node_of(host, kid(host, n, h, 0)?)?;
@@ -688,7 +738,7 @@ fn node_top(host: &Host, h: u64, out: &mut Program) -> Result<(), Diagnostic> {
             }
             let body = node_stmts(host, kid(host, n, h, 1)?)?;
             let ret = n.ty.map(|t| node_type(host, t)).transpose()?;
-            out.functions.push(FnDef { name: name_of(host, n, h)?, params, param_types, param_spans, ret, body, span });
+            out.functions.push(FnDef { name: name_of(host, n, h)?, params, param_types, param_spans, ret, body, public: n.public, span });
         }
         _ => return Err(host.bad("program", &format!("`{}` yerine decl, static ya da fn", n.kind.name()), h)),
     }
@@ -703,6 +753,8 @@ pub(crate) fn take_program(host: &Host, root: u64, orig: &Program) -> Result<Pro
         functions: Vec::new(),
         decls: Vec::new(),
         expansions: orig.expansions.clone(),
+        uses: orig.uses.clone(),
+        files: orig.files.clone(),
     };
     let (n, _) = node_of(host, root)?;
     for &x in &n.kids.clone() {
@@ -1153,6 +1205,37 @@ fn main() { return 0 }
     }
 
     #[test]
+    fn pub_ve_ilk_deger_agactan_gecer() {
+        let src = "use a, b\npub static t[4] = [1, 2]\nstatic z[2] = []\npub static K: [u32; 2] = [1, 2 + 3]\nstatic s: u64 = 5\nstatic n: u64\npub fn f() { return 0 }\nfn main() { return 0 }\n";
+        let girdi = parse(src).unwrap();
+        assert!(girdi.functions[0].public && girdi.statics[0].public, "girdi pub bayraklı olmalı");
+        let bos = kanca(0, 0, vec![ret(i(0))], &[]);
+        let cikti = kos(bos, src).unwrap();
+        assert!(cikti.functions[0].public, "pub fn boş kancadan sonra da pub olmalı");
+        assert_eq!(cikti, girdi, "boş kanca pub bayraklarını ve ilk değerleri korumalı");
+        // Her düğümü kendisiyle değiştiren gezgin ilk değer çocuklarını da gezer.
+        let visit = fonk("visit", 1, 0, 1, vec![
+            jz(mc(MetaFn::Is, vec![p(0), s(0)]), 0),
+            ret(i(0)),
+            lbl(0),
+            drop_(mc(MetaFn::Replace, vec![p(0), p(0)])),
+            ret(i(0)),
+        ]);
+        let c = kontrat("deneme", vec![fonk("program", 1, 0, 0, vec![ret(cl(1, vec![p(0)]))]), walker(1, 2, 0), visit], &["program"], Some(0));
+        assert_eq!(kos(c, src).unwrap(), girdi, "kendisiyle değiştirmek ilk değerleri değiştirmemeli");
+        // İlk değer `static` düğümünün 0. çocuğu: bayt listesi `list`, skaler ifade düğümü.
+        let tur = |h: Vec<Inst>| mc(MetaFn::Kind, vec![h]);
+        let ilk = |k: u64| ch(ch(p(0), k), 0);
+        let (list, int) = (super::Kind::List.code(), super::Kind::Int.code());
+        let c = kanca(0, 2, vec![
+            sart(bin(IrOp::Eq, tur(ilk(0)), i(list)), p(0), 0, 0),
+            sart(bin(IrOp::Eq, tur(ilk(3)), i(int)), p(0), 1, 1),
+            ret(i(0)),
+        ], &["bayt ilk değeri list değil", "skaler ilk değer int değil"]);
+        kos(c, src).expect("0. static'in ilk değeri list, 3.'nün int olmalı");
+    }
+
+    #[test]
     fn op_eq_mantiksal() {
         // `return 1 && 2 || 3`: dönüş değeri `||`, onun sol çocuğu `&&`.
         let src = "fn main() {\n return 1 && 2 || 3\n}";
@@ -1294,7 +1377,7 @@ fn main() { return 0 }
         let src = "fn f(a, bc) {\n return a\n}";
         let param = ch(ch(mc(MetaFn::Child, vec![p(0), i(0)]), 0), 1);
         let e = hata(vec![drop_(mc(MetaFn::Error, vec![param, s(0)])), ret(i(0))], &["`{ad}` parametresi"], src);
-        assert_eq!(e.span, Some(Span { line: 1, col: 9 }), "param düğümü kendi konumunu taşımalı");
+        assert_eq!(e.span, Some(Span::new(1, 9)), "param düğümü kendi konumunu taşımalı");
         assert!(e.message.contains("`bc` parametresi"), "{{ad}} parametrenin adıyla değişmeli: {}", e.message);
     }
 
@@ -1307,7 +1390,7 @@ fn main() { return 0 }
         ], &[], src);
         assert_eq!(e.code, "E0050", "ifade yerine deyim E0050 olmalı: {}", e.message);
         assert!(e.message.contains("replace") && e.message.contains("deneme"), "mesaj işlevi ve kontratı anmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span { line: 2, col: 10 }), "konum değiştirilen ifadenin yeri olmalı");
+        assert_eq!(e.span, Some(Span::new(2, 10)), "konum değiştirilen ifadenin yeri olmalı");
         let e = hata(vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_blok(), 0), 0), i(0)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "ifade silinemez: {}", e.message);
         let e = hata(vec![drop_(mc(MetaFn::Replace, vec![p(0), i(0)])), ret(i(0))], &[], src);
@@ -1397,7 +1480,7 @@ fn main() { return 0 }
         let prog = parse_with("sabit X = 42\nfn main() {\n return X + X\n}", &ex).unwrap();
         assert_eq!(prog.decls.len(), 1);
         let d = &prog.decls[0];
-        assert_eq!((d.keyword.as_str(), d.contract.as_str(), d.span), ("sabit", "sabitler", Span { line: 1, col: 1 }));
+        assert_eq!((d.keyword.as_str(), d.contract.as_str(), d.span), ("sabit", "sabitler", Span::new(1, 1)));
         let Form::List(parcalar, _) = &d.form else { panic!("liste bekleniyordu: {:?}", d.form) };
         assert!(matches!(&parcalar[..], [Form::Name(x, _), Form::Expr(Expr::Int(42, _))] if x == "X"), "biçim [X, 42] olmalı: {parcalar:?}");
         let out = run_program_hooks(&set, prog, 2).unwrap();
@@ -1415,7 +1498,7 @@ fn main() { return 0 }
         let e = parse_with("fn main() { }\nsabit X = 42\n", &ex).unwrap_err();
         assert_eq!(e.code, "E0045", "parse kancasız üst seviye biçim E0045 olmalı: {}", e.message);
         assert!(e.message.contains("`sabit`") && e.message.contains("`sabitler`") && e.message.contains("parse"), "mesaj kelimeyi, kontratı ve parse'ı anmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span { line: 2, col: 1 }), "konum kelimenin yeri olmalı");
+        assert_eq!(e.span, Some(Span::new(2, 1)), "konum kelimenin yeri olmalı");
     }
 
     #[test]
@@ -1435,9 +1518,9 @@ fn main() { return 0 }
         let ex = Expander::new(&set, true).unwrap();
         let prog = parse_with("tip *[u8; 4] { return 1 }\nfn main() { }", &ex).unwrap();
         let Form::List(v, _) = &prog.decls[0].form else { panic!("liste bekleniyordu") };
-        let Form::Type(TypeExpr::Ptr(ic, Span { line: 1, col: 5 })) = &v[0] else { panic!("işaretçi türü bekleniyordu: {:?}", v[0]) };
+        let Form::Type(TypeExpr::Ptr(ic, Span { line: 1, col: 5, .. })) = &v[0] else { panic!("işaretçi türü bekleniyordu: {:?}", v[0]) };
         assert!(matches!(&**ic, TypeExpr::Array(e, 4, _) if matches!(&**e, TypeExpr::Name(n, _) if n == "u8")), "[u8; 4] bekleniyordu: {ic:?}");
-        assert_eq!(v[1], Form::Int(5, Span { line: 1, col: 1 }), "tutamaç olmayan sayı Form::Int, kelimenin konumunda");
+        assert_eq!(v[1], Form::Int(5, Span::new(1, 1)), "tutamaç olmayan sayı Form::Int, kelimenin konumunda");
         assert!(matches!(&v[2], Form::Block(b, _) if b.len() == 1), "blok Form::Block olmalı: {:?}", v[2]);
         // Program kancasında imleç yok.
         let e = hata(vec![drop_(mc(MetaFn::ParseType, vec![i(1 << 62 | 1)])), ret(i(0))], &[], "fn f() { }");
@@ -1656,7 +1739,7 @@ fn main() { return 0 }
         ], &["t", "u"]);
         let out = kos(c, src).unwrap();
         assert_eq!(govde(&out)[0], Stmt::LetBuf { name: "t".into(), size: 16, span: let_konum }, "let_buf → Stmt::LetBuf");
-        assert_eq!(out.statics, vec![StaticDef { name: "u".into(), size: Some(32), ty: None, span: static_konum }], "static_buf → static düğümü");
+        assert_eq!(out.statics, vec![StaticDef { name: "u".into(), size: Some(32), ty: None, init: None, init_expr: None, public: false, span: static_konum }], "static_buf → static düğümü");
         // int_value: let_buf ve static boyutu
         let c = kanca(0, 2, vec![
             sart(bin(IrOp::Eq, mc(MetaFn::IntValue, vec![ch(p(0), 0)]), i(8)), p(0), 0, 0),

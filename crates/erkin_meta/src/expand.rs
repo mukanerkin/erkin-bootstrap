@@ -101,7 +101,7 @@ impl FormHost for Expander<'_> {
         let mut vm = self.take_vm(idx, c)?;
         let r = self.run_decl(&mut vm, c, word, at, cur);
         self.pool.borrow_mut()[idx].push(vm);
-        Ok(Decl { keyword: word.to_string(), contract: c.name.clone(), form: r?, span: at })
+        Ok(Decl { keyword: word.to_string(), contract: c.name.clone(), form: r?, public: false, span: at })
     }
 }
 
@@ -371,7 +371,7 @@ mod tests {
         let e = parse_main(&set, "fn main() {\n let x = 0\n  while x < 3 { x = x + 1 }\n return x\n}").unwrap_err();
         assert_eq!(e.code, "E0045", "lower kancası olmayan kelime deyim olamaz: {}", e.message);
         assert!(e.message.contains("while") && e.message.contains("lower"), "mesaj kontratı ve `lower`'ı anmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span { line: 3, col: 3 }), "konum kelimenin konumu olmalı");
+        assert_eq!(e.span, Some(Span::new(3, 3)), "konum kelimenin konumu olmalı");
     }
 
     /// M4-3: `peek_symbol` tüketmez, `skip_newlines` satır sonlarını atlar, `expect_symbol("}")`.
@@ -421,6 +421,6 @@ mod tests {
         );
         let e = parse_with("kayit {\n)\nfn main() {\n return 0\n}", &ex).unwrap_err();
         assert_eq!(e.code, "E0005", "`}}` yerine `)` kullanıcının kaynağında E0005 olmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span { line: 2, col: 1 }), "konum `)` olmalı");
+        assert_eq!(e.span, Some(Span::new(2, 1)), "konum `)` olmalı");
     }
 }

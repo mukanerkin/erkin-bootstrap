@@ -49,7 +49,7 @@ impl Cursor {
     }
 
     fn span(&self) -> Span {
-        Span { line: self.line, col: self.col }
+        Span::new(self.line, self.col)
     }
 
     fn bump(&mut self) -> Option<char> {
@@ -297,13 +297,13 @@ mod tests {
     #[test]
     fn kapanmamis_dize_konumlu() {
         let e = lex("\n  \"abc").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0002", Some(Span { line: 2, col: 3 })));
+        assert_eq!((e.code, e.span), ("E0002", Some(Span::new(2, 3))));
     }
 
     #[test]
     fn satir_sonunda_kapanmayan_dize() {
         let e = lex("\"abc\ndef\"").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0002", Some(Span { line: 1, col: 1 })), "dize satır sonunda bitemez");
+        assert_eq!((e.code, e.span), ("E0002", Some(Span::new(1, 1))), "dize satır sonunda bitemez");
     }
 
     #[test]
@@ -426,21 +426,21 @@ mod tests {
     #[test]
     fn ascii_disi_tanimlayici_reddedilir() {
         let e = lex("let dünya = 1").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0001", Some(Span { line: 1, col: 6 })), "ü karakteri 6. sütunda");
+        assert_eq!((e.code, e.span), ("E0001", Some(Span::new(1, 6))), "ü karakteri 6. sütunda");
     }
 
     #[test]
     fn sutun_karakter_sayar() {
         // Dizenin içindeki `ü` iki bayttır ama tek sütundur.
         let t = lex("\"ü\" x").unwrap();
-        assert_eq!(t[1].span, Span { line: 1, col: 5 });
+        assert_eq!(t[1].span, Span::new(1, 5));
     }
 
     #[test]
     fn konumlar_satir_ve_sutun() {
         let t = lex("a\n  bb").unwrap();
-        assert_eq!(t[0].span, Span { line: 1, col: 1 });
-        assert_eq!(t[2].span, Span { line: 2, col: 3 });
+        assert_eq!(t[0].span, Span::new(1, 1));
+        assert_eq!(t[2].span, Span::new(2, 3));
     }
 
     #[test]

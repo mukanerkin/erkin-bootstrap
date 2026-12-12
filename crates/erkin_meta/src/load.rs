@@ -76,7 +76,7 @@ impl HostFactory for NoFormsFactory {
 type Err = (PathBuf, Diagnostic);
 
 /// Çekirdek kelimeleri; bir kontrat bunları sahiplenemez (yerleşik adlar da dahil).
-const CORE_WORDS: [&str; 11] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as"];
+const CORE_WORDS: [&str; 13] = ["fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as", "use", "pub"];
 
 fn is_core_word(w: &str) -> bool {
     CORE_WORDS.contains(&w) || BUILTINS.contains(&w)
@@ -365,7 +365,7 @@ mod tests {
     }
 
     fn ad(n: &str) -> ContractRef {
-        ContractRef::Name(n.to_string(), Span { line: 1, col: 1 })
+        ContractRef::Name(n.to_string(), Span::new(1, 1))
     }
 
     fn duz(ad: &str, kw: &str) -> String {
@@ -600,10 +600,10 @@ mod tests {
         let p = d.kok.join("vendor/x.erkin");
         fs::write(&p, duz("x", "x")).unwrap();
         // Arama yolunda `x` yok; yol doğrudan kullanılır.
-        let r = ContractRef::Path("vendor/x.erkin".into(), Span { line: 1, col: 1 });
+        let r = ContractRef::Path("vendor/x.erkin".into(), Span::new(1, 1));
         let s = d.yukle(&[r]).unwrap();
         assert_eq!(s.contracts[0].chain, vec![p]);
-        let yok = ContractRef::Path("vendor/yok.erkin".into(), Span { line: 1, col: 1 });
+        let yok = ContractRef::Path("vendor/yok.erkin".into(), Span::new(1, 1));
         assert_eq!(hata(d.yukle(&[yok])).1.code, "E0046");
     }
 
@@ -622,7 +622,7 @@ mod tests {
         // Yol başvurusunda kural uygulanmaz.
         fs::create_dir_all(d.kok.join("vendor")).unwrap();
         fs::write(d.kok.join("vendor/foo.erkin"), duz("bar", "bar")).unwrap();
-        let r = ContractRef::Path("vendor/foo.erkin".into(), Span { line: 1, col: 1 });
+        let r = ContractRef::Path("vendor/foo.erkin".into(), Span::new(1, 1));
         assert_eq!(d.yukle(&[r]).unwrap().contracts[0].name, "bar");
     }
 

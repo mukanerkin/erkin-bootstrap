@@ -48,6 +48,16 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
         if size == 0 {
             return Err(diag::static_size_zero(&s.name, s.span));
         }
+        // İlk değer: her öğe bir bayt, öğe sayısı boyutu aşamaz (IR'a aktarma Görev 3'te).
+        if let Some(init) = &s.init {
+            if let Some(&(v, at)) = init.iter().find(|(v, _)| *v > 255) {
+                return Err(diag::static_init_byte(&s.name, v, at));
+            }
+            if init.len() as u64 > size {
+                let (_, at) = init[size as usize];
+                return Err(diag::static_init_too_many(&s.name, init.len(), size, at));
+            }
+        }
         if g.defined(&s.name) {
             return Err(diag::duplicate_name(&s.name, s.span));
         }
@@ -894,6 +904,17 @@ fn main() {
     }
 
     #[test]
+    fn ilk_deger_sinir() {
+        let m = lower_src("static t[4] = [1, 2, 255]\nfn main() { return 0 }").unwrap();
+        assert_eq!((m.statics[0].name.as_str(), m.statics[0].size), ("t", 4), "geçerli ilk değer kabul edilmeli");
+        let e = lower_src("static t[4] = [1, 256]\nfn main() { return 0 }").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 19))), "256 bayta sığmaz, konum öğe olmalı");
+        let e = lower_src("static t[4] = [1, 2, 3, 4, 5]\nfn main() { return 0 }").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 28))), "5 öğe N=4'ü aşar, konum fazla öğe olmalı");
+        assert!(lower_src("static t[4] = [1, 2, 3, 4]\nfn main() { return 0 }").is_ok(), "tam N öğe geçerli");
+    }
+
+    #[test]
     fn static_okuma_adres() {
         let m = lower_src("static b[8]
 fn main() { return b }").unwrap();
@@ -1285,7 +1306,7 @@ fn main() { }"), "E0008");
             ("fn main() {\n let h: Header\n}", 2, 9),
         ] {
             let e = hata(src);
-            assert_eq!((e.code, e.span), ("E0052", Some(Span { line, col })), "{src}");
+            assert_eq!((e.code, e.span), ("E0052", Some(Span::new(line, col))), "{src}");
             assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
         }
     }
@@ -1319,8 +1340,8 @@ fn main() { }"), "E0008");
     #[test]
     fn bildirim_e0054() {
         let mut p = parse("fn main() { }").unwrap();
-        let at = Span { line: 3, col: 1 };
-        p.decls.push(ast::Decl { keyword: "struct".into(), contract: "types".into(), form: ast::Form::Int(0, at), span: at });
+        let at = Span::new(3, 1);
+        p.decls.push(ast::Decl { keyword: "struct".into(), contract: "types".into(), form: ast::Form::Int(0, at), public: false, span: at });
         let e = lower(&p, &Config::default()).unwrap_err();
         assert_eq!((e.code, e.span), ("E0054", Some(at)));
         assert!(e.message.contains("struct") && e.message.contains("types"), "kelime ve kontrat anılmalı: {}", e.message);

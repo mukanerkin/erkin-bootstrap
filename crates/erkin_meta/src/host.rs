@@ -616,7 +616,7 @@ mod tests {
     use erkin_syntax::ast::BinOp;
     use crate::vm::Vm;
 
-    const AT: Span = Span { line: 7, col: 3 };
+    const AT: Span = Span::new(7, 3);
 
     fn mc(f: MetaFn, args: Vec<Vec<Inst>>) -> Vec<Inst> {
         let mut v: Vec<Inst> = args.into_iter().flatten().collect();
@@ -668,7 +668,7 @@ mod tests {
         let e = kos(&mut h, &["%"], kotu).unwrap_err();
         assert_eq!(e.code, "E0045", "bilinmeyen işleç E0045 olmalı: {}", e.message);
         assert!(e.message.contains('%') && e.message.contains("deneme"), "mesaj işleci ve kontratı anmalı: {}", e.message);
-        assert_eq!(e.message, diag::meta_unknown_binop("deneme", "%", Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
+        assert_eq!(e.message, diag::meta_unknown_binop("deneme", "%", Span::new(1, 1)).message, "metin kurucudan gelmeli");
     }
 
     #[test]
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(kos(&mut h, &[], mc(MetaFn::ListGet, vec![i(l), i(1)])).unwrap(), 7, "list_get(1) yedi olmalı");
         let e = kos(&mut h, &[], mc(MetaFn::ListGet, vec![i(l), i(2)])).unwrap_err();
         assert_eq!(e.code, "E0045", "aralık dışı indeks E0045 olmalı: {}", e.message);
-        assert_eq!(e.message, diag::meta_list_index("deneme", 2, 2, Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
+        assert_eq!(e.message, diag::meta_list_index("deneme", 2, 2, Span::new(1, 1)).message, "metin kurucudan gelmeli");
     }
 
     #[test]
@@ -877,7 +877,7 @@ mod tests {
         let e = kos(&mut h, &[], mc(MetaFn::Load, vec![i(12), mc(MetaFn::Int, vec![i(64)])])).unwrap_err();
         assert_eq!(e.code, "E0045", "geçersiz genişlik E0045 olmalı: {}", e.message);
         assert!(e.message.contains("12"), "mesaj genişliği anmalı: {}", e.message);
-        assert_eq!(e.message, diag::meta_bad_width("deneme", "load", 12, Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
+        assert_eq!(e.message, diag::meta_bad_width("deneme", "load", 12, Span::new(1, 1)).message, "metin kurucudan gelmeli");
         let e = kos(&mut h, &[], mc(MetaFn::Store, vec![i(7), mc(MetaFn::Int, vec![i(64)]), mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
         assert_eq!(e.code, "E0045", "store'da da geçersiz genişlik E0045 olmalı: {}", e.message);
         let blk = kos(&mut h, &[], mc(MetaFn::Block, vec![])).unwrap();
@@ -927,7 +927,7 @@ mod tests {
         assert_eq!(e.code, "E0050", "int'in işleci yoktur: {}", e.message);
         let e = kos(&mut h, &["yok"], mc(MetaFn::KindCode, vec![s(0)])).unwrap_err();
         assert_eq!(e.code, "E0045", "bilinmeyen tür adı E0045 olmalı: {}", e.message);
-        assert_eq!(e.message, diag::meta_unknown_kind("deneme", "kind_code", "yok", Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
+        assert_eq!(e.message, diag::meta_unknown_kind("deneme", "kind_code", "yok", Span::new(1, 1)).message, "metin kurucudan gelmeli");
     }
 
     /// `m` tablosunun anahtar listesi: sayılar olduğu gibi, adlar metinleriyle.
