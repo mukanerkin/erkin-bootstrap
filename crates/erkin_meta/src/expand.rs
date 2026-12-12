@@ -46,7 +46,7 @@ impl<'c> Expander<'c> {
     fn run(&self, vm: &mut Vm, c: &LoadedContract, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
         // Biçim okunmadan reddedilir: `lower`'sız kontratın kelimesi deyim değildir.
         let Some(lower) = c.lower_hook else {
-            return Err(diag::contract_error(&c.name, "`lower` kancası yok; bu kelime deyim olarak kullanılamaz", Some(at)));
+            return Err(diag::contract_no_lower_hook(&c.name, at));
         };
         let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
         // Meta-VM hataları IR'da konum taşımaz; konumu kelimenin yeri yap.
@@ -65,8 +65,7 @@ impl<'c> Expander<'c> {
     /// Üst seviye biçim: `parse` kancası zorunludur, dönen öğe `Form`'a çevrilir.
     fn run_decl(&self, vm: &mut Vm, c: &LoadedContract, word: &str, at: Span, cur: &mut Cursor) -> Result<Form, Diagnostic> {
         let Some(parse) = c.parse_hook else {
-            let msg = format!("`{word}` üst seviyede kullanıldı ama `{}` kontratının `parse` kancası yok", c.name);
-            return Err(diag::contract_error(&c.name, &msg, Some(at)));
+            return Err(diag::contract_no_parse_hook(&c.name, word, at));
         };
         let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
         let konum = |mut e: Diagnostic| {
