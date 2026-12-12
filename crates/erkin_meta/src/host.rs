@@ -403,6 +403,14 @@ impl MetaHost for Host<'_, '_, '_> {
                 let w = self.string(f, a[1], mem, "dize")?;
                 Ok(self.cursor(f, a[0])?.peek_word(&w) as u64)
             }
+            MetaFn::PeekSymbol => {
+                let w = self.string(f, a[1], mem, "dize")?;
+                Ok(self.cursor(f, a[0])?.peek_symbol(&w) as u64)
+            }
+            MetaFn::SkipNewlines => {
+                self.cursor(f, a[0])?.skip_newlines();
+                Ok(0)
+            }
             MetaFn::Declared => {
                 let n = self.name_arg(f, a[0], mem)?;
                 // İmleç her zaman 1 numaralı tutamaçtır; kontrat onu argüman olarak vermez.
