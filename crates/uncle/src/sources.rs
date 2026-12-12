@@ -18,6 +18,7 @@
 
 use erkin_core::config::Layer;
 use erkin_core::lower::BUILTINS;
+use erkin_meta::contract::LibRef;
 use erkin_syntax::ast::{ConstValue, Expr, FileInfo, Form, Program, Stmt, StaticInit, TypeExpr, UnOp};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::parser::{parse_with_file, FormHost};
@@ -84,8 +85,9 @@ fn is_ident(s: &str) -> bool {
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// `src/` altındaki modüller (alt dizinler dahil), yola göre sıralı. Kökteki `config.erkin`
-/// ve `contracts/` atlanır; `.erkin` dışı dosya ya da adı tanımlayıcı olmayan dosya/dizin E0063.
+/// `src/` altındaki modüller (alt dizinler dahil), yola göre sıralı. Kökteki `config.erkin`,
+/// `contracts/` ve `profiles/` (B2) atlanır; `.erkin` dışı dosya ya da adı tanımlayıcı olmayan
+/// dosya/dizin E0063.
 fn discover(src: &Path) -> Result<Vec<String>, Failure> {
     let mut names = Vec::new();
     walk(src, "", &mut names)?;
@@ -108,7 +110,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Failure> 
         let bad = || (dir.to_path_buf(), diag::unknown_src_entry(&format!("src/{rel}")));
         let top = prefix.is_empty();
         if is_dir {
-            if top && name == "contracts" {
+            if top && (name == "contracts" || name == "profiles") {
                 continue;
             }
             if !is_ident(&name) {
@@ -154,6 +156,10 @@ struct Merger<'a> {
     defs: HashMap<String, Vec<Def>>,
     /// `uses[i]`: i. dosyanın `use` ettiği dosyalar.
     uses: Vec<HashSet<usize>>,
+    /// B2: kontrat genişletmelerinin kelime konumu → o kontratın `libs` dosyaları. Açılan kodun
+    /// kurulmuş düğümleri kelimenin konumunu taşır; o konumdaki ad bu dosyaların `pub` adlarını
+    /// `use` edilmeden görür. Kullanıcının yazdığı kod kendi konumunu taşır, görmez.
+    generated: Vec<(Span, HashSet<usize>)>,
 }
 
 impl Merger<'_> {
@@ -184,6 +190,7 @@ impl Merger<'_> {
     fn global(&self, file: usize, name: &str, span: Span) -> Result<String, Diagnostic> {
         match self.lookup(file, name) {
             Seen::Visible(n) => Ok(n),
+            Seen::NotUsed(m) if self.generated.iter().any(|(s, libs)| *s == span && libs.contains(&m)) => Ok(name.to_string()),
             Seen::NotUsed(m) => Err(diag::name_not_used(name, &self.files[m].module, span)),
             Seen::Private(m) => Err(diag::name_private(name, &self.files[m].module, span)),
             Seen::Unknown => Ok(name.to_string()),
@@ -383,6 +390,10 @@ pub struct Sources {
 /// - Projede bulunmayan `use` yolu `lib` kademelerinde aranır; bulunan dosya ulaşıldığı sırayla
 ///   tablonun sonuna eklenir.
 ///
+/// - B2: `libs`, yüklü kontratların `libs` modülleridir (`(kontrat, başvuru)`): `use` gibi aranır
+///   (proje, sonra kütüphane kademeleri; bulunamazsa E0056, kontrat dosyasının konumuyla) ve
+///   derlemeye girer. `pub` adları yalnız o kontratın açtığı kodda görünür.
+///
 /// Dönen yol tablosunun indeksi `Span.file`'dır. Tek dosyada program olduğu gibi döner
 /// (`files` boş, hiçbir ad değişmez). Teşhis, ait olduğu dosyanın yoluyla döner.
 pub fn load_project_sources(
@@ -391,6 +402,7 @@ pub fn load_project_sources(
     test_file: Option<&Path>,
     lib: &LibPaths,
     host: &dyn FormHost,
+    libs: &[(String, LibRef)],
 ) -> Result<Sources, Failure> {
     let src_dir = root.join("src");
     let modules = discover(&src_dir)?;
@@ -417,6 +429,29 @@ pub fn load_project_sources(
     let mut queue: Vec<usize> = if test_file.is_some() { vec![0] } else { (0..files.len()).collect() };
     // `use` ile ulaşılan modüller (test dosyası hariç).
     let mut reached: HashSet<usize> = HashSet::new();
+    // B2: kontratların `libs` modülleri; `(kontrat, dosya)`.
+    let mut lib_of: Vec<(String, usize)> = Vec::new();
+    for (contract, l) in libs {
+        let m = &l.module;
+        let j = match index.get(m) {
+            Some(&j) => j,
+            None => {
+                let Some(found) = lib.find(m) else {
+                    let mut searched = vec![format!("src/{m}.erkin")];
+                    searched.extend(lib.candidates(m).iter().map(|p| p.display().to_string()));
+                    return Err((l.file.clone(), diag::use_missing_file(m, &searched, l.span)));
+                };
+                files.push(Source { module: m.clone(), path: found, external: true });
+                progs.push(None);
+                uses.push(HashSet::new());
+                index.insert(m.clone(), files.len() - 1);
+                files.len() - 1
+            }
+        };
+        lib_of.push((contract.clone(), j));
+        reached.insert(j);
+        queue.push(j);
+    }
     while let Some(i) = queue.pop() {
         if progs[i].is_some() {
             continue;
@@ -517,7 +552,19 @@ pub fn load_project_sources(
             }
         }
     }
-    let merger = Merger { files: &files, defs, uses };
+    // Açılan kodun konumları: her genişletmenin kelimesi → kontratının `libs` dosyaları.
+    let mut generated: Vec<(Span, HashSet<usize>)> = Vec::new();
+    if !lib_of.is_empty() {
+        for prog in progs.iter().flatten() {
+            for (span, contract) in &prog.expansions {
+                let mods: HashSet<usize> = lib_of.iter().filter(|(c, _)| c == contract).map(|(_, j)| *j).collect();
+                if !mods.is_empty() {
+                    generated.push((*span, mods));
+                }
+            }
+        }
+    }
+    let merger = Merger { files: &files, defs, uses, generated };
 
     // Belirsizlik: dosyanın özel adı, `use` ettiği dosyanın `pub` adıyla aynı.
     for &i in &included {

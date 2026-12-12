@@ -201,11 +201,14 @@ pub enum MetaFn {
     /// B1.5: `bind_jumps(blok, kir, devam)`: bloktaki bağlanmamış `break`'leri `goto kir`,
     /// `continue`'ları `goto devam` yapar (iç içe bloklar dahil); her kancada.
     BindJumps,
+    /// B2: `before_returns(blok, deyim)`: bloktaki (iç içe bloklar dahil, iç `fn` hariç) her
+    /// `return e` → `{ let t = e; deyim; return t }`; her kancada.
+    BeforeReturns,
 }
 
 impl MetaFn {
     /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
-    pub const ALL: [MetaFn; 62] = [
+    pub const ALL: [MetaFn; 63] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -268,6 +271,7 @@ impl MetaFn {
         MetaFn::FileText,
         MetaFn::UsesFile,
         MetaFn::BindJumps,
+        MetaFn::BeforeReturns,
     ];
 
     /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
@@ -335,6 +339,7 @@ impl MetaFn {
             MetaFn::FileText => "file_text",
             MetaFn::UsesFile => "uses_file",
             MetaFn::BindJumps => "bind_jumps",
+            MetaFn::BeforeReturns => "before_returns",
         }
     }
 
@@ -395,7 +400,8 @@ impl MetaFn {
             | MetaFn::Load
             | MetaFn::LetBuf
             | MetaFn::StaticBuf
-            | MetaFn::UsesFile => 2,
+            | MetaFn::UsesFile
+            | MetaFn::BeforeReturns => 2,
             MetaFn::Binary | MetaFn::MapSet | MetaFn::Store | MetaFn::NameText | MetaFn::StaticData | MetaFn::FileText | MetaFn::BindJumps => 3,
         }
     }
@@ -425,7 +431,7 @@ mod tests {
             assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
             assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
         }
-        assert_eq!(MetaFn::ALL.len(), 62, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 işlevi olmalı");
+        assert_eq!(MetaFn::ALL.len(), 63, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 + 1 B2 işlevi olmalı");
     }
 
     #[test]

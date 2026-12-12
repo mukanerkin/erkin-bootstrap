@@ -59,19 +59,35 @@ pub struct ContractFile {
     pub contract: ContractDef,
 }
 
+/// B2: profil dosyası `profile <ad> { contracts [..]  forbid [..] }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileFile {
+    pub name: String,
+    /// Adın konumu.
+    pub name_span: Span,
+    /// Getirilen kontratlar, yazıldığı sırayla.
+    pub contracts: Vec<(String, Span)>,
+    /// Yasaklanan yetenekler.
+    pub forbid: Vec<(String, Span)>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExtendsTarget {
     Name(String),
     Path(String),
 }
 
-/// `contract ad [extends ..] { keywords/uses/parse/lower/fn }`.
+/// `contract ad [extends ..] { keywords/uses/provides/libs/parse/lower/fn }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractDef {
     pub name: String,
     pub extends: Option<(ExtendsTarget, Span)>,
     pub keywords: Vec<(String, Span)>,
     pub uses: Vec<(String, Span)>,
+    /// B2: `provides [heap]`: kontratın sağladığı yetenekler (profilin `forbid`'i bunlara bakar).
+    pub provides: Vec<(String, Span)>,
+    /// B2: `libs [mem]`: açılan kodun dayandığı kütüphane modülleri (`use` yolu biçiminde).
+    pub libs: Vec<(String, Span)>,
     /// `FnDef.name == "parse"`, tek parametre.
     pub parse_hook: Option<FnDef>,
     /// `FnDef.name == "lower"`, tek parametre.

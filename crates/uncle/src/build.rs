@@ -7,9 +7,9 @@ use erkin_core::config::{parse_config, Config, ContractRef, Layer};
 use erkin_core::ir::Module;
 use erkin_core::lower::lower;
 use erkin_syntax::diag::{self, Diagnostic};
-use erkin_meta::contract::ContractSet;
+use erkin_meta::contract::{ContractSet, LibRef};
 use erkin_meta::expand::{Expander, ExpanderFactory};
-use erkin_meta::load::{load_contracts, SearchPaths};
+use erkin_meta::load::{forbidden, load_contracts_from, load_profile, ProfilePaths, SearchPaths};
 use erkin_meta::program::run_program_hooks;
 use erkin_meta::run::{run_program, ProgramIo, RealIo};
 use erkin_meta::vm::Vm;
@@ -103,6 +103,8 @@ pub struct Frontend {
     pub locator: Locator,
     /// `use` çözümleri (bkz. `Sources::modules`).
     pub modules: Vec<(String, PathBuf)>,
+    /// B2: etkin profil (`none` değilse): adı ve seçilen dosya.
+    pub profile: Option<(String, PathBuf)>,
 }
 
 /// Birleşik programın dosyaları ve kontrat genişletmeleri: bir teşhisin `span.file`'ından yolu
@@ -150,17 +152,46 @@ pub fn front_end_full(
 
     let project_src = root.join("src");
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+
+    // B2 profil: kontratları config'inkilerden önce gelir (profil < config < komut); aynı
+    // kontrat iki kez yazılırsa bir kez yüklenir. `none` hiçbir şey getirmez.
+    let profile = match cfg.profile.as_str() {
+        "none" => None,
+        name => {
+            let ppaths = ProfilePaths::from_env(&project_src, exe_dir.as_deref());
+            Some(load_profile(name, &ppaths, cfg.profile_span).map_err(|(p, d)| (p.unwrap_or_else(|| config.clone()), d))?)
+        }
+    };
+    let mut refs: Vec<(ContractRef, Option<PathBuf>)> = Vec::new();
+    if let Some((path, prof)) = &profile {
+        refs.extend(prof.contracts.iter().map(|(n, sp)| (ContractRef::Name(n.clone(), *sp), Some(path.clone()))));
+    }
+    for r in &cfg.contracts {
+        let dup = matches!(r, ContractRef::Name(n, _) if refs.iter().any(|(q, _)| matches!(q, ContractRef::Name(m, _) if m == n)));
+        if !dup {
+            refs.push((r.clone(), None));
+        }
+    }
+
     let paths = SearchPaths::from_env(&project_src, exe_dir.as_deref());
-    let set = load_contracts(&cfg.contracts, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
+    let set = load_contracts_from(&refs, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
         // Komuttan gelen kontrat başvurularının konumu config dosyasını göstermez; konumu sil.
         if overrides.contracts.is_some() && p == config {
             d.span = None;
         }
         (p, d)
     })?;
+    // Yasak yetenekler kontrat kümesi çözüldükten sonra (`uses`/`extends` dahil), kancalardan önce.
+    if let Some((_, prof)) = &profile {
+        if let Some((contract, cap)) = forbidden(&set, &prof.forbid) {
+            return Err((config.clone(), diag::capability_forbidden(&prof.name, &contract, &cap, cfg.profile_span)));
+        }
+    }
     let expander = Expander::new(&set, true).map_err(|d| locate_load_failure(&set, root, d))?;
     let lib = LibPaths::from_env(exe_dir.as_deref());
-    let Sources { program: prog, paths: files, modules } = load_project_sources(root, entry_module, test_file, &lib, &expander)?;
+    let libs: Vec<(String, LibRef)> =
+        set.contracts.iter().flat_map(|c| c.libs.iter().map(|l| (c.name.clone(), l.clone()))).collect();
+    let Sources { program: prog, paths: files, modules } = load_project_sources(root, entry_module, test_file, &lib, &expander, &libs)?;
     let mut locator = Locator { files, info: prog.files.clone(), expansions: Vec::new() };
     // Kancalar config sırasıyla, katman numarasıyla koşar: 0 @metal … 3 @script.
     let layer = hook_layer(&prog, &cfg).map_err(|d| locator.place(d))?;
@@ -176,7 +207,8 @@ pub fn front_end_full(
         .zip(&set.exposed)
         .map(|(c, e)| (ResolvedContract { name: c.name.clone(), chain: c.chain.clone() }, *e))
         .collect();
-    Ok(Frontend { module, contracts, target: cfg.target, locator, modules })
+    let profile = profile.map(|(path, prof)| (prof.name, path));
+    Ok(Frontend { module, contracts, target: cfg.target, locator, modules, profile })
 }
 
 /// Modülü meta-VM'de koşturur (`target = vm`). `Ok(çıkış kodu)` ya da VM teşhisi, dosyasıyla.
@@ -243,6 +275,8 @@ impl Overrides {
         }
         if let Some(p) = &self.profile {
             cfg.profile = p.clone();
+            // Komuttan gelen değerin config'te konumu yoktur.
+            cfg.profile_span = None;
         }
         if let Some(c) = &self.contracts {
             cfg.contracts = c.clone();
@@ -317,6 +351,13 @@ fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
     }
 }
 
+/// `uncle check` çıktısı: etkin profil ve seçilen dosyası (proje dosyası köke göreli).
+fn print_profile(project: &Project, profile: &Option<(String, PathBuf)>) {
+    if let Some((name, p)) = profile {
+        println!("profil {name} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
+    }
+}
+
 /// `uncle check` çıktısı: kütüphaneden gelen ya da kütüphanedekini ezen her modül ve seçilen
 /// dosya (proje dosyası köke göreli, kütüphane dosyası mutlak).
 fn print_modules(project: &Project, modules: &[(String, PathBuf)]) {
@@ -330,6 +371,7 @@ pub fn check(args: &BuildArgs) -> i32 {
     match front_end_project(args) {
         Ok((project, fe)) => {
             println!("sorun yok: {}", project.name);
+            print_profile(&project, &fe.profile);
             print_contracts(&project, &fe.contracts);
             print_modules(&project, &fe.modules);
             0

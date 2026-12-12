@@ -1,12 +1,13 @@
 //! Kontrat yükleme: arama sırası, `extends`/`base` zinciri, `uses` sırası ve kelime tablosu.
 
-use crate::contract::{ContractSet, LoadedContract};
+use crate::contract::{ContractSet, LibRef, LoadedContract};
 use erkin_core::config::ContractRef;
 use erkin_core::lower::{lower_contract, ContractIr, BUILTINS};
 use erkin_syntax::ast::ExtendsTarget;
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::lexer::{lex, Tok};
-use erkin_syntax::parser::{parse_contract, FormHost, NoForms};
+use erkin_syntax::ast::ProfileFile;
+use erkin_syntax::parser::{parse_contract, parse_profile, FormHost, NoForms};
 use erkin_syntax::span::Span;
 use std::ffi::OsString;
 use std::fs;
@@ -91,6 +92,8 @@ struct Chained {
     ir: ContractIr,
     keywords: Vec<(String, Span)>,
     layers: Vec<(String, Span)>,
+    provides: Vec<String>,
+    libs: Vec<LibRef>,
 }
 
 struct Loader<'a> {
@@ -157,17 +160,19 @@ impl Loader<'_> {
         self.root.join("src").join("config.erkin")
     }
 
-    fn load_ref(&mut self, r: &ContractRef) -> Result<(), Err> {
+    /// `origin`: başvurunun yazıldığı dosya (çözülemezse teşhis onu gösterir); `None` config.
+    fn load_ref(&mut self, r: &ContractRef, origin: Option<&Path>) -> Result<(), Err> {
+        let at = origin.map_or_else(|| self.config_path(), Path::to_path_buf);
         let (path, level, expected) = match r {
             ContractRef::Name(n, span) => match self.find(n, 0, None) {
                 Ok((lvl, p)) => (p, Some(lvl), Some(n.as_str())),
-                Err(searched) => return Err((self.config_path(), diag::contract_not_found(n, &searched, *span))),
+                Err(searched) => return Err((at, diag::contract_not_found(n, &searched, *span))),
             },
             ContractRef::Path(p, span) => {
                 let full = self.root.join(p);
                 if !full.is_file() {
                     let searched = [full.display().to_string()];
-                    return Err((self.config_path(), diag::contract_not_found(p, &searched, *span)));
+                    return Err((at, diag::contract_not_found(p, &searched, *span)));
                 }
                 (full, None, None)
             }
@@ -204,6 +209,8 @@ impl Loader<'_> {
             program_hook: c.ir.program_hook,
             keywords: c.keywords.into_iter().map(|(k, _)| k).collect(),
             layers: c.layers,
+            provides: c.provides,
+            libs: c.libs,
         });
         Ok(idx)
     }
@@ -284,10 +291,25 @@ impl Loader<'_> {
         let mut chain = vec![path.to_path_buf()];
         let mut keywords = Vec::new();
         let mut layers = file.layers.clone();
+        let mut provides = Vec::new();
+        let mut libs: Vec<LibRef> = Vec::new();
         if let Some(b) = base {
             chain.extend(b.chain);
             keywords = b.keywords;
             layers.extend(b.layers);
+            provides = b.provides;
+            libs = b.libs;
+        }
+        // `provides` ve `libs` `extends` ile kalıtılır; üstteki halka ekler (tekrarsız).
+        for (p, _) in &def.provides {
+            if !provides.contains(p) {
+                provides.push(p.clone());
+            }
+        }
+        for (m, span) in &def.libs {
+            if !libs.iter().any(|l| l.module == *m) {
+                libs.push(LibRef { module: m.clone(), span: *span, file: path.to_path_buf() });
+            }
         }
         for (kw, span) in &def.keywords {
             if !keywords.iter().any(|(k, _)| k == kw) {
@@ -295,7 +317,7 @@ impl Loader<'_> {
             }
         }
         self.stack.pop();
-        Ok(Chained { name: def.name.clone(), chain, ir, keywords, layers })
+        Ok(Chained { name: def.name.clone(), chain, ir, keywords, layers, provides, libs })
     }
 }
 
@@ -307,11 +329,91 @@ pub fn load_contracts(
     project_root: &Path,
     f: &mut dyn HostFactory,
 ) -> Result<ContractSet, (PathBuf, Diagnostic)> {
+    let refs: Vec<(ContractRef, Option<PathBuf>)> = refs.iter().map(|r| (r.clone(), None)).collect();
+    load_contracts_from(&refs, paths, project_root, f)
+}
+
+/// `load_contracts` gibi; her başvuru yazıldığı dosyayla gelir (`None` config). Profilden gelen
+/// başvurular çözülemezse teşhis profil dosyasını gösterir (B2).
+pub fn load_contracts_from(
+    refs: &[(ContractRef, Option<PathBuf>)],
+    paths: &SearchPaths,
+    project_root: &Path,
+    f: &mut dyn HostFactory,
+) -> Result<ContractSet, (PathBuf, Diagnostic)> {
     let mut l = Loader { paths, root: project_root, f, set: ContractSet::default(), stack: Vec::new() };
-    for r in refs {
-        l.load_ref(r)?;
+    for (r, origin) in refs {
+        l.load_ref(r, origin.as_deref())?;
     }
     Ok(l.set)
+}
+
+/// B2: profil arama kademeleri; kontratlarınkiyle aynı düzen, `contracts` yerine `profiles`.
+#[derive(Debug, Clone)]
+pub struct ProfilePaths {
+    /// `<proje>/src/profiles`
+    pub project_src: PathBuf,
+    /// `$ERKIN_HOME/profiles` (yoksa `~/.erkin/profiles`)
+    pub user: Option<PathBuf>,
+    /// `$UNCLE_PROFILES_DIR` (yoksa `<uncle dizini>/profiles`)
+    pub install: Option<PathBuf>,
+}
+
+impl ProfilePaths {
+    pub fn from_env(project_src: &Path, exe_dir: Option<&Path>) -> ProfilePaths {
+        let var = |k: &str| std::env::var_os(k);
+        ProfilePaths::from_values(project_src, exe_dir, var("ERKIN_HOME"), var("HOME").or_else(|| var("USERPROFILE")), var("UNCLE_PROFILES_DIR"))
+    }
+
+    /// Ortama dokunmayan saf kurucu (bkz. `SearchPaths::from_values`).
+    pub fn from_values(
+        project_src: &Path,
+        exe_dir: Option<&Path>,
+        erkin_home: Option<OsString>,
+        home: Option<OsString>,
+        install: Option<OsString>,
+    ) -> ProfilePaths {
+        let user = match (erkin_home, home) {
+            (Some(h), _) => Some(PathBuf::from(h).join("profiles")),
+            (None, Some(h)) => Some(PathBuf::from(h).join(".erkin").join("profiles")),
+            (None, None) => None,
+        };
+        let install = match install {
+            Some(d) => Some(PathBuf::from(d)),
+            None => exe_dir.map(|d| d.join("profiles")),
+        };
+        ProfilePaths { project_src: project_src.join("profiles"), user, install }
+    }
+}
+
+/// Profili kademelerde arar ve ayrıştırır. Bulunamazsa E0075 (aranan yollar mesajda, konum
+/// `span`: config'teki değer ya da `with` için `None`; yol `None`); sözdizimi ya da ad
+/// uyuşmazlığı E0075, profil dosyasının yoluyla.
+pub fn load_profile(name: &str, paths: &ProfilePaths, span: Option<Span>) -> Result<(PathBuf, ProfileFile), (Option<PathBuf>, Diagnostic)> {
+    let mut searched = Vec::new();
+    let levels = [Some(&paths.project_src), paths.user.as_ref(), paths.install.as_ref()];
+    let found = levels.into_iter().flatten().map(|d| d.join(format!("{name}.erkin"))).find(|p| {
+        searched.push(p.display().to_string());
+        p.is_file()
+    });
+    let Some(path) = found else {
+        return Err((None, diag::profile_not_found(name, &searched, span)));
+    };
+    let fail = |d| (Some(path.clone()), d);
+    let src = fs::read_to_string(&path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
+    let prof = parse_profile(&src).map_err(fail)?;
+    if prof.name != name {
+        return Err(fail(diag::profile_name_mismatch(&format!("{name}.erkin"), name, &prof.name, prof.name_span)));
+    }
+    Ok((path, prof))
+}
+
+/// Profilin `forbid` listesindeki bir yeteneği sağlayan ilk kontrat (yüklenme sırasıyla;
+/// `uses` ile gelenler dahil): `(kontrat, yetenek)`.
+pub fn forbidden(set: &ContractSet, forbid: &[(String, Span)]) -> Option<(String, String)> {
+    set.contracts.iter().find_map(|c| {
+        forbid.iter().find(|(cap, _)| c.provides.contains(cap)).map(|(cap, _)| (c.name.clone(), cap.clone()))
+    })
 }
 
 #[cfg(test)]
@@ -626,6 +728,53 @@ mod tests {
         fs::write(d.kok.join("vendor/foo.erkin"), duz("bar", "bar")).unwrap();
         let r = ContractRef::Path("vendor/foo.erkin".into(), Span::new(1, 1));
         assert_eq!(d.yukle(&[r]).unwrap().contracts[0].name, "bar");
+    }
+
+    #[test]
+    fn provides_ve_libs_kalitilir() {
+        let d = duzen();
+        d.yaz("kurulum", "taban", "contract taban { keywords [t] provides [heap] libs [mem] lower(f) { return f } }");
+        let p = d.yaz("proje", "yeni", "contract yeni extends taban { provides [net, heap] libs [a/b, mem] lower(f) { return base.lower(f) } }");
+        let s = d.yukle(&[ad("yeni")]).unwrap();
+        let c = &s.contracts[0];
+        assert_eq!(c.provides, ["heap", "net"], "yetenekler eklenir, tekrar etmez");
+        let libs: Vec<(&str, &Path)> = c.libs.iter().map(|l| (l.module.as_str(), l.file.as_path())).collect();
+        assert_eq!(libs, [("mem", d.kok.join("kurulum/taban.erkin").as_path()), ("a/b", p.as_path())], "libs eklenir; konum yazan dosyanın");
+        // `uses` ile gelen kontrat da kümede, kendi yetenekleriyle.
+        d.yaz("proje", "k2", "contract k2 { keywords [k2] uses [yeni] lower(f) { return f } }");
+        let s = d.yukle(&[ad("k2")]).unwrap();
+        let forbid = [("net".to_string(), Span::new(1, 1))];
+        assert_eq!(forbidden(&s, &forbid), Some(("yeni".to_string(), "net".to_string())), "zincirdeki yetenek bulunmalı");
+        assert_eq!(forbidden(&s, &[("disk".to_string(), Span::new(1, 1))]), None);
+    }
+
+    #[test]
+    fn profil_kademeleri_ve_yukleme() {
+        let sp = ProfilePaths::from_values(Path::new("/p/src"), Some(Path::new("/bin")), None, Some("/home/u".into()), None);
+        assert_eq!(sp.project_src, Path::new("/p/src/profiles"));
+        assert_eq!(sp.user, Some(PathBuf::from("/home/u/.erkin/profiles")));
+        assert_eq!(sp.install, Some(PathBuf::from("/bin/profiles")));
+        let sp = ProfilePaths::from_values(Path::new("/p/src"), None, Some("/h".into()), None, Some("/k".into()));
+        assert_eq!((sp.user, sp.install), (Some(PathBuf::from("/h/profiles")), Some(PathBuf::from("/k"))), "ERKIN_HOME ve UNCLE_PROFILES_DIR");
+
+        let kok = temp_dir();
+        let paths = ProfilePaths { project_src: kok.join("a"), user: Some(kok.join("b")), install: Some(kok.join("c")) };
+        for k in ["a", "b", "c"] {
+            fs::create_dir_all(kok.join(k)).unwrap();
+        }
+        fs::write(kok.join("c/web.erkin"), "profile web { contracts [while] }").unwrap();
+        fs::write(kok.join("b/web.erkin"), "profile web { forbid [heap] }").unwrap();
+        let (yol, p) = load_profile("web", &paths, None).unwrap();
+        assert_eq!(yol, kok.join("b/web.erkin"), "kullanıcı kademesi kurulumdan önce");
+        assert_eq!(p.forbid.len(), 1);
+        let (yol, e) = load_profile("yok", &paths, Some(Span::new(3, 11))).unwrap_err();
+        assert_eq!((yol, e.code, e.span), (None, "E0075", Some(Span::new(3, 11))));
+        for k in ["a", "b", "c"] {
+            assert!(e.message.contains(&format!("{k}/yok.erkin")), "{k} yolu mesajda olmalı: {}", e.message);
+        }
+        fs::write(kok.join("a/ad.erkin"), "profile baska {}").unwrap();
+        let (yol, e) = load_profile("ad", &paths, None).unwrap_err();
+        assert_eq!((yol, e.code), (Some(kok.join("a/ad.erkin")), "E0075"), "ad ≠ dosya adı E0075");
     }
 
     #[test]

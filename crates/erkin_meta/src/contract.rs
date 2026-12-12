@@ -21,6 +21,18 @@ pub struct LoadedContract {
     pub program_hook: Option<FuncId>,
     pub keywords: Vec<String>,
     pub layers: Vec<(String, Span)>,
+    /// B2: `provides` (zincirle birleşik): kontratın sağladığı yetenekler.
+    pub provides: Vec<String>,
+    /// B2: `libs` (zincirle birleşik): modül yolu ve yazıldığı kontrat dosyasındaki konumu.
+    pub libs: Vec<LibRef>,
+}
+
+/// `libs` listesindeki bir modül: yol, konum ve konumun ait olduğu kontrat dosyası.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibRef {
+    pub module: String,
+    pub span: Span,
+    pub file: PathBuf,
 }
 
 /// Bir derlemede yüklü bütün kontratlar.

@@ -188,6 +188,89 @@ pub fn parse_contract(src: &str, host: &dyn FormHost) -> Result<ContractFile, Di
     p.contract_file()
 }
 
+/// B2: profil dosyasını ayrıştırır: `profile <ad> { contracts [..]  forbid [..] }`. Satır sonları
+/// ve yorumlar serbesttir; listelerde sondaki virgül olabilir. Bilinmeyen anahtar, aynı anahtar
+/// iki kez, listede aynı ad iki kez, ikinci `profile` bloğu ve her biçim bozukluğu E0075.
+pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
+    let toks = lex(src).map_err(|d| diag::profile_syntax(&d.message, d.span.unwrap_or(Span::new(1, 1))))?;
+    let toks: Vec<Token> = toks.into_iter().filter(|t| t.tok != Tok::Newline).collect();
+    let mut i = 0;
+    let bad = |t: &Token, want: &str| diag::profile_syntax(&format!("{want} bekleniyordu, {} bulundu", diag::describe(&t.tok)), t.span);
+    let ident = |t: &Token| match &t.tok {
+        Tok::Ident(w) => Some(w.clone()),
+        _ => None,
+    };
+    if ident(&toks[i]).as_deref() != Some("profile") {
+        return Err(bad(&toks[i], "`profile`"));
+    }
+    i += 1;
+    let Some(name) = ident(&toks[i]) else { return Err(bad(&toks[i], "profil adı")) };
+    let name_span = toks[i].span;
+    i += 1;
+    if toks[i].tok != Tok::LBrace {
+        return Err(bad(&toks[i], "`{`"));
+    }
+    i += 1;
+    let mut prof = ProfileFile { name, name_span, contracts: Vec::new(), forbid: Vec::new() };
+    let mut seen: Vec<String> = Vec::new();
+    loop {
+        let t = &toks[i];
+        match &t.tok {
+            Tok::RBrace => {
+                i += 1;
+                break;
+            }
+            Tok::Ident(key) if key == "contracts" || key == "forbid" => {
+                if seen.contains(key) {
+                    return Err(diag::profile_syntax(&format!("`{key}` iki kez yazılmış"), t.span));
+                }
+                seen.push(key.clone());
+                i += 1;
+                if toks[i].tok != Tok::LBracket {
+                    return Err(bad(&toks[i], "`[`"));
+                }
+                i += 1;
+                let mut list: Vec<(String, Span)> = Vec::new();
+                loop {
+                    let t = &toks[i];
+                    match &t.tok {
+                        Tok::RBracket => {
+                            i += 1;
+                            break;
+                        }
+                        Tok::Ident(w) => {
+                            if list.iter().any(|(x, _)| x == w) {
+                                return Err(diag::profile_syntax(&format!("`{w}` `{key}` listesinde iki kez"), t.span));
+                            }
+                            list.push((w.clone(), t.span));
+                            i += 1;
+                            match &toks[i].tok {
+                                Tok::Comma => i += 1,
+                                Tok::RBracket => {}
+                                _ => return Err(bad(&toks[i], "`,` ya da `]`")),
+                            }
+                        }
+                        _ => return Err(bad(t, "ad ya da `]`")),
+                    }
+                }
+                if key == "contracts" {
+                    prof.contracts = list;
+                } else {
+                    prof.forbid = list;
+                }
+            }
+            Tok::Ident(key) => {
+                return Err(diag::profile_syntax(&format!("bilinmeyen anahtar `{key}` (yalnız `contracts` ve `forbid`)"), t.span));
+            }
+            _ => return Err(bad(t, "`contracts`, `forbid` ya da `}`")),
+        }
+    }
+    if toks[i].tok != Tok::Eof {
+        return Err(diag::profile_syntax("dosyada tek `profile` bloğu olur", toks[i].span));
+    }
+    Ok(prof)
+}
+
 impl<'h> Parser<'h> {
     /// Bütün konumlar (sözcük hataları dahil) `file` dosya kimliğini taşır.
     fn new(src: &str, host: &'h dyn FormHost, mode: Mode, file: u32) -> Result<Parser<'h>, Diagnostic> {
@@ -531,6 +614,8 @@ impl<'h> Parser<'h> {
             extends,
             keywords: Vec::new(),
             uses: Vec::new(),
+            provides: Vec::new(),
+            libs: Vec::new(),
             parse_hook: None,
             lower_hook: None,
             program_hook: None,
@@ -552,6 +637,14 @@ impl<'h> Parser<'h> {
                 Tok::Ident(w) if w == "uses" => {
                     self.bump();
                     def.uses.extend(self.word_list(false)?);
+                }
+                Tok::Ident(w) if w == "provides" => {
+                    self.bump();
+                    def.provides.extend(self.word_list(false)?);
+                }
+                Tok::Ident(w) if w == "libs" => {
+                    self.bump();
+                    def.libs.extend(self.libs_list()?);
                 }
                 Tok::Ident(w) if w == "parse" || w == "lower" || w == "program" => {
                     self.bump();
@@ -581,10 +674,28 @@ impl<'h> Parser<'h> {
                     }
                     def.helpers.push(f);
                 }
-                _ => return Err(self.unexpected("`keywords`, `uses`, `parse`, `lower`, `program` ya da `fn`")),
+                _ => return Err(self.unexpected("`keywords`, `uses`, `provides`, `libs`, `parse`, `lower`, `program` ya da `fn`")),
             }
         }
         Ok(def)
+    }
+
+    /// `libs [a, b/c]`: `use` yolları listesi (dizinli modüller).
+    fn libs_list(&mut self) -> Result<Vec<(String, Span)>, Diagnostic> {
+        self.expect(Tok::LBracket, "`[`")?;
+        let mut out = Vec::new();
+        if *self.peek() != Tok::RBracket {
+            loop {
+                out.push(self.use_path()?);
+                if *self.peek() == Tok::Comma {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(Tok::RBracket, "`]` ya da `,`")?;
+        Ok(out)
     }
 
     /// `[a, b]`: ad listesi.
@@ -2276,5 +2387,45 @@ mod tests {
         assert!(parse("static K: u8 = [1,]").is_ok(), "B1.5: sondaki virgül serbest");
         assert_eq!(parse("static K: u8 = [1,,]").unwrap_err().code, "E0005");
         assert_eq!(parse("static K: u8 =\n").unwrap_err().code, "E0005");
+    }
+
+    #[test]
+    fn kontrat_provides_ve_libs() {
+        let f = kontrat("contract r {\n    keywords [region]\n    provides [heap, net]\n    libs [mem, a/b]\n    lower(f) { return f }\n}").unwrap();
+        let c = &f.contract;
+        assert_eq!(c.provides.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["heap", "net"]);
+        assert_eq!(c.libs.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["mem", "a/b"], "libs dizinli yol alabilmeli");
+        assert_eq!(c.libs[0].1, Span::new(4, 11), "libs öğesinin konumu kendi yeri olmalı");
+        assert!(kontrat("contract r { libs [] lower(f) { return f } }").unwrap().contract.libs.is_empty());
+        assert_eq!(kontrat("contract r { libs [a//b] lower(f) { return f } }").unwrap_err().code, "E0055");
+    }
+
+    #[test]
+    fn profil_ayristirma() {
+        let p = parse_profile("// yorum\nprofile web {\n    contracts [\n        region, types,\n    ]\n    forbid [net] // yorum\n}\n").unwrap();
+        assert_eq!(p.name, "web");
+        assert_eq!(p.name_span, Span::new(2, 9));
+        assert_eq!(p.contracts.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["region", "types"]);
+        assert_eq!(p.forbid, vec![("net".to_string(), Span::new(6, 13))]);
+        let bos = parse_profile("profile a {}").unwrap();
+        assert!(bos.contracts.is_empty() && bos.forbid.is_empty(), "boş profil geçerli");
+        for kotu in [
+            "",
+            "contract a {}",
+            "profile {}",
+            "profile a",
+            "profile a { exclude [x] }",
+            "profile a { contracts x }",
+            "profile a { contracts [a b] }",
+            "profile a { contracts [a, a] }",
+            "profile a { contracts [a] contracts [b] }",
+            "profile a { contracts [\"x.erkin\"] }",
+            "profile a {}\nprofile b {}",
+            "profile a { # }",
+        ] {
+            let e = parse_profile(kotu).unwrap_err();
+            assert_eq!(e.code, "E0075", "`{kotu}` E0075 olmalı: {}", e.message);
+            assert!(e.span.is_some(), "`{kotu}`: sözdizimi hatası konumlu olmalı");
+        }
     }
 }

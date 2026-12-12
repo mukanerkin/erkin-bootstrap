@@ -201,6 +201,8 @@ mod tests {
             program_hook: None,
             keywords: vec!["while".into()],
             layers: vec![],
+            provides: vec![],
+            libs: vec![],
         }
     }
 
@@ -261,6 +263,8 @@ mod tests {
             program_hook: None,
             keywords: vec!["for".into()],
             layers: vec![],
+            provides: vec![],
+            libs: vec![],
         }
     }
 
@@ -407,6 +411,8 @@ mod tests {
             program_hook: Some(1),
             keywords: vec!["kayit".into()],
             layers: vec![],
+            provides: vec![],
+            libs: vec![],
         }
     }
 

@@ -588,6 +588,61 @@ pub(crate) fn bind_node_jumps(host: &mut Host, h: u64, kir: &str, devam: &str) {
     }
 }
 
+/// `before_returns` program kipinde. `h` bir `fn` düğümüyse gövdesine, deyim düğümüyse
+/// kendisine uygulanır; altında yalnız `block` ve `if` gövdelerine inilir (iç `fn`'lere ve
+/// `program` kökünün altındakilere girilmez). Her `return` düğümü yerinde
+/// `block { let t = e; deyim; return t }` olur; tutamacı ve konumu aynı kalır.
+pub(crate) fn before_node_returns(host: &mut Host, f: MetaFn, h: u64, d: u64) -> Result<(), Diagnostic> {
+    if !matches!(host.item(d), Some(Item::Node(n)) if n.kind.is_stmt()) && !matches!(host.item(d), Some(Item::Stmt(_)) | Some(Item::Block(_))) {
+        return Err(host.bad(f.name(), "deyim ya da blok", d));
+    }
+    let Some((n, _)) = host.node(h) else { return Err(host.bad(f.name(), "blok", h)) };
+    match n.kind {
+        Kind::Fn => {
+            let body = n.kids.get(1).copied();
+            if let Some(b) = body {
+                wrap_node_returns(host, b, d)?;
+            }
+            Ok(())
+        }
+        Kind::Program => Ok(()),
+        k if k.is_stmt() => wrap_node_returns(host, h, d),
+        _ => Err(host.bad(f.name(), "blok", h)),
+    }
+}
+
+fn wrap_node_returns(host: &mut Host, h: u64, d: u64) -> Result<(), Diagnostic> {
+    let Some((n, span)) = host.node(h) else { return Ok(()) };
+    let (kind, kids, parent) = (n.kind, n.kids.clone(), n.parent);
+    match kind {
+        Kind::Block => kids.iter().try_for_each(|&k| wrap_node_returns(host, k, d)),
+        // 0. çocuk koşul ifadesidir.
+        Kind::If => kids.iter().skip(1).try_for_each(|&k| wrap_node_returns(host, k, d)),
+        Kind::Return => {
+            let t = host.fresh('v');
+            let mut b = Build { host, fix: span };
+            let mut let_node = Node::new(Kind::Let);
+            let_node.name = Some(t.clone());
+            let let_h = b.with_kids(let_node, kids.clone(), span);
+            let dey = match b.host.item(d).cloned() {
+                Some(Item::Node(_)) => b.clone_node(d),
+                Some(Item::Stmt(st)) => b.stmt(&st)?,
+                Some(Item::Block(v)) => b.block(&v, span)?,
+                _ => return Err(b.host.bad("before_returns", "deyim ya da blok", d)),
+            };
+            let name = b.named(Kind::Name, &t, span);
+            let ret = b.with_kids(Node::new(Kind::Return), vec![name], span);
+            let mut blk = Node::new(Kind::Block);
+            blk.kids = vec![let_h, dey, ret];
+            blk.parent = parent;
+            host.set_node(h, blk, span);
+            host.adopt(&[let_h, dey, ret], h);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `static_buf(ad, n)`: `static ad[n]` düğümü (konumu `replace` ile gelir).
 pub(crate) fn static_node(host: &mut Host, name: String, size: u64) -> u64 {
     let mut n = Node::new(Kind::Static);
@@ -1237,6 +1292,8 @@ mod tests {
             program_hook: program,
             keywords: vec![],
             layers: vec![],
+            provides: vec![],
+            libs: vec![],
         }
     }
     fn set_of(cs: Vec<LoadedContract>, exposed: Vec<bool>) -> ContractSet {
