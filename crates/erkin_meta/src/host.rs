@@ -430,8 +430,37 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         }
     }
 
+    /// `before_returns(blok, deyim)`: bloktaki (iç içe `if` gövdeleri dahil) her `return e`
+    /// `{ let t = e; deyim; return t }` olur (`t` `new_name` gibi `$`'lı bir addır); değer
+    /// deyimden önce hesaplanır. Genişletme kipinde blok kurulmuş deyim listesidir, program
+    /// kipinde düğüm ağacı (orada iç `fn`'lere girilmez). `deyim` bir deyim ya da bloktur.
+    fn before_returns(&mut self, f: MetaFn, h: u64, d: u64) -> Result<(), Diagnostic> {
+        if let Some((Item::Node(_), _)) = self.entry(h) {
+            return program::before_node_returns(self, f, h, d);
+        }
+        let deyim = match self.item(d) {
+            Some(Item::Stmt(st)) => vec![st.clone()],
+            Some(Item::Block(v)) => v.clone(),
+            _ => return Err(self.bad(f.name(), "deyim ya da blok", d)),
+        };
+        let i = self.index(h);
+        let (stmts, was_block) = match i.and_then(|i| self.arena.get_mut(i)) {
+            Some((Item::Block(v), _)) => (std::mem::take(v), true),
+            Some((Item::Stmt(st), _)) => (vec![st.clone()], false),
+            _ => return Err(self.bad(f.name(), "blok", h)),
+        };
+        let out = wrap_returns(stmts, &deyim, &mut || self.fresh('v'));
+        let item = match (was_block, out.len()) {
+            (false, 1) => Item::Stmt(out.into_iter().next().expect("tek deyim")),
+            _ => Item::Block(out),
+        };
+        let slot = i.and_then(|i| self.arena.get_mut(i)).expect("tutamaç yukarıda okundu");
+        slot.0 = item;
+        Ok(())
+    }
+
     /// Program kancasının adları `p` önekiyle genişletmelerinkinden ayrılır.
-    fn fresh(&self, tag: char) -> String {
+    pub(crate) fn fresh(&self, tag: char) -> String {
         let n = self.counter.get();
         self.counter.set(n + 1);
         let pre = if self.layer.is_some() { "p" } else { "" };
@@ -453,6 +482,29 @@ pub(crate) fn user_name(n: &str) -> &str {
     let tail = ad.strip_prefix('p').unwrap_or(ad);
     let fresh = tail.len() > 1 && matches!(tail.as_bytes()[0], b'L' | b'v') && tail[1..].bytes().all(|b| b.is_ascii_digit());
     if fresh { n } else { ad }
+}
+
+/// `before_returns`'ün genişletme kipi: her `return e` → `let t = e`, `deyim`, `return t`
+/// (yerinde üç deyim; `let` iç içe bloklarda da geçerlidir).
+fn wrap_returns(stmts: Vec<Stmt>, deyim: &[Stmt], fresh: &mut dyn FnMut() -> String) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(stmts.len());
+    for st in stmts {
+        match st {
+            Stmt::Return { value, span } => {
+                let t = fresh();
+                out.push(Stmt::Let { name: t.clone(), ty: None, value: Some(value), span });
+                out.extend(deyim.iter().cloned());
+                out.push(Stmt::Return { value: Expr::Name(t, span), span });
+            }
+            Stmt::If { cond, then, els, span } => {
+                let then = wrap_returns(then, deyim, fresh);
+                let els = els.map(|e| wrap_returns(e, deyim, fresh));
+                out.push(Stmt::If { cond, then, els, span });
+            }
+            st => out.push(st),
+        }
+    }
+    out
 }
 
 /// Deyim listesindeki `break`/`continue`'ları (iç içe `if` gövdeleri dahil) etiketlere bağlar.
@@ -714,6 +766,10 @@ impl MetaHost for Host<'_, '_, '_> {
                 let name = self.name_arg(f, a[0], mem)?;
                 Ok(self.alloc(Item::Stmt(Stmt::LetBuf { name, size: a[1], size_const: None, span: at })))
             }
+            MetaFn::BeforeReturns => {
+                self.before_returns(f, a[0], a[1])?;
+                Ok(0)
+            }
             MetaFn::BindJumps => {
                 let kir = self.label_arg(f, a[1], mem)?;
                 let devam = self.label_arg(f, a[2], mem)?;
@@ -866,6 +922,56 @@ mod tests {
         let e = kos(&mut h, &["a", "b"], mc(MetaFn::BindJumps, vec![mc(MetaFn::Int, vec![i(1)]), s(0), s(1)])).unwrap_err();
         assert_eq!(e.code, "E0050", "blok yerine ifade E0050: {}", e.message);
         assert!(e.message.contains("bind_jumps"), "mesaj işlevi anmalı: {}", e.message);
+    }
+
+    #[test]
+    fn before_returns_birim() {
+        // Genişletme kipi: [if c { return 1 } else { x }, return 2] → her return'den önce deyim;
+        // değer önce bir `$`'lı yerele alınır. Dönüş 0.
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let ret = |v| Stmt::Return { value: Expr::Int(v, AT), span: Span::new(v as u32, 1) };
+        let b = h.alloc(Item::Block(vec![
+            Stmt::If { cond: Expr::Name("c".into(), AT), then: vec![ret(1)], els: Some(vec![Stmt::Label { name: "x".into(), span: AT }]), span: AT },
+            ret(2),
+        ]));
+        let r = kos(&mut h, &["iz"], mc(MetaFn::BeforeReturns, vec![i(b), mc(MetaFn::ExprStmt, vec![mc(MetaFn::Call, vec![s(0), mc(MetaFn::List, vec![])])])])).unwrap();
+        assert_eq!(r, 0, "before_returns 0 döner");
+        let Some(Item::Block(v)) = h.item(b).cloned() else { panic!("blok bekleniyordu") };
+        let iz = Stmt::Expr(Expr::Call { name: "iz".into(), args: vec![], span: AT });
+        let sarili = |v: u64, t: &str| {
+            let sp = Span::new(v as u32, 1);
+            vec![
+                Stmt::Let { name: t.to_string(), ty: None, value: Some(Expr::Int(v, AT)), span: sp },
+                iz.clone(),
+                Stmt::Return { value: Expr::Name(t.to_string(), sp), span: sp },
+            ]
+        };
+        let (t1, t2) = match (&v[0], &v[1]) {
+            (Stmt::If { then, .. }, Stmt::Let { name, .. }) => match &then[0] {
+                Stmt::Let { name: n1, .. } => (n1.clone(), name.clone()),
+                x => panic!("let bekleniyordu: {x:?}"),
+            },
+            x => panic!("beklenmeyen biçim: {x:?}"),
+        };
+        assert!(t1.contains('$') && t2.contains('$') && t1 != t2, "üretilen adlar `$`'lı ve farklı olmalı: {t1} {t2}");
+        let mut bek = vec![Stmt::If { cond: Expr::Name("c".into(), AT), then: sarili(1, &t1), els: Some(vec![Stmt::Label { name: "x".into(), span: AT }]), span: AT }];
+        bek.extend(sarili(2, &t2));
+        assert_eq!(v, bek, "her return sarılmalı, öteki deyimler değişmemeli");
+        // Tek deyimlik öğe: `return 3` bloğa dönüşür.
+        let st = h.alloc(Item::Stmt(ret(3)));
+        kos(&mut h, &["iz"], mc(MetaFn::BeforeReturns, vec![i(st), mc(MetaFn::ExprStmt, vec![mc(MetaFn::Call, vec![s(0), mc(MetaFn::List, vec![])])])])).unwrap();
+        assert!(matches!(h.item(st), Some(Item::Block(v)) if v.len() == 3), "tek return üç deyimlik blok olmalı: {:?}", h.item(st));
+        // Return'süz blok değişmez; blok olmayan tutamaç E0050.
+        let d = h.alloc(Item::Block(vec![Stmt::Label { name: "y".into(), span: AT }]));
+        let z = h.alloc(Item::Block(vec![]));
+        kos(&mut h, &[], mc(MetaFn::BeforeReturns, vec![i(d), i(z)])).unwrap();
+        assert!(matches!(h.item(d), Some(Item::Block(v)) if *v == vec![Stmt::Label { name: "y".into(), span: AT }]), "return'süz blok değişmemeli");
+        let e = kos(&mut h, &[], mc(MetaFn::BeforeReturns, vec![mc(MetaFn::Int, vec![i(1)]), i(z)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "blok yerine ifade E0050: {}", e.message);
+        assert!(e.message.contains("before_returns"), "mesaj işlevi anmalı: {}", e.message);
+        let e = kos(&mut h, &[], mc(MetaFn::BeforeReturns, vec![i(d), mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
+        assert_eq!(e.code, "E0050", "deyim yerine ifade E0050: {}", e.message);
     }
 
     #[test]

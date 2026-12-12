@@ -49,7 +49,10 @@ pub enum ContractRef {
 pub struct Config {
     pub layer: Layer,
     pub target: String,
+    /// Profil adı; `none` hiçbir şey getirmez (B2).
     pub profile: String,
+    /// Config'teki `profile` değerinin konumu; satır yoksa ya da değer `with`'ten geldiyse `None`.
+    pub profile_span: Option<Span>,
     pub contracts: Vec<ContractRef>,
 }
 
@@ -59,6 +62,7 @@ impl Default for Config {
             layer: Layer::Metal,
             target: "x86_64-linux-elf".to_string(),
             profile: "none".to_string(),
+            profile_span: None,
             contracts: Vec::new(),
         }
     }
@@ -106,11 +110,13 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
                 }
                 cfg.target = value.to_string();
             }
+            // B2: her tanımlayıcı bir profil adıdır; dosyası uncle'da aranır (bulunamazsa E0075).
             "profile" => {
-                if value != "none" {
+                if !is_ident(value) {
                     return Err(diag::config_bad_value(key, value, val_span));
                 }
                 cfg.profile = value.to_string();
+                cfg.profile_span = Some(val_span);
             }
             "contracts" => {
                 let inner = value
@@ -126,6 +132,12 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
         seen.push(key);
     }
     Ok(cfg)
+}
+
+/// `[A-Za-z_][A-Za-z0-9_]*`
+fn is_ident(word: &str) -> bool {
+    let mut cs = word.chars();
+    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// `a, b, "yol"` listesi. Çıplak ad `[A-Za-z_][A-Za-z0-9_]*`; tırnak içi kaçışsız yoldur.
@@ -160,10 +172,7 @@ fn parse_contract_refs(
                 i += 1;
             }
             let word = inner[start..i].trim();
-            let mut cs = word.chars();
-            let ok = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && cs.all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if !ok {
+            if !is_ident(word) {
                 return Err(bad());
             }
             ContractRef::Name(word.to_string(), span)
@@ -223,8 +232,13 @@ mod tests {
     }
 
     #[test]
-    fn profil_yalniz_none() {
-        assert_eq!(parse_config("profile = rocket").unwrap_err().code, "E0021");
+    fn profil_adi_tanimlayici() {
+        let c = parse_config("layer = sys\nprofile = web").unwrap();
+        assert_eq!(c.profile, "web", "her tanımlayıcı profil adı olabilmeli");
+        assert_eq!(c.profile_span, Some(Span::new(2, 11)), "konum profil değerinin yeri olmalı");
+        assert_eq!(parse_config("profile = 1x").unwrap_err().code, "E0021");
+        assert_eq!(parse_config("profile = a-b").unwrap_err().code, "E0021");
+        assert_eq!(parse_config("").unwrap().profile_span, None, "satır yoksa konum yok");
     }
 
     #[test]

@@ -229,13 +229,18 @@ fn to_ve_as_yeni_bicimde_calisir() {
 fn with_degerleri_denetlenir() {
     let p = proje("with-deger", "sys", "", ARGC_PROG);
     // `target:vm` geçerli bir değerdir (B0 Görev 3; `compile`'da E0070, bkz. `b0.rs`).
-    for (item, neden) in [("target:arm", "arm"), ("profile:rocket", "profil"), ("layer:xyz", "katman")] {
+    // B2: `profile` her tanımlayıcıyı kabul eder; tanımlayıcı olmayan değer E0021 kalır.
+    for (item, neden) in [("target:arm", "arm"), ("profile:1x", "profil"), ("layer:xyz", "katman")] {
         let err = teshis(&uncle(&p, &["compile", "p", "with", item]), neden);
         assert!(err.starts_with("hata[E0021]"), "{neden}: E0021 bekleniyordu: {err}");
         let (k, v) = item.split_once(':').unwrap();
         assert!(err.contains(&format!("`{k}`")) && err.contains(&format!("`{v}`")), "{neden}: anahtar ve değer mesajda: {err}");
         assert!(!err.contains("-->"), "{neden}: komut satırı hatası konumsuz olmalı: {err}");
     }
+    // B2: bulunamayan profil E0075, komut satırından geldiği için konumsuz.
+    let err = teshis(&uncle(&p, &["compile", "p", "with", "profile:rocket"]), "profil yok");
+    assert!(err.starts_with("hata[E0075]") && err.contains("`rocket`"), "bulunamayan profil E0075 olmalı: {err}");
+    assert!(!err.contains("-->"), "komut satırından gelen profil konumsuz olmalı: {err}");
     // Config yorumu ya da satır sonuyla kaçamaz.
     for item in ["target:x86_64-linux-elf//x", "profile:none\nlayer = app"] {
         let err = teshis(&uncle(&p, &["compile", "p", "with", item]), item);

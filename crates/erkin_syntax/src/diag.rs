@@ -543,6 +543,34 @@ pub fn jump_outside_loop(word: &str, span: Span) -> Diagnostic {
     )
 }
 
+// ---- B2: profiller (E0074–E0075) ----
+
+/// Profilin `forbid` listesindeki bir yeteneği sağlayan kontrat projeye girdi (doğrudan, profilden
+/// ya da `uses`/`extends` zinciriyle). Konum config'teki `profile` değeridir; `with` ile
+/// verilmişse konumsuz.
+pub fn capability_forbidden(profile: &str, contract: &str, capability: &str, span: Option<Span>) -> Diagnostic {
+    Diagnostic {
+        code: "E0074",
+        message: format!("`{profile}` profili `{capability}` yeteneğini yasaklıyor ama `{contract}` kontratı onu sağlıyor (`provides [{capability}]`)"),
+        span,
+    }
+}
+
+/// Profil dosyası hiçbir kademede yok.
+pub fn profile_not_found(name: &str, searched: &[String], span: Option<Span>) -> Diagnostic {
+    Diagnostic { code: "E0075", message: format!("profil bulunamadı: `{name}`; aranan yollar: {}", searched.join(", ")), span }
+}
+
+/// Profil dosyasının sözdizimi: `profile <ad> { contracts [..]  forbid [..] }`.
+pub fn profile_syntax(what: &str, span: Span) -> Diagnostic {
+    at("E0075", format!("profil dosyası: {what}; biçim `profile <ad> {{ contracts [..]  forbid [..] }}`"), span)
+}
+
+/// Profil dosyasının adı ile içindeki `profile <ad>` farklı.
+pub fn profile_name_mismatch(file: &str, want: &str, got: &str, span: Span) -> Diagnostic {
+    at("E0075", format!("`{file}` dosyası `{want}` profilini tanımlamalı, `{got}` değil (dosya adı = profil adı)"), span)
+}
+
 // ---- B0: meta-VM'in program kipi (`target = vm`, E0065–E0070) ----
 // `func`: hatanın olduğu fonksiyonun kullanıcıya görünen adı (iç önek gizlenmiş).
 
@@ -720,6 +748,10 @@ mod tests {
     fn her_kurucu_kendi_kodunu_tasir() {
         let s = Span::new(1, 1);
         let kodlar = [
+            (capability_forbidden("p", "k", "heap", None).code, "E0074"),
+            (profile_not_found("p", &[], None).code, "E0075"),
+            (profile_syntax("x", s).code, "E0075"),
+            (profile_name_mismatch("p.erkin", "p", "q", s).code, "E0075"),
             (unexpected_char('#', s).code, "E0001"),
             (unterminated_string(s).code, "E0002"),
             (unknown_escape('q', s).code, "E0003"),
