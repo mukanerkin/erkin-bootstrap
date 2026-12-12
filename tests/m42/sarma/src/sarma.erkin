@@ -1,0 +1,12 @@
+@metal
+
+// Projenin varsayılan girişi: en kısa sarma örneği. Testler bunun yerine `vakalar/`
+// altındaki dosyalardan birini koyar.
+fn main() {
+    let x: u8 = 0
+    x = x - 1                  // 0 − 1 → & 0xFF = 255
+    let y: i8 = 127
+    y = y + 1                  // 128 → −128
+    if y != -128 { return 1 }
+    return x                   // 255
+}

@@ -1,0 +1,12 @@
+@metal
+
+// Projenin varsayılan girişi: `>`'ın işaretli çevirisi ve işaretli bölme. Testler bunun yerine
+// `vakalar/` altındaki dosyalardan birini koyar.
+fn main() {
+    let a: i8 = -1
+    let b: i8 = 1
+    if a > b { return 1 }      // `slt(b, a)`: 1 < −1 yanlış
+    let c: i8 = -7
+    let q = c / 2              // −3
+    return q as u8             // −3 → 0xFD = 253
+}

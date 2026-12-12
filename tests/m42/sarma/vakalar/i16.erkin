@@ -1,0 +1,37 @@
+@metal
+
+// i16 sarma: sonuç `sar(x << 48, 48)` ile işaretle genişletilir.
+// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let ust: i16 = 32767
+    let alt: i16 = -32768
+    let bir: i16 = 1
+    let a: i16 = ust + 1       // 32768 = 0x8000 → −32768 = 0xFFFFFFFFFFFF8000
+    if a as u64 != 0xFFFFFFFFFFFF8000 { return 1 }
+    if a != -32768 { return 2 }
+    let b: i16 = alt - 1       // −32769 → düşük 16 bit 0x7FFF = 32767
+    if b as u64 != 32767 { return 3 }
+    let y: i16 = 16384
+    let c: i16 = y * 2         // 32768 → −32768
+    if c as u64 != 0xFFFFFFFFFFFF8000 { return 4 }
+    let d: i16 = alt * alt     // 2^30 = 0x40000000 → düşük 16 bit 0 → 0
+    if d as u64 != 0 { return 5 }
+    let e: i16 = -alt          // 32768 → −32768
+    if e as u64 != 0xFFFFFFFFFFFF8000 { return 6 }
+    let bes: i16 = 5
+    let f: i16 = -bes          // −5 = 0xFFFFFFFFFFFFFFFB
+    if f as u64 != 0xFFFFFFFFFFFFFFFB { return 7 }
+    let sifir: i16 = 0
+    let g: i16 = ~sifir        // −1 = hepsi 1
+    if g as u64 != 0xFFFFFFFFFFFFFFFF { return 8 }
+    let h: i16 = ~ust          // ~0x7FFF = 0x…FFFF8000 → −32768
+    if h as u64 != 0xFFFFFFFFFFFF8000 { return 9 }
+    let k: i16 = bir << 15     // 0x8000 → −32768
+    if k as u64 != 0xFFFFFFFFFFFF8000 { return 10 }
+    let m4: i16 = 0x4001
+    let m: i16 = m4 << 1       // 0x8002 → −32766 = 0xFFFFFFFFFFFF8002
+    if m as u64 != 0xFFFFFFFFFFFF8002 { return 11 }
+    let n: i16 = alt << 1      // 0x…FFFF0000 → düşük 16 bit 0 → 0
+    if n as u64 != 0 { return 12 }
+    return 0
+}

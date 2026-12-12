@@ -1,0 +1,19 @@
+@metal
+
+// Türsüz `while`/`for` döngüleri ve çağrı: `[while, for]` ile `[types, while, for]` aynı ikiliyi vermeli.
+fn ikiye(n) {
+    return n + n
+}
+
+fn main() {
+    let s = 0
+    for i in 0..10 {
+        s = s + i                              // 0 + 1 + … + 9 = 45
+    }
+    let j = 0
+    while j < 5 {
+        s = s + ikiye(j)                       // 2 · (0 + 1 + 2 + 3 + 4) = 20
+        j = j + 1
+    }
+    return s                                   // 45 + 20 = 65
+}

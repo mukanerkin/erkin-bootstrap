@@ -1,0 +1,29 @@
+@metal
+
+// i8 `/ %` → `sdiv`/`srem`: bölüm sıfıra doğru kesilir, kalan bölünenin işaretini alır.
+// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+fn main() {
+    let a: i8 = -7
+    let iki: i8 = 2
+    let eksi2: i8 = -2
+    let y: i8 = 7
+    let q1 = a / iki           // −7 / 2 = −3,5 → −3
+    if q1 != -3 { return 1 }
+    if q1 as u64 != 0xFFFFFFFFFFFFFFFD { return 2 }   // −3 kanonik (işaretle genişlemiş)
+    let r1 = a % iki           // −7 − (−3 · 2) = −1
+    if r1 != -1 { return 3 }
+    let q2 = y / eksi2         // 7 / −2 = −3
+    if q2 != -3 { return 4 }
+    let r2 = y % eksi2         // 7 − (−3 · −2) = 1
+    if r2 != 1 { return 5 }
+    let q3 = a / eksi2         // −7 / −2 = 3
+    if q3 != 3 { return 6 }
+    let r3 = a % eksi2         // −7 − (3 · −2) = −1
+    if r3 != -1 { return 7 }
+    let alt: i8 = -128
+    let q4 = alt / iki         // −64
+    if q4 != -64 { return 8 }
+    let q5 = a / 2             // literal i8 olur: −3
+    if q5 != -3 { return 9 }
+    return 0
+}
