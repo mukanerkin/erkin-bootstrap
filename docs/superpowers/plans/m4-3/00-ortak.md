@@ -119,8 +119,8 @@ Tür adları mesajlarda yazıldığı gibi görünür: `*u8`, `[u32; 64]`, `*[u8
 
 | # | Dosya | Konu | Alan | Bağlı | Dalga |
 |---|---|---|---|---|---|
-| 1 | [gorev-01.md](gorev-01.md) | Rust ayrıştırma ekleri + kontrata yapı/dizi/işaretçi | `erkin_syntax/parser.rs`, `erkin_core/ir.rs`, `erkin_meta/host.rs`; `contracts/types.erkin`; `crates/uncle/tests/m43_temel.rs`, `tests/m43/temel/` | — | ✅ dalda |
-| 2 | [gorev-02.md](gorev-02.md) | kör test takımı, SHA-256 ve `IndexHeader` dahil | `crates/uncle/tests/m43.rs`, `tests/m43/` (temel/ hariç) | — | ✅ dalda |
-| 3 | [gorev-03.md](gorev-03.md) | takımı geçirmek, ölçüm, `docs/spec.md` | Görev 1'in oturumu | 1, 2 | ✅ dalda (inceleme bekliyor) |
+| 1 | [gorev-01.md](gorev-01.md) | Rust ayrıştırma ekleri + kontrata yapı/dizi/işaretçi | `erkin_syntax/parser.rs`, `erkin_core/ir.rs`, `erkin_meta/host.rs`; `contracts/types.erkin`; `crates/uncle/tests/m43_temel.rs`, `tests/m43/temel/` | — | ✅ ana dalda |
+| 2 | [gorev-02.md](gorev-02.md) | kör test takımı, SHA-256 ve `IndexHeader` dahil | `crates/uncle/tests/m43.rs`, `tests/m43/` (temel/ hariç) | — | ✅ ana dalda |
+| 3 | [gorev-03.md](gorev-03.md) | takımı geçirmek, ölçüm, `docs/spec.md` | Görev 1'in oturumu | 1, 2 | ✅ M4 tamam |
 
 M4-2'deki düzen: Görev 2 kontratı görmeden yalnız bu sözleşmeden yazar; birleşik dal Görev 1'in oturumuna verilir; `main`'e her şey yeşilken girer.
