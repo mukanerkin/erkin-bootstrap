@@ -251,3 +251,32 @@ M4 büyük; üç alt aşamaya bölünür, her biri kendi dalgalarıyla:
   (§5 tablosunun anlamını koruyarak).
 - `types` kontratının iç düzeni (yardımcı fonksiyonlar, tabloların tutuluşu).
 - Teşhis metinlerinin kelimesi kelimesine hali.
+
+## 12. Ara aşama M4-1b: kontrat yazmayı kolaylaştırmak (2026-12-11)
+
+M4-1'in uçtan uca görevinde kontratlar gerçekten Erkin ile yazıldı ve meta
+API'nin büyük `types` kontratını gereksiz zorlaştıracak eksikleri görüldü.
+M4-2'den önce şunlar eklenir:
+
+- **`&&` ve `||` çekirdeğe girer (kullanıcı kararı, 2026-12-11; M2'deki
+  "çekirdekte yok" kararını bu iki işleç için değiştirir).** Kısa devreli:
+  sol taraf sonucu belirlerse sağ taraf hesaplanmaz. Sonuç 0 ya da 1.
+  Öncelik: `||` en düşük, `&&` ondan bir yüksek, ikisi de karşılaştırmanın
+  altında. Kontrat kodunda da geçerlidir. `!` çekirdek dışında kalır
+  (`x == 0` yazılır). Elenen: çekirdek yalnız okur, kontrat anlamlandırır —
+  program kancası kontratları kontrat kodunun içinde çalışmadığı için
+  `types` kontratını yazarken işe yaramazdı.
+- **Meta API (mühendis önerisi):** düğüm türünü ve işlecini sayı olarak
+  okuyan `kind(h)`/`op(h)` (ve okunabilirlik için `kind_code("ad")`/
+  `op_code("+")`), tablonun anahtarlarını ekleme sırasıyla veren
+  `map_keys(m)`, üst düğümü veren `parent(h)`.
+- **Teşhis temizliği:** kontrat hatalarının ayrıntı metinleri `erkin_meta`
+  ve `erkin_core` içinden `diag.rs`'teki adlı kuruculara taşınır (CLAUDE.md
+  kuralı). Kodlar değişmez.
+- **Hız ölçümü:** meta-VM'in saniyedeki adım sayısını ölçen, isteğe bağlı
+  koşan tekrarlanabilir bir sınama.
+
+Bu aşamada **olmayanlar:** dize birleştirme ile ad türetme (`new_name`
+yetiyor; M4-2'de gerçek ihtiyaç görülürse), yalnız `parse` kancalı kontrat
+(boş `lower` yazmak yetiyor), `replace`'in yeni tutamaç döndürmesi (`h` zaten
+yeni düğümü gösterir; belgede yazılı).
