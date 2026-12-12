@@ -4,6 +4,8 @@
 
 ## 8. Yol haritası
 
+> 2026-12-12 (kullanıcı kararı): Thomas'a hazırlık için yeni bir M5 eklendi; optimizasyon M6'ya, arm64 M7'ye kaydı.
+
 Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 
 | Aşama | Kapsam | Bitti sayılır, eğer |
@@ -13,8 +15,9 @@ Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
 | **M2 — Çekirdek tamam** | §5 tablosunun tamamı, teşhisler (satır/sütun), `uncle check` | Fibonacci, faktöriyel, `cat` çekirdekle yazılır ve testleri geçer; her ret adıyla teşhis verir |
 | **M3 — Kontrat motoru** | Meta-VM, meta API, genel biçim ayrıştırma, `config.contracts`, kontrat arama | `while` ve `for` kontrat olarak yazılır ve çalışır; config'te yoksa adıyla reddedilir; kullanılmayan kontrat ikiliye bayt eklemez |
 | **M4 — Türler kontrat olarak** | Tür işareti kancası; `u8…u64`, `i8…i64`, `struct`, dizi kontratları | Türlü bir program türsüz çekirdeğe iner; tür hatası kontratın teşhisiyle reddedilir |
-| **M5 — Optimizasyon + profil** | IR→IR kancası, profil dosyaları, örnek `constfold` ve `strength` kontratları | Aynı program `profile = none` ile ve hız profiliyle derlenir; çıktı aynı, ikincisi ölçülebilir hızlı |
-| **M6 — İkinci hedef** | arm64 (QEMU ile test); hedefin kontrata açılması kararı | Test takımı iki mimaride geçer |
+| **M5 — Thomas hazırlığı** | Çok dosyalı projeler (`use`, `pub`), ilk değerli `static` ([m5-thomas-hazirlik.md](../m5-thomas-hazirlik.md)) | Üç dosyalı proje ve üç dosyaya bölünmüş SHA-256 çalışır; görünürlük hataları dosya yoluyla reddedilir |
+| **M6 — Optimizasyon + profil** | IR→IR kancası, profil dosyaları, örnek `constfold` ve `strength` kontratları | Aynı program `profile = none` ile ve hız profiliyle derlenir; çıktı aynı, ikincisi ölçülebilir hızlı |
+| **M7 — İkinci hedef** | arm64 (QEMU ile test); hedefin kontrata açılması kararı | Test takımı iki mimaride geçer |
 | Sonra | `class`/`interface` kontratları, heap kontratı, `uncle doc`, `@script` yorumlama, `.e`, Windows/PE, self-host | — |
 
 ## 9. Test stratejisi
