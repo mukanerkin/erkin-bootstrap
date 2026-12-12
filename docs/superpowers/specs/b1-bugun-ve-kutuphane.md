@@ -1,6 +1,10 @@
 # Basamak 1 — Bugünkü Erkin, dizinli modüller ve küçük kütüphane — tasarım
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12)
+Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **Basamak 1 tamam** (2026-12-12, `a9d77e0`)
+
+> **Durum.** 21 kitap projesi ve CHIP-8 `tests/kitap/` altında; ~100 örnek çalıştırma iki hedefte başvuru
+> çıktısıyla bayt bayt aynı. Dizinli `use` ve `lib/` kütüphanesi gerçek kullanımda sınandı. Ayrıntı ve
+> bulgular: plan `b1/00-ortak.md` dalga notları.
 
 Üst belgeler: [uncle-design/](uncle-design/README.md) (§8.1 yetenek merdiveni),
 [envanter-kitap-projeleri.md](envanter-kitap-projeleri.md), [b0-guvenlik-agi.md](b0-guvenlik-agi.md),

@@ -96,8 +96,10 @@ Kitap portları (Görev 3–5) kütüphanede olmayan bir yardımcıya ihtiyaç d
 |---|---|---|---|---|---|---|
 | 1 | [gorev-01.md](gorev-01.md) | Dizinli modüller, kütüphane araması, kitap örnek koşucusu | `erkin_syntax/parser.rs` (`use` yolu), `uncle/src/{sources,build,main}.rs`, `crates/uncle/tests/{b1_moduller,kitap}.rs`, `b0.rs` (tests/kitap'ı kitap koşucusuna bırakma), `docs/spec.md` (modüller) | — | 1 | ✅ `7f57f4b` |
 | 2 | [gorev-02.md](gorev-02.md) | `lib/`: text, io, args, rand, time | `lib/*.erkin`, `lib/README.md`, `crates/uncle/tests/b1_lib.rs` | — | 1 | ✅ `408aa66` |
-| 3 | [gorev-03.md](gorev-03.md) | Kitap portları: üst düzey diller (13 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | — |
-| 4 | [gorev-04.md](gorev-04.md) | Kitap portları: assembly kitapları (8 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | — |
-| 5 | [gorev-05.md](gorev-05.md) | CHIP-8 capstone | `tests/kitap/zig_chip8/` | 1, 2 | 2 | — |
+| 3 | [gorev-03.md](gorev-03.md) | Kitap portları: üst düzey diller (13 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | ✅ `c204fad` |
+| 4 | [gorev-04.md](gorev-04.md) | Kitap portları: assembly kitapları (8 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | ✅ `38cc2d2` |
+| 5 | [gorev-05.md](gorev-05.md) | CHIP-8 capstone | `tests/kitap/zig_chip8/` | 1, 2 | 2 | ✅ `b2c445c` |
 
 **Dalga 1 notu (birleştirme `2dca8e1`):** 895 test, 5 stres turu yeşil; 38 projenin ikilisi bayt bayt aynı. `uncle new` tanımlayıcı olmayan adı E0032 ile reddeder; kitap dizinleri alt çizgili. Kütüphane testleri birleştirmeden sonra kopyalama yerine `UNCLE_LIB_DIR` ile gerçek `use` aramasından geçer. Görev 2'nin "Erkin'in zorlandığı yerler" notu (sonraki basamaklara girdi): `break`/`continue` yok, karakter sabiti yok (`':'` yerine `58`), ad alanı yok (önekli adlar; `use io` yapan program kendi `print`'ini tanımlayamaz), birden fazla değer döndürülemez (`out: *u64` deseni).
+
+**Dalga 2 notu (birleştirme `a9d77e0`):** 21 proje + CHIP-8, ~100 örnek, iki hedefte başvuru çıktısıyla bayt bayt aynı; 896 test, 5 stres turu yeşil; 38 eski projenin ikilisi aynı. Birleştirmede kitap projelerinin `uncle test` testleri (`c_aralik`, `zig_chip8`) koşucuya bağlandı (`kitap_projelerinin_uncle_testleri`). Dört oturumun ortak "zorluk" bulguları: `break`/`continue`, karakter sabiti, ad alanı, sabit/enum/`switch`, çok satırlı ilk değer listesi, yapı kopyalama/döndürme, derleme anı hesabı. `lib/`'e aday yardımcılar: rune sayan hizalama, UTF-8, `fgets` gibi parçalayan okuyucu, `0x`/`0b` ayrıştırma, dolgulu/büyük harfli hex, sağa yaslı sayı, hex döküm, taşmalı toplama.
