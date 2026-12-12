@@ -60,8 +60,11 @@ değildir, **bir hedeftir**: `target = vm`.
     aynı anahtarın iki kez verilmesi, `and`/`,` eksikliği ya da fazlalığı CLI hatası (sessizce geçmez).
   - Çok parçalı değer çift tırnakla gruplanır: `args:"input:girdi.txt, repeat:5"`, `contracts:"while, for"`.
     Kabuk tırnağı kaldırır, uncle değeri **virgüllerden** böler, öğelerin baş/son boşluğunu kırpar (öğe içinde
-    boşluk olabilir; virgül olamaz — bilinen sınır). Boş öğe hata; `args:""` argümansız. `&` kullanılmaz:
-    kabukta komut ayırıcıdır.
+    boşluk olabilir). Virgül ya da baş/son boşluk içeren değer `{{ … }}` içinde yazılır ve olduğu gibi kalır
+    (kullanıcı kararı): `args:"title:{{Merhaba, dünya}}, repeat:5"` → `title:Merhaba, dünya`, `repeat:5`.
+    Kapanmamış `{{` ya da tek başına `}}` hata; grup içinde `}}` yazılamaz (bilinen sınır). Değer tırnak içinde
+    yazılır (tırnaksız `{…,…}`'yi bash açar). Boş öğe hata; `args:""` argümansız. `&` kullanılmaz: kabukta
+    komut ayırıcıdır.
   - **İsimli program argümanları (kullanıcı kararı):** `args` öğeleri `ad:değer` biçiminde verilir, böylece
     program değeri sıraya göre değil adına göre bulur. uncle öğeleri **olduğu gibi**, her biri bir argv girdisi
     olarak geçirir (`argv(1)` = `input:girdi.txt`); adla arama programın işidir ve Basamak 1'in Erkin

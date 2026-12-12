@@ -9,7 +9,7 @@
   - `to:`/`as:` tek token (`to:out`); değer boşsa ya da iki kez verilirse hata. `check`'te `to:`/`as:` hata (bugünkü gibi).
   - `with`'ten sonra öğeler `and` kelimesi ya da `,` ile ayrılır (`target:vm,` gibi token sonundaki virgül de ayırıcıdır). İlk öğeden önce ya da son öğeden sonra ayırıcı, art arda iki öğe arasında ayırıcı eksikliği hata.
   - Anahtarlar: `layer`, `target`, `profile`, `contracts`, `args`. Bilinmeyen anahtar ya da tekrar: hata (mevcut E0021 kurucusu ya da CLI hata metni; yeni teşhis kodu gerekmez, gerekiyorsa ana oturuma sor). Bu görevde değer denetimi bugünküyle aynı: `layer` geçerli katman; `target`/`profile` config'in kabul ettiği değerler (`vm` Görev 3'te eklenir; bu görevde `target:vm` bugünkü gibi E0021); `contracts:"a b"` config'teki listenin yerine geçer (`profil < config < komut`); boş `contracts:""` boş liste.
-  - Çok parçalı değer kabuğun tırnağıyla tek token gelir; uncle **virgüllerden** böler, öğelerin baş/son boşluğunu kırpar (`args:"input:girdi.txt, repeat:5"` → iki öğe; `contracts:"while, for"`). Boş öğe hata; `args:""` argümansız. Öğe içinde virgül olamaz (bilinen sınır).
+  - Çok parçalı değer kabuğun tırnağıyla tek token gelir; uncle **virgüllerden** böler, öğelerin baş/son boşluğunu kırpar (`args:"input:girdi.txt, repeat:5"` → iki öğe; `contracts:"while, for"`). Boş öğe hata; `args:""` argümansız. Virgül ya da baş/son boşluk gereken değer `{{ … }}` içinde yazılır, içerik olduğu gibi kalır, süslüler atılır (`args:"title:{{Merhaba, dünya}}, repeat:5"`); kapanmamış `{{` ya da tek `}}` hata; grup içinde `}}` yazılamaz (bilinen sınır). Aynı kural `contracts` ve `// argumanlar:` için.
   - `args` öğeleri programa **olduğu gibi**, her biri bir argv girdisi olarak geçer (`argv(1)` = `input:girdi.txt`); uncle adları çözmez. İsimsiz öğe de olur.
   - `args` yalnız `run`'da; `argv(0)` ikilinin yolu (bugünkü gibi), ardından `args` sırayla. `compile`/`check`'te `args` hata.
   - **Eski biçim kaldırılır:** `to out`, `as ad`, `with -layer:sys` artık hata ve ipucu verir (ör. *"`to:out` biçimini kullan"*). Bütün mevcut testler ve belgeler yeni biçime çevrilir; yardım metni güncellenir.
@@ -29,6 +29,7 @@
 #[test] fn bilinmeyen_ve_tekrar_anahtar() // `with targt:vm` ve iki `layer:` → hata, anahtar mesajda
 #[test] fn run_argumanlari_gecer()        // `uncle run p with args:"input:x, bc"` → program argc 3, argv(1) "input:x", argv(2) "bc" (çıkış koduyla doğrula)
 #[test] fn run_bos_arguman_listesi()      // `uncle run p with args:""` → argc 1
+#[test] fn suslu_grup()                  // `args:"t:{{a, b}}, r:5"` → [`t:a, b`, `r:5`]; `{{ x }}` baş/son boşluğu korur; kapanmamış `{{` ve tek `}}` hata
 #[test] fn contracts_ezilir()             // config `contracts = [while]`, `with contracts:""` (ve `contracts:"while, for"` geçer) → `while` kullanan program E0006 ile reddedilir
 #[test] fn compile_args_reddedilir()     // `uncle compile p with args:"a"` → hata, çıkış 2
 #[test] fn test_argumanlar_basligi()      // `// argumanlar: x yz` + beklenen-cikis argc → geçer
