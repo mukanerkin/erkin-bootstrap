@@ -21,7 +21,7 @@ pub enum Item {
     Label(String),
     List(Vec<u64>),
     /// `meta.map()` tablosu.
-    Map(HashMap<MapKey, u64>),
+    Map(Table),
     /// `meta.parse_type` ile okunan tür ifadesi.
     Type(TypeExpr),
     /// `program` kancasının düğüm ağacındaki bir düğüm (`crate::program`).
@@ -33,6 +33,31 @@ pub enum Item {
 pub enum MapKey {
     Int(u64),
     Text(String),
+}
+
+/// `meta.map()` tablosu. Anahtarlar ayrıca ekleme sırasıyla tutulur: `map_keys` bu
+/// sırayla döner, böylece `HashMap` gezinme sırası hiçbir çıktıya sızmaz.
+#[derive(Debug, Clone, Default)]
+pub struct Table {
+    values: HashMap<MapKey, u64>,
+    order: Vec<MapKey>,
+}
+
+impl Table {
+    fn get(&self, k: &MapKey) -> Option<u64> {
+        self.values.get(k).copied()
+    }
+
+    fn has(&self, k: &MapKey) -> bool {
+        self.values.contains_key(k)
+    }
+
+    /// Var olan anahtara yazmak sırayı değiştirmez.
+    fn set(&mut self, k: MapKey, v: u64) {
+        if self.values.insert(k.clone(), v).is_none() {
+            self.order.push(k);
+        }
+    }
 }
 
 /// Tutamaçlar bu bitle etiketlenir; VM belleği bu büyüklüğe ulaşamadığı için bir dize
@@ -308,7 +333,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         }
     }
 
-    fn map_mut(&mut self, f: MetaFn, h: u64) -> Result<&mut HashMap<MapKey, u64>, Diagnostic> {
+    fn map_mut(&mut self, f: MetaFn, h: u64) -> Result<&mut Table, Diagnostic> {
         let err = self.bad(f.name(), "tablo", h);
         match self.index(h).and_then(|i| self.arena.get_mut(i)) {
             Some((Item::Map(m), _)) => Ok(m),
@@ -470,20 +495,34 @@ impl MetaHost for Host<'_, '_, '_> {
                 let span = self.entry(a[0]).map(|(_, s)| *s).unwrap_or(at);
                 Err(diag::contract_error(self.contract, &msg, Some(span)))
             }
-            MetaFn::Map => Ok(self.alloc(Item::Map(HashMap::new()))),
+            MetaFn::Map => Ok(self.alloc(Item::Map(Table::default()))),
             MetaFn::MapGet => {
                 let k = self.map_key(f, a[1])?;
-                Ok(self.map_mut(f, a[0])?.get(&k).copied().unwrap_or(0))
+                Ok(self.map_mut(f, a[0])?.get(&k).unwrap_or(0))
             }
             MetaFn::MapSet => {
                 let k = self.map_key(f, a[1])?;
-                self.map_mut(f, a[0])?.insert(k, a[2]);
+                self.map_mut(f, a[0])?.set(k, a[2]);
                 Ok(0)
             }
             MetaFn::MapHas => {
                 let k = self.map_key(f, a[1])?;
-                Ok(self.map_mut(f, a[0])?.contains_key(&k) as u64)
+                Ok(self.map_mut(f, a[0])?.has(&k) as u64)
             }
+            // Ekleme sırasıyla: sayı anahtarı sayı olarak, metin anahtarı `Name` tutamacı olarak.
+            MetaFn::MapKeys => {
+                let keys = self.map_mut(f, a[0])?.order.clone();
+                let mut v = Vec::with_capacity(keys.len());
+                for k in keys {
+                    v.push(match k {
+                        MapKey::Int(x) => x,
+                        MapKey::Text(n) => self.alloc(Item::Name(n, at)),
+                    });
+                }
+                Ok(self.alloc(Item::List(v)))
+            }
+            // Sayı kodları iki modda da çalışır.
+            MetaFn::Kind | MetaFn::KindCode | MetaFn::Op | MetaFn::OpCode => program::code_call(self, f, a, mem),
             MetaFn::Load => {
                 let w = self.width(f, a[0])?;
                 let addr = self.expr(f, a[1])?;
@@ -504,7 +543,8 @@ impl MetaHost for Host<'_, '_, '_> {
             | MetaFn::TypeOf
             | MetaFn::SetType
             | MetaFn::Replace
-            | MetaFn::Layer => match self.layer {
+            | MetaFn::Layer
+            | MetaFn::Parent => match self.layer {
                 Some(_) => program::node_call(self, f, a, mem),
                 None => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
             },
@@ -800,6 +840,7 @@ mod tests {
         let yasak = [
             MetaFn::Is, MetaFn::ChildCount, MetaFn::Child, MetaFn::IntValue, MetaFn::NameEq,
             MetaFn::OpEq, MetaFn::TypeOf, MetaFn::SetType, MetaFn::Replace, MetaFn::Layer,
+            MetaFn::Parent,
         ];
         for f in yasak {
             let args = (0..f.arity()).map(|_| i(0)).collect();
@@ -807,6 +848,91 @@ mod tests {
             assert_eq!(e.code, "E0045", "`{}` genişletmede E0045 olmalı", f.name());
             assert!(e.message.contains(f.name()) && e.message.contains("program"), "mesaj işlevi anmalı: {}", e.message);
         }
+    }
+
+
+    // ---- M4-1b: kind, op, map_keys genişletmede ----
+
+    #[test]
+    fn kurulan_ogenin_turu_genislemede() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::Kind, vec![mc(MetaFn::Int, vec![i(5)])])).unwrap(), 18, "int 18 olmalı");
+        assert_eq!(kos(&mut h, &["x"], mc(MetaFn::Kind, vec![mc(MetaFn::Name, vec![s(0)])])).unwrap(), 20, "name 20 olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::Kind, vec![mc(MetaFn::Block, vec![])])).unwrap(), 6, "block 6 olmalı");
+        assert_eq!(kos(&mut h, &[], mc(MetaFn::Kind, vec![i(0)])).unwrap(), 0, "kind(0) 0 olmalı");
+        assert_eq!(kos(&mut h, &["binary"], mc(MetaFn::KindCode, vec![s(0)])).unwrap(), 24, "kind_code genişletmede de çalışmalı");
+        let ikili = mc(MetaFn::Binary, vec![s(0), mc(MetaFn::Int, vec![i(1)]), mc(MetaFn::Int, vec![i(2)])]);
+        assert_eq!(kos(&mut h, &["<"], mc(MetaFn::Op, vec![ikili])).unwrap(), 11, "`<` 11 olmalı");
+        assert_eq!(kos(&mut h, &["%"], mc(MetaFn::OpCode, vec![s(0)])).unwrap(), 16, "`%` 16 olmalı");
+        let e = kos(&mut h, &[], mc(MetaFn::Kind, vec![mc(MetaFn::Map, vec![])])).unwrap_err();
+        assert_eq!(e.code, "E0050", "tablonun türü yoktur: {}", e.message);
+        let e = kos(&mut h, &[], mc(MetaFn::Op, vec![mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
+        assert_eq!(e.code, "E0050", "int'in işleci yoktur: {}", e.message);
+        let e = kos(&mut h, &["yok"], mc(MetaFn::KindCode, vec![s(0)])).unwrap_err();
+        assert_eq!(e.code, "E0045", "bilinmeyen tür adı E0045 olmalı: {}", e.message);
+    }
+
+    /// `m` tablosunun anahtar listesi: sayılar olduğu gibi, adlar metinleriyle.
+    fn anahtarlar(h: &mut Host, m: u64) -> Vec<String> {
+        let l = kos(h, &[], mc(MetaFn::MapKeys, vec![i(m)])).unwrap();
+        let n = kos(h, &[], mc(MetaFn::ListLen, vec![i(l)])).unwrap();
+        (0..n)
+            .map(|k| {
+                let x = kos(h, &[], mc(MetaFn::ListGet, vec![i(l), i(k)])).unwrap();
+                match h.item(x) {
+                    _ if x & TAG == 0 => x.to_string(),
+                    Some(Item::Name(ad, _)) => ad.clone(),
+                    o => panic!("metin anahtarı Name tutamacı olmalı: {o:?}"),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn map_keys_ekleme_sirasi() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let m = kos(&mut h, &[], mc(MetaFn::Map, vec![])).unwrap();
+        for (ad, v) in [("c", 1), ("a", 2)] {
+            kos(&mut h, &[ad], mc(MetaFn::MapSet, vec![i(m), mc(MetaFn::Name, vec![s(0)]), i(v)])).unwrap();
+        }
+        kos(&mut h, &[], mc(MetaFn::MapSet, vec![i(m), i(7), i(3)])).unwrap();
+        kos(&mut h, &["b"], mc(MetaFn::MapSet, vec![i(m), mc(MetaFn::Name, vec![s(0)]), i(4)])).unwrap();
+        // Var olan anahtara yeniden yazmak sırayı değiştirmez.
+        kos(&mut h, &["a"], mc(MetaFn::MapSet, vec![i(m), mc(MetaFn::Name, vec![s(0)]), i(5)])).unwrap();
+        assert_eq!(anahtarlar(&mut h, m), vec!["c", "a", "7", "b"], "anahtarlar ekleme sırasıyla dönmeli");
+        assert_eq!(kos(&mut h, &["a"], mc(MetaFn::MapGet, vec![i(m), mc(MetaFn::Name, vec![s(0)])])).unwrap(), 5, "map_get değişmemeli");
+        let l = kos(&mut h, &[], mc(MetaFn::List, vec![])).unwrap();
+        let e = kos(&mut h, &[], mc(MetaFn::MapKeys, vec![i(l)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "liste tablo değildir: {}", e.message);
+    }
+
+    #[test]
+    fn map_keys_belirlenimci() {
+        let adlar: Vec<String> = (0..100).map(|k| format!("k{}", (k * 37) % 100)).collect();
+        let tur = || {
+            let c = Cell::new(0);
+            let mut h = yeni(&c);
+            let m = kos(&mut h, &[], mc(MetaFn::Map, vec![])).unwrap();
+            for (v, ad) in adlar.iter().enumerate() {
+                kos(&mut h, &[ad.as_str()], mc(MetaFn::MapSet, vec![i(m), mc(MetaFn::Name, vec![s(0)]), i(v as u64)])).unwrap();
+            }
+            anahtarlar(&mut h, m)
+        };
+        let (bir, iki) = (tur(), tur());
+        assert_eq!(bir, adlar, "sıra ekleme sırası olmalı");
+        assert_eq!(bir, iki, "iki çalıştırma aynı sırayı vermeli");
+    }
+
+    #[test]
+    fn parent_genislemede_yasak() {
+        let c = Cell::new(0);
+        let mut h = yeni(&c);
+        let e = kos(&mut h, &[], mc(MetaFn::Parent, vec![mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
+        assert_eq!(e.code, "E0045", "parent genişletmede E0045 olmalı: {}", e.message);
+        assert!(e.message.contains("meta.parent") && e.message.contains("program"), "mesaj işlevi ve `program`'ı anmalı: {}", e.message);
+        assert_eq!(e.span, Some(AT), "konum kelimenin yeri olmalı");
     }
 
     #[test]
