@@ -1,0 +1,6 @@
+@sys
+
+// `@sys`: parametre ve dönüş türlü.
+pub fn uc_ekle(x: u64) -> u64 {
+    return x + 3
+}

@@ -1,0 +1,5 @@
+@sys
+
+pub struct Nokta {
+    x: u64
+}

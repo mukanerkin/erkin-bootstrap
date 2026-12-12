@@ -80,7 +80,7 @@ StaticData "static_data" 3                                        // static_data
 | 2 | [gorev-02.md](gorev-02.md) | IR `Static.init`, ELF veri segmenti, meta-VM ilk değerleri | `erkin_core/ir.rs`, `erkin_x86_64`, `erkin_meta/vm.rs` | — | 1 | ✅ `b48c3ae` |
 | 3 | [gorev-03.md](gorev-03.md) | uncle: dosya bulma, birleştirme, görünürlük, dosya yollu teşhis, `uncle test` ile `use`, ilk değerli static'in indirilmesi | `uncle` | 1, 2 | 2 | ✅ `1ea0ebe` |
 | 4 | [gorev-04.md](gorev-04.md) | meta: `layer_of`, iç önek gizleme; `types`: dosya başına katman, türlü ilk değer, `pub struct` | `erkin_meta/{program,host}.rs`, `erkin_core/ir.rs` (MetaFn), `contracts/types.erkin` | 1, 2 | 2 | ✅ `e0fd159`, `38b6fc5`, `dea060f` |
-| 5 | [gorev-05.md](gorev-05.md) | uçtan uca: üç dosyalı proje, bölünmüş SHA-256, teşhisler, `tests/` + `use`, `docs/spec.md` | `crates/uncle/tests/m5.rs`, `tests/m5/`, `docs` | 3, 4 | 3 | — |
+| 5 | [gorev-05.md](gorev-05.md) | uçtan uca: üç dosyalı proje, bölünmüş SHA-256, teşhisler, `tests/` + `use`, `docs/spec.md` | `crates/uncle/tests/m5.rs`, `tests/m5/`, `docs`; ek: `uses_file`, `types` yapı `use` denetimi | 3, 4 | 3 | ✅ (bu commit) |
 
 **Dalga 1 notu (birleştirme `4c69104`):** `StaticDef.init` → `ir::Static.init` aktarımı birleştirmede yapıldı (sessiz kayıp hatası); Görev 3 bunu yeniden yapmaz, yalnız uçtan uca testini yazar. Görev 2'nin ELF düzeni ayrıntıları (veri segmenti varken giriş 0x400120, 4 program başlığı yuvası) Görev 5'in `docs/spec.md` işine girer.
 
@@ -89,3 +89,8 @@ StaticData "static_data" 3                                        // static_data
 - **Yeni meta API (yalnız program kancasında; genişletmede E0045):** `layer_of(h)`, `static_data(ad, n, baytlar)`, `file_of(h)`, `is_pub(h)`, `file_text(i, adr, max)`. `layer_of` planda "iki modda" yazıyordu; genişletme modunda katman ve dosya tablosu olmadığı için yalnız program modunda.
 - **Sözleşme sapması:** `load_project_sources`'a kontrat genişletici için `host: &dyn FormHost` parametresi eklendi (yalnız uncle kullanır).
 - **Açık kalan:** (1) `use` edilmemiş dosyanın `pub struct`'ı görünür; yapılar için E0058 karşılığı yok (`types` `use` ilişkisini bilmiyor) → Görev 5. (2) Adı `v3`/`L3` biçiminde olan özel fonksiyonun iç öneki teşhiste görünebilir (kontrat üretimi adlarla ayırt edilemiyor); bilinen sınır, spec'e yazılır.
+
+**Dalga 3 notu (Görev 5):**
+- Altıncı meta API `uses_file(i, j)` (ana oturum onayıyla): 1/0, `i == j` ya da i. dosyada `use <j>`; yalnız program kancasında; tablo dışı indeks E0050; tek dosyada (0, 0) → 1. `types` bununla `use` edilmemiş dosyanın `pub struct`'ını E0045 ile reddeder, ipucu modül adıyla ("`use nokta` ekle"); test dosyasının yapısı `src`'den görünmez, ipucusuz.
+- Görev 4'ün `m5_types.rs` yardımcısı `cok_dosya` dosyaların `uses`'ını birleştirmiyordu ve `cok_dosya_pub_struct_baska_dosyada` `use`'suz yazılmıştı; yeni kurala göre düzeltildi (test programı hatası, derleyici değil).
+- İlk değerli static listesi tek satırda yazılır (lexer satır sonunu deyim sonu sayar); `sha256_bolunmus`'ta K tek satır.

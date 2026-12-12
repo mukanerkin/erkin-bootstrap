@@ -1,0 +1,4 @@
+// giriş dosyası değil
+fn main() {
+    return 1
+}

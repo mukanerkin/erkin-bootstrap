@@ -1,0 +1,7 @@
+@metal
+use b
+
+// `gizli` `b` dosyasına özel: E0059, 6:12.
+fn main() {
+    return gizli()
+}

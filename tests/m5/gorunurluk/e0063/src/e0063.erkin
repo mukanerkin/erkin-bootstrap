@@ -1,0 +1,6 @@
+@metal
+
+// `src/notlar.txt` tanınmayan dosya: E0063, konumsuz, yol mesajda.
+fn main() {
+    return 0
+}

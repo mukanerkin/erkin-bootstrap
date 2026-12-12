@@ -1,0 +1,20 @@
+@metal
+
+// `@metal` dosyası: türsüz parametre serbest. `sayac` ve `yardimci` bu dosyaya özel; aynı
+// adlar `hesap.erkin` ve giriş dosyasında da var, çakışmazlar.
+
+pub struct Nokta {
+    x: u64,
+    y: u64
+}
+
+static sayac: u64 = 20
+
+fn yardimci(x) {
+    return x + 1
+}
+
+// yardimci(20) = 21
+pub fn nokta_deger() -> u64 {
+    return yardimci(sayac)
+}

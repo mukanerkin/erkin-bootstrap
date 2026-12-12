@@ -1,0 +1,24 @@
+@sys
+
+// Onaltılık yazım: 8 sözcüklük durumu büyük sonlu, sözcük başına 8 hane ve satır sonu olarak
+// stdout'a yazar. 0–9 → '0'+v (48), 10–15 → 'a'+v−10 (87).
+pub fn yaz(st: *u32) -> u64 {
+    let yazi: [u8; 65]
+    for s in 0..8 {
+        let v: u32 = st[s]
+        for z in 0..8 {
+            yazi[s * 8 + z] = hane((v >> (28 - 4 * z)) & 15)
+        }
+    }
+    yazi[64] = 10
+    syscall(1, 1, &yazi, 65)
+    return 0
+}
+
+// Tek hanenin ASCII kodu; bu dosyaya özel.
+fn hane(h: u32) -> u8 {
+    if h < 10 {
+        return (h + 48) as u8
+    }
+    return (h + 87) as u8
+}

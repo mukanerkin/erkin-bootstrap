@@ -1,0 +1,6 @@
+@metal
+
+// Giriş dosyasının `main`i var; `b` de `main` tanımlıyor: E0062, b.erkin 2:1.
+fn main() {
+    return 0
+}

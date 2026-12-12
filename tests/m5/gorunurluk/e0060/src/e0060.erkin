@@ -1,0 +1,7 @@
+@metal
+use a, b
+
+// `ayni` iki dosyada `pub`: E0060, iki konum: b.erkin 2:5 ve a.erkin 1:5.
+fn main() {
+    return ayni()
+}

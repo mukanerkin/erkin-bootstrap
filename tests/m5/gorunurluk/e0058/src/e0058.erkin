@@ -1,0 +1,6 @@
+@metal
+
+// `b` `use` edilmeden `pub` adı çağrılıyor: E0058, çağrının konumu 5:12.
+fn main() {
+    return b_deger()
+}

@@ -114,18 +114,20 @@ pub struct Host<'x, 'a, 'h> {
     layer: Option<u64>,
     /// Birleşik programın dosya tablosu (indeks = `Span.file`); tek dosyada boş.
     files: Vec<FileInfo>,
+    /// `(i, j)`: i. dosya `use <j'nin modülü>` yazmış (program kancasında).
+    uses: Vec<(usize, usize)>,
 }
 
 impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// `cur` verilmezse okuma işlevleri (`parse_*`, `expect_*`, ...) E0045 verir.
     pub fn new(contract: &'x str, at: Span, counter: &'x Cell<u64>, cur: Option<&'x mut Cursor<'a, 'h>>) -> Self {
-        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None, files: Vec::new() }
+        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None, files: Vec::new(), uses: Vec::new() }
     }
 
     /// `program` kancası modu: imleç yoktur; kurulan öğeler geçici `BUILT` konumunu
     /// taşır ve `replace` ile yerleştikleri düğümün konumunu alır.
     pub fn for_program(contract: &'x str, counter: &'x Cell<u64>, layer: u64) -> Self {
-        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer), files: Vec::new() }
+        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer), files: Vec::new(), uses: Vec::new() }
     }
 
     /// Kontratın adı.
@@ -202,6 +204,26 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// Program kancasında birleşik programın dosya tablosu (`Program.files`).
     pub(crate) fn set_files(&mut self, files: Vec<FileInfo>) {
         self.files = files;
+    }
+
+    /// Birleşik programın `use` satırları (`Program.uses`; konumun dosyası `use` eden dosya).
+    /// Dosya tablosunda olmayan modül adı (uncle bunu E0056 ile önceden reddeder) yok sayılmaz:
+    /// tabloda karşılığı olmadığı için hiçbir çifte girmez ve `uses_file` 0 döner.
+    pub(crate) fn set_uses(&mut self, uses: &[(String, Span)]) {
+        self.uses = uses
+            .iter()
+            .filter_map(|(m, sp)| self.files.iter().position(|f| f.module == *m).map(|j| (sp.file as usize, j)))
+            .collect();
+    }
+
+    /// `uses_file(i, j)`: i. dosya j. dosyayı görür mü. Tablo dışı indeks `None`; tek dosyada
+    /// yalnız 0 geçerlidir.
+    pub(crate) fn uses_file(&self, i: u64, j: u64) -> Option<bool> {
+        let n = self.files.len().max(1) as u64;
+        if i >= n || j >= n {
+            return None;
+        }
+        Some(i == j || self.uses.contains(&(i as usize, j as usize)))
     }
 
     /// Dosyanın `@katman` adı; dosya tabloda yoksa ya da katmansızsa `None`.
@@ -638,6 +660,7 @@ impl MetaHost for Host<'_, '_, '_> {
             | MetaFn::StaticData
             | MetaFn::FileOf
             | MetaFn::IsPub
+            | MetaFn::UsesFile
             | MetaFn::Parent => match self.layer {
                 Some(_) => program::node_call(self, f, a, mem),
                 None => Err(diag::meta_program_only(self.contract, f.name(), Some(at))),
@@ -951,6 +974,7 @@ mod tests {
             MetaFn::Is, MetaFn::ChildCount, MetaFn::Child, MetaFn::IntValue, MetaFn::NameEq,
             MetaFn::OpEq, MetaFn::TypeOf, MetaFn::SetType, MetaFn::Replace, MetaFn::Layer,
             MetaFn::Parent, MetaFn::LayerOf, MetaFn::StaticData, MetaFn::FileOf, MetaFn::IsPub, MetaFn::FileText,
+            MetaFn::UsesFile,
         ];
         for f in yasak {
             let args = (0..f.arity()).map(|_| i(0)).collect();

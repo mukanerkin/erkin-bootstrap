@@ -1,0 +1,6 @@
+@metal
+
+// `pub main`: E0062, adın konumu 4:8.
+pub fn main() {
+    return 0
+}

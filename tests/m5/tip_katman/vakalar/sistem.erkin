@@ -1,0 +1,6 @@
+@sys
+
+// `@sys` dosyasında türsüz parametre: teşhis bu dosyada, `x`'in konumunda (4:16).
+pub fn uc_ekle(x) -> u64 {
+    return x + 3
+}

@@ -1,0 +1,3 @@
+fn gizli() {
+    return 1
+}

@@ -1,0 +1,3 @@
+pub fn ayni() {
+    return 1
+}

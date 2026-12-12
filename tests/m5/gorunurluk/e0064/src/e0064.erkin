@@ -1,0 +1,8 @@
+@metal
+
+// İlk değerli static: 256 bir bayta sığmaz: E0064, öğenin konumu 4:19.
+static t[4] = [1, 256]
+
+fn main() {
+    return load8(t)
+}

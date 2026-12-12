@@ -1,0 +1,7 @@
+@sys
+use ozet
+
+// Giriş dosyasının `main`'i `uncle test`'te derlemeye girmez (testin kendi `main`'i var).
+fn main() -> u64 {
+    return kare(3)
+}

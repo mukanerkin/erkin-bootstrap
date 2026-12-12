@@ -1,0 +1,7 @@
+@metal
+use yok
+
+// `yok` adlı dosya yok: E0056, `use` adının konumu 2:5.
+fn main() {
+    return 0
+}

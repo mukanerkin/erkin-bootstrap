@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M4-3)
+# Erkin dil tanımı (M5)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -6,18 +6,23 @@ Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
 
 ## Kaynak ve proje
 
-- Proje: `src/<ad>.erkin` (giriş), `src/config.erkin`, `tests/*.erkin`.
+- Proje: `src/<ad>.erkin` (giriş), öteki `src/*.erkin` dosyaları (M5, bkz. **Çok dosyalı projeler**),
+  `src/config.erkin`, `src/contracts/` (proje kontratları), `tests/*.erkin`.
 - `config.erkin`: `layer`, `target = x86_64-linux-elf`, `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
-- Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Config katmanı,
-  kaynaktaki en yüksek katmandan küçük olamaz (E0011). `uncle compile ... with -layer:X` config'i ezer.
+- Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Katman **dosya başınadır** (M5).
+  Config katmanı, dosyaların (ve kontratların) en yüksek katmanından küçük olamaz (E0011; teşhis o dosyayı
+  gösterir). `uncle compile ... with -layer:X` config'i ezer.
 - Yorum: `//` satır sonuna kadar. Deyimler satır sonuyla biter; aynı satırda iki deyim E0005.
 
 ## Sözdizimi (M2 çekirdeği)
 
-Anahtar kelimeler: `fn let return if else label goto static raw clobbers as`.
+Anahtar kelimeler: `fn let return if else label goto static raw clobbers as use pub`.
 
 ```
 static buf[256]            // üst seviye; BSS'te bayt tamponu, ad = adres
+static t[4] = [1, 2, 3]    // ilk değerli (M5): veri segmentinde, eksik baytlar sıfır
+use a, b                   // dosya başında (M5), bkz. Çok dosyalı projeler
+pub fn f() { ... }         // başka dosyalara açık (M5); `pub static` de olur
 fn ad(p1, p2) { ... }      // fonksiyon; main parametresiz olmalı
 let x = ifade              // yerel tanımı
 x = ifade                  // atama
@@ -117,10 +122,79 @@ Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tan�
 - `raw [b, …] clobbers [r, …]`: baytlar olduğu gibi gömülür (0..=255, aksi E0037). Bozulan yazmaçlar
   bildirilir; bilinmeyen ya da `rsp`/`rbp` E0038 (çerçeve onlara dayanır).
 - `static ad[N]`: N sıfırdan büyük tamsayı literali (E0039); BSS'te sıfırlı.
+- `static ad[N] = [b0, b1, …]` (M5): ilk değerli static. Her öğe 0..=255 tamsayı literali, öğe sayısı N'yi
+  aşamaz (ikisi de E0064, konum taşan öğe); eksik kalan baytlar sıfırdır, boş liste `[]` geçerlidir. Değerler
+  ikilinin **veri segmentinde** (dosyadan yüklenen `R|W`) durur; yazılabilir, ad yine adrestir. Liste tek
+  satırda yazılır (satır sonu deyim sonudur). Türlü biçimi `types` kontratı verir (aşağıda).
 - `let ad[N]`: yığında ⌈N/8⌉ ardışık yerel yuva; `ad` en düşük adrestir, **8'e hizalıdır**. Bildirim noktasında
   sıfırlanır; döngüde ve her fonksiyon girişinde yeniden. N sıfırdan büyük tamsayı literali olmalı (E0039).
   `static` gibi adı zaten adrestir: atanamaz, `&` alınamaz (E0036). Meta-VM'de de çalışır (kontrat kodunda
   `let t[16]` + `load64`/`store64`).
+
+## Çok dosyalı projeler (M5)
+
+```
+// src/nesne.erkin
+@sys
+use ozet, dosya
+
+pub fn nesne_yaz(yol: *u8) -> i64 {
+    let h = ozet_hesapla(yol)          // `ozet` dosyasının pub fonksiyonu
+    return yardimci(h)
+}
+
+fn yardimci(h: u64) -> i64 { ... }     // yalnız bu dosyada görünür
+```
+
+**Proje düzeni.** Proje `src/*.erkin` dosyalarından oluşur; `src/config.erkin` ve `src/contracts/` bunun
+dışındadır. **Dosya adı = modül adı** (`src/nesne.erkin` → `nesne`); ad tanımlayıcı kuralına uymalı. Alt dizin
+yoktur: `src/` altında başka bir dosya ya da dizin E0063 ile reddedilir (yol mesajda). Giriş dosyası
+`src/<proje>.erkin`'dir. Derlemede `src/` altındaki **bütün** dosyalar ayrıştırılır ve denetlenir (kullanılmayanlar
+dahil); tek dosyalı proje bayt bayt M4'teki ikiliyi üretir.
+
+**`use a, b`.** Dosyanın başında, `@katman` satırlarından sonra, en fazla bir satır (aksi E0055; fonksiyon içinde de
+E0055). `use` edilen dosya yoksa E0056 (aranan yol `src/<ad>.erkin` mesajda); dosya kendini `use` ederse E0057.
+Döngü serbesttir (`a` `b`'yi, `b` `a`'yı kullanabilir; dosyalar arası özyineleme olur).
+
+**Görünürlük.** Bir dosya kendi adlarını ve yalnız `use` ettiği dosyaların `pub` adlarını görür. `pub`
+`fn` ve `static` önüne, ayrıca üst seviye kontrat bildiriminin önüne (`pub struct`) gelir. `pub` deyim
+içinde E0005'tir.
+
+| Durum | Teşhis | Konum |
+|---|---|---|
+| `use` edilmemiş dosyanın `pub` adı | E0058, ipucu *"`use b` ekle"* | kullanım |
+| başka dosyanın özel adı | E0059, *"`gizli` `b` dosyasına özel"* | kullanım |
+| iki dosyada aynı `pub` ad | E0060, iki konum (ikincisi mesajda `src/a.erkin:1:5`) | ikinci tanım |
+| kendi özel adı, `use` edilen dosyanın `pub` adıyla aynı | E0061 (belirsiz) | özel tanım |
+| `main` giriş dosyası dışında ya da `pub main` | E0062 | tanım |
+
+**Özel adlar** dosyaya aittir: iki dosyada aynı adlı özel `fn` ya da `static` çakışmaz. uncle birleştirmede
+özel adları içte `$<modül>$<ad>` yapar (lexer `$` kabul etmediği için kullanıcının hiçbir adıyla çakışmaz);
+bu, `program` kancalarından **önce** olur, böylece kancalar iki aynı adlı özel fonksiyonu ayırt eder. Kullanıcı
+iç öneki görmez: teşhislerde, `{ad}`'da ve `name_text`'te kendi yazdığı ad görünür. `pub` adlar ve giriş
+dosyasının `main`'i değişmez. **Kontrat bildirimlerinin adları (`struct` …) yeniden adlandırılmaz**: bildirimin
+sahibi kontrattır; görünürlüğünü kontrat dosya kimliğiyle (`file_of`, `is_pub`, `uses_file`) uygular. `types`
+kontratında özel yapı yalnız kendi dosyasında görünür, `pub struct` adı proje genelinde tektir ve yalnız onu
+`use` eden dosyalarda görünür (bkz. `types` teşhisleri).
+
+**Dosya başına katman.** Her dosyanın `@katman` satırı kendi kodunu bağlar: aynı projede `@metal` dosyası türsüz
+parametre yazabilir, `@sys` dosyası yazamaz (`types` her fonksiyonu kendi dosyasının katmanıyla, `layer_of`
+ile denetler). `@katman` satırı olmayan dosya config katmanındadır. `meta.layer()` giriş dosyasının
+katmanını vermeye devam eder.
+
+**Dosya yollu teşhisler.** Her konum kendi dosyasını taşır; teşhis `--> <proje>/src/nesne.erkin:4:9`
+biçiminde doğru dosyayı gösterir — ayrıştırma, kontrat genişletmesi, `program` kancası ve `lower` teşhisleri
+dahil.
+
+**`uncle test` ve `use`.** `tests/x.erkin` bir test programıdır ve `src/` dosyalarını `use` edebilir (`use ozet`
+`src/ozet.erkin`'i gösterir; test dosyasının iç modül adı `tests/x`'tir, hiçbir `use` onu bulmaz). Giriş
+fonksiyonu test dosyasının `main`'idir; giriş dosyasının `main`'i derlemeye girmez. Test modunda yalnız test
+dosyasından `use` ile ulaşılan dosyalar ayrıştırılır. Görünürlük kuralları aynıdır.
+
+**Bilinen sınır.** Adı `p?[Lv][0-9]+` biçiminde (`v3`, `L3`, `pv3`, `pL12`) olan özel bir `fn` ya da `static`in
+iç öneki (`$<modül>$`) meta katmanında (`{ad}`, `name_text`) gizlenmez: bu adlar kontratların `new_name`/`new_label`
+ile ürettiği adlarla (`$while$L3`, `$types$pv7`) metin olarak ayırt edilemiyor. Başka biçimdeki her adda önek
+gizlenir.
 
 ## Kontratlar (M3)
 
@@ -185,8 +259,11 @@ contract div {
   değiştirir. Kanca dönünce ağaç yeniden programa çevrilir.
 - `extends` zincirinde öbür kancalar gibi kalıtılır; `base.program(p)` çağrılabilir.
 - Adım sınırı **200 000 000** (öbür kancalar 10 000 000; aşılırsa E0042).
-- `meta.layer()`: dosyanın `@katman` satırı varsa onun, yoksa config'teki (ya da `with -layer:X`) katmanın
-  numarası: 0 `@metal`, 1 `@sys`, 2 `@app`, 3 `@script`.
+- `meta.layer()`: giriş dosyasının `@katman` satırı varsa onun, yoksa config'teki (ya da `with -layer:X`)
+  katmanın numarası: 0 `@metal`, 1 `@sys`, 2 `@app`, 3 `@script`. Bir düğümün kendi dosyasının katmanı
+  `meta.layer_of(h)`'dir (M5).
+- Çok dosyalı projede (M5) kancalar **birleşik** programda bir kez koşar: kök bütün dosyaların bildirimlerini,
+  `static`'lerini ve `fn`'lerini taşır; her düğümün dosyası `file_of(h)` ile okunur.
 - Kancanın kurduğu kodda doğan `lower` hatası, değiştirdiği düğümün konumunu gösterir (kurulan düğüm o konumu
   alır). Bildirimler de genişletme sayılır: `lower` teşhisi bir bildirimin konumundaysa *(`<kontrat>` kontratının
   açtığı kodda)* eklenir.
@@ -202,7 +279,7 @@ contract div {
 | `program` | dosya | bildirimler, sonra `static`'ler, sonra `fn`'ler | — |
 | `fn` | fonksiyon | 0: `list` (param'lar), 1: `block` (gövde) | ad; tür = dönüş |
 | `param` | parametre | — | ad; tür (konum: parametre adı, M4-2) |
-| `static` | `static` | — | ad; sayı = boyut (türlüyse 0); tür |
+| `static` | `static` | 0: ilk değer (M5, yoksa çocuk yok): boyutlu biçimde `int` çocuklu `list`, türlüde ifade ya da `list` | ad; sayı = boyut (türlüyse 0); tür |
 | `decl` | üst seviye bildirim | 0: biçim | ad = kelime |
 | `block` · `list` | blok, biçim listesi | öğeler | — |
 | `let` | `let` | 0: değer (yoksa çocuk yok) | ad; tür |
@@ -289,8 +366,14 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | | `op(h)` `op_code("+")` | işleç kodu (aşağıda); `unary`/`binary` dışı E0050, bilinmeyen işleç E0045 |
 | ad (M4-3) | `name_text(h, adr, max)` | adlı öğenin (ad, etiket, ad ifadesi, adlı düğüm) metnini `adr`'ye NUL ile yazar, `max − 1` baytta keser; yazılan uzunluk. Adsız öğe E0050, geçersiz adres E0045. Her kancada çalışır |
 | tablo (M4-1b) | `map_keys(m)` | anahtarların `list`'i, **ekleme sırasıyla**; tamsayı anahtar sayı, metin anahtar `name` tutamacı olarak; var olan anahtara `map_set` sırayı değiştirmez |
+| yalnız `program` (M5) | `layer_of(h)` | düğümün dosyasının katmanı 0..3; dosya katmansızsa (ya da tek dosyada) `layer()` |
+| | `file_of(h)` | düğümün dosya indeksi (`Span.file`; 0 giriş dosyası ya da `uncle test`'te test dosyası; tek dosyada 0) |
+| | `is_pub(h)` | 1/0: `fn`, `static` ya da `decl` düğümü `pub` mu (başka düğüm E0050) |
+| | `uses_file(i, j)` | 1/0: `i`. dosya `j`. dosyayı görür mü (`i == j` ya da `i`'de `use <j'nin modülü>`); tek dosyada `uses_file(0, 0)` 1; tablo dışı indeks E0050 |
+| | `file_text(i, adr, max)` | `i`. dosyanın köke göreli yolunu (`src/nesne.erkin`) `adr`'ye NUL ile yazar (`name_text` gibi keser), yazılan uzunluk; tek dosyada 0. dosya boş dize; tablo dışı indeks E0050 |
+| | `static_data(ad, n, baytlar)` | ilk değerli `static ad[n] = baytlar` düğümü (`baytlar` sayıların `list`'i, her biri 0..=255, sayısı ≤ `n`, `n` > 0; aksi E0050) |
 
-"Yalnız `program`" satırındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045. Sayı kodu işlevleri ve
+"Yalnız `program`" satırlarındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045. Sayı kodu işlevleri ve
 `map_keys` her kancada çalışır. `kind(h)` kurucuyla yapılmış öğeler (`int(1)`, `call(…)` …) için de türünün kodunu
 verir. `replace`'ten sonra `h`'nin üst düğümü değişmez.
 
@@ -415,6 +498,26 @@ hiza(T). Her alan kendi hizasına yuvarlanır; yapının hizası en büyük alan
 - `static h: H` → `static h[boyut]`. Türlü skaler `static s: u32` → `static s[8]`; okuma `loadN(s)` (işaretlide
   işaretle genişletme), atama `s = v` → `storeN(s, v)`.
 
+**İlk değerli türlü static (M5):**
+
+```
+pub static K: [u32; 64] = [0x428a2f98, 0x71374491, ...]
+static sayac: u64 = 1
+static fark: i8 = -1
+```
+
+- Skaler `static s: T = <literal>`; dizi `static a: [T; N] = [<literal>, …]` (T tamsayı ya da `word`; öğe sayısı
+  ≤ N, eksikler sıfır). Literal `5`, `-1`, `0xFF` biçimindedir; her biri literal kuralıyla (sığma) T'ye denetlenir.
+- Değer küçük sonlu baytlara çevrilir ve çekirdeğin `static ad[boyut] = [...]` biçimine (`static_data`) iner;
+  skaler 8 baytlık yuvanın düşük baytlarını doldurur (negatif değer ikiye tümleyen, `T`'nin genişliğinde).
+- Teşhis (E0045, konum ilk değer ya da öğe): ifade ya da ad ilk değer (*"ilk değer literal olmalı"*), dize ilk
+  değeri, yapı ilk değeri ya da yapı dizisi, skalerde liste, dizide liste olmayan değer, N'den fazla öğe (konum ilk
+  fazla öğe), sığmayan literal.
+
+**`pub struct` (M5):** yapılar dosya başınadır. Özel yapı yalnız kendi dosyasında görünür; iki dosyada aynı adlı
+özel yapı çakışmaz. `pub struct` yalnız kendi dosyasında ve onu `use` eden dosyalarda görünür; adı proje genelinde
+tektir.
+
 **Erişim:**
 - `e.f`: `e` yapı (yerel, static, iç içe alan) ya da yapıya işaretçi (otomatik). Adres = taban + ofset.
 - `e[i]`: `e` dizi, `*T` ya da `*[T; N]` (eleman indekslenir: `pa[i]` ile `a[i]` aynı adres). Adres =
@@ -464,11 +567,16 @@ hiza(T). Her alan kendi hizasına yuvarlanır; yapının hizası en büyük alan
 | `@app`/`@script`'te işaretçi aritmetiği | ikili düğüm | *"işaretçi aritmetiği `@app` ve `@script` katmanında yasak; `p[i]` indeksini kullan"* |
 | `@app`/`@script`'te tamsayı ↔ işaretçi `as` | `cast` düğümü | *"tamsayı ↔ işaretçi `as` dönüşümü `@app` ve `@script` katmanında yasak"* |
 | uyumsuz işaretçiler | değer ifadesi | *"`*[u32; 4]` değeri `*u8` türüne örtük dönüşmez; `as *u8` yaz"* |
+| başka dosyanın özel yapısı (M5) | tür adı | *"`S` yapısı `src/a.erkin` dosyasına özel; o dosyada `pub struct S` yaz"* |
+| `use` edilmemiş dosyanın `pub struct`'ı (M5) | tür adı | *"`Nokta` yapısı `src/nokta.erkin` dosyasında `pub`; `use nokta` ekle"* |
+| `src` dosyasından test dosyasının `pub struct`'ı (M5) | tür adı | *"`G` yapısı `tests/t.erkin` dosyasında `pub` ama bu dosya onu göremez"* (test dosyası `use` edilemez) |
+| iki dosyada aynı `pub struct` (M5) | bildirim | *"`S` `src/a.erkin` dosyasında da `pub struct` olarak tanımlı …"* |
 
 Tür adları mesajlarda yazıldığı gibi görünür: `*u8`, `[u32; 64]`, `*[u8; 4]`, `IndexHeader`.
 
 M4'te **yok** (teşhis): bütün yapıyı/diziyi atama ya da kopyalama, yapı/diziyi değerle parametre ya da dönüş
-olarak geçirme, yapı/diziyle aritmetik, `struct` içinde metot, ilk değerli `static` (çekirdek `= değer` okumaz).
+olarak geçirme, yapı/diziyle aritmetik, `struct` içinde metot. İlk değerli `static` M5'te geldi (yukarıda);
+yapı ve dize ilk değerleri hâlâ yok.
 
 
 
@@ -496,15 +604,22 @@ Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kayna�
     `mov rax, rsp` = `48 89 E0`; `lea rcx, [rip+disp32]` = `48 8D 0D disp32`; `mov [rcx], rax` = `48 89 01`;
     ardından yukarıdaki dört komut (`E8 rel32` …). `argc()` yuvadan `rsp`'yi okuyup `[rsp]`'yi,
     `argv(i)` `[rsp + 8 + 8*i]`'yi alır.
-- **ELF:** 64 baytlık başlık + her zaman 3 program başlığı yuvası (0xE8 bayt), metin giriş adresi `0x4000E8`
+- **ELF:** 64 baytlık başlık + 3 program başlığı yuvası (0xE8 bayt; ilk değerli `static` varsa 4, aşağıda), metin giriş adresi `0x4000E8`
   (BSS yokken üçüncü yuva boştur: metnin adresi BSS'e bağlı olmasın diye). Metin `R|X`, rodata `R`
   sayfa sınırında. `static` ya da `argc`/`argv` varsa üçüncü segment **BSS** (`R|W`, dosyada yer tutmaz,
   bellekte sıfırlı); rodatanın bittiği yerden sonraki 0x1000 sınırında başlar. **Rodata boşsa sıfır boyutlu
   `PT_LOAD` yazılmaz** (program başlığı sayısı buna göre azalır; BSS adresi değişmez).
   **Hiçbir segment hem yazılabilir hem çalıştırılabilir değildir (W^X).** Section header yoktur.
-- **BSS düzeni:** `static`'ler tanım sırasıyla, her biri 8'e yukarı yuvarlanmış boyutla art arda;
+- **BSS düzeni:** ilk değersiz `static`'ler tanım sırasıyla, her biri 8'e yukarı yuvarlanmış boyutla art arda;
   `argc`/`argv` kullanılıyorsa en sonda 8 baytlık `rsp` yuvası. Boyut `0x1000`'e yuvarlanmadan
   `p_memsz` olarak yazılır.
+- **Veri segmenti (M5):** ilk değerli `static` varsa ELF'te **4 program başlığı yuvası** (0x120 bayt) ayrılır ve
+  metin giriş adresi **`0x400120`** olur. Veri segmenti `R|W` (çalıştırılamaz, W^X), rodatadan sonraki 0x1000
+  sınırında başlar ve dosyadan yüklenir (`p_filesz` = `p_memsz` = veri boyu). İçinde ilk değerli `static`'ler
+  tanım sırasıyla, her biri 8'e yuvarlanmış boyutla; ilk değer baytları başa, kalanı sıfır. BSS bu durumda
+  veriden sonraki 0x1000 sınırına kayar. Segment sırası: metin, rodata (boşsa yok), veri, BSS (yoksa yok).
+  İlk değerli `static` yoksa düzen yukarıdakiyle (3 yuva, `0x4000E8`) **bayt bayt aynıdır**. Meta-VM'de de ilk
+  değerler belleğe yazılır (kontrat kodu aynı biçimi kullanabilir).
 
 ## uncle komutları
 
@@ -514,7 +629,7 @@ Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kayna�
 | `uncle compile <kaynak> [to d] [as ad] [with -layer:X]` | `target/<ad>` (ya da `to`) |
 | `uncle run <kaynak> [as ad] [with ...]` | `cache/<ad>`'a derler, çalıştırır; çıkış kodu programınki (sinyal: 128+sinyal) |
 | `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak); çıkış 0 |
-| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …` |
+| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`; test dosyası `src/` dosyalarını `use` edebilir (M5) |
 
 Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1. Teşhiste stdout boş kalır ve çıktı dosyası
 yazılmaz (eski çıktı da korunur). Çıktı geçici dosyaya yazılıp `rename` edilir.
@@ -566,5 +681,17 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0052 | kancalardan sonra hâlâ duran tür işareti (`: T`, `-> T`); `types` ipucu |
 | E0053 | kancalardan sonra hâlâ duran `.` alan erişimi, `[]` indeks ya da `as` dönüşümü; `types` ipucu |
 | E0054 | üst seviye bildirim hiçbir `program` kancasınca işlenmedi (kelime ve kontrat) |
+| E0055 | `use` sözdizimi ya da yeri (dosya başında, `@katman`'dan sonra, en fazla bir; deyim olarak değil) |
+| E0056 | `use` edilen dosya yok (aranan yol mesajda) |
+| E0057 | dosya kendini `use` ediyor |
+| E0058 | `use` edilmemiş dosyanın `pub` adı; ipucu "`use <dosya>` ekle" |
+| E0059 | başka dosyanın özel adı: "`<ad>` `<dosya>` dosyasına özel" |
+| E0060 | iki dosyada aynı `pub` ad; iki konum |
+| E0061 | belirsiz ad: kendi özel adı ile `use` edilen dosyanın `pub` adı aynı |
+| E0062 | `main` giriş dosyası dışında ya da `pub main` |
+| E0063 | `src/` altında tanınmayan dosya ya da dizin (`contracts/` ve `config.erkin` hariç); konumsuz, yol mesajda |
+| E0064 | ilk değerli static: öğe 0..=255 dışında ya da öğe sayısı N'den fazla |
+
+Teşhisin konumu her zaman kendi dosyasını gösterir (M5): `--> <proje>/src/<dosya>.erkin:satır:sütun`.
 
 E0022 (M2'deki "`contracts` boş olmalı") M3'te **kaldırıldı**.

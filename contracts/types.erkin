@@ -28,7 +28,8 @@
 // Aynı tür tek kod alır (tablo aranarak), böylece tür eşitliği kod eşitliğidir.
 //
 // Yapı tanımı bir tablodur: 0 ad, 1 alan tablosu (ad → [tür, ofset]), 2 boyut, 3 hiza,
-// 4 bildirim düğümü, 5 durum (0 hesaplanmadı, 1 hesaplanıyor, 2 hazır), 6 alan listesi.
+// 4 bildirim düğümü, 5 durum (0 hesaplanmadı, 1 hesaplanıyor, 2 hazır), 6 alan listesi,
+// 7 bildirimin dosyası (`file_of`; bildirim silindikten sonra da `use` denetimi için).
 //
 // Ad tablolarındaki değer `tür + yer × 65536`: yer 0 değer (yerel, parametre), 1 tampon
 // (yapı/dizi yereli ya da static'i: adın değeri adresidir), 2 türlü skaler static (bellekte).
@@ -315,6 +316,7 @@ contract types {
                 meta.map_set(sd, 4, d)
                 meta.map_set(sd, 5, 0)
                 meta.map_set(sd, 6, fl)
+                meta.map_set(sd, 7, meta.file_of(d))
                 let code = intern(3, sd, 0, c)
                 meta.map_set(own, name, code)
                 if vis {
@@ -359,6 +361,26 @@ contract types {
         }
         let pv = meta.map_get(load64(c + 72), tn)
         if pv != 0 {
+            // `pub struct` yalnız kendi dosyasında ve onu `use` eden dosyalarda görünür.
+            let df = meta.map_get(part(pv, c), 7)
+            if meta.uses_file(meta.file_of(tn), df) == 0 {
+                msg_start(c)
+                msg_str(c, "`")
+                msg_name(c, tn)
+                msg_str(c, "` yapısı ")
+                msg_file(c, df)
+                msg_str(c, " dosyasında `pub`")
+                let start = load64(c + 40)
+                msg_str(c, "; `use ")
+                if msg_module(c, df) {
+                    msg_str(c, "` ekle")
+                } else {
+                    // Test dosyası `use` edilemez: ipucu yok.
+                    store64(c + 40, start)
+                    msg_str(c, " ama bu dosya onu göremez")
+                }
+                msg_fail(tn, c)
+            }
             return pv
         }
         if meta.map_has(load64(c + 80), tn) {
@@ -1414,6 +1436,29 @@ contract types {
         store64(c + 40, n + meta.file_text(f, load64(c + 32) + n, 256 - n))
         msg_str(c, "`")
         return 0
+    }
+
+    // Dosyanın modül adını ekler (`src/nesne.erkin` → `nesne`): kullanıcının `use` satırına
+    // yazacağı ad. Dosya `src/<ad>.erkin` biçiminde değilse (test dosyası) hiçbir şey eklemez
+    // ve 0 döner.
+    fn msg_module(c, f) {
+        let buf = load64(c + 32)
+        let n = load64(c + 40)
+        let at = buf + n
+        let m = meta.file_text(f, at, 256 - n)
+        let ok = m > 10 && load8(at) == 115 && load8(at + 1) == 114 && load8(at + 2) == 99 && load8(at + 3) == 47 && load8(at + m - 6) == 46
+        if ok == 0 {
+            store8(at, 0)
+            return 0
+        }
+        let k = 0
+        while k < m - 10 {
+            store8(at + k, load8(at + 4 + k))
+            k = k + 1
+        }
+        store8(at + k, 0)
+        store64(c + 40, n + k)
+        return 1
     }
 
     // Sayıyı ondalık ekler.

@@ -1,0 +1,11 @@
+@metal
+use b
+
+// Kendi özel `ortak`ı ile `b`nin `pub ortak`ı: E0061, özel tanımın konumu 5:1.
+fn ortak() {
+    return 1
+}
+
+fn main() {
+    return ortak()
+}

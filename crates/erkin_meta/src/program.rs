@@ -978,6 +978,11 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
             Some((_, sp)) => Ok(sp.file as u64),
             None => Err(host.bad(fname, "düğüm", a[0])),
         },
+        // i. dosya j. dosyayı görür mü (kendisi ya da `use`); tablo dışı indeks E0050.
+        MetaFn::UsesFile => match host.uses_file(a[0], a[1]) {
+            Some(v) => Ok(v as u64),
+            None => Err(host.bad(fname, "dosya tablosunda iki indeks", if a[0] >= a[1] { a[0] } else { a[1] })),
+        },
         MetaFn::IsPub => match host.node(a[0]) {
             Some((n, _)) if matches!(n.kind, Kind::Fn | Kind::Static | Kind::Decl) => Ok(n.public as u64),
             _ => Err(host.bad(fname, "fn, static ya da decl düğümü", a[0])),
@@ -1056,6 +1061,7 @@ pub(crate) fn run_program_hooks_limited(set: &ContractSet, mut prog: Program, la
         let mut vm = Vm::load(c.module.clone(), &c.name)?;
         let mut host = Host::for_program(&c.name, &counter, layer);
         host.set_files(prog.files.clone());
+        host.set_uses(&prog.uses);
         let root = build_program(&mut host, &prog)?;
         // Kurulan öğenin geçici konumu teşhise sızmaz.
         let konum = |mut e: Diagnostic| {
@@ -2002,6 +2008,45 @@ fn main() { return 0 }
         let out = kos_(file_text_kancasi(i(0), 8), parse(UC_FN).unwrap()).unwrap();
         assert_eq!(donusler(&out)[0], 0, "tek dosyada boş dize (yalnız NUL)");
         let e = kos_(file_text_kancasi(i(1), 8), parse(UC_FN).unwrap()).unwrap_err();
+        assert_eq!(e.code, "E0050", "tek dosyada 1 geçersiz: {}", e.message);
+    }
+
+    /// `uses_file(a, b)` fn 0'ın dönüş değeri olur.
+    fn uses_file_kancasi(a: u64, b: u64) -> LoadedContract {
+        let donus = ch(ch(ch(p(0), 0), 1), 0);
+        let deger = mc(MetaFn::UsesFile, vec![i(a), i(b)]);
+        kanca(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![deger])])), ret(i(0))], &[])
+    }
+
+    #[test]
+    fn uses_file_dosyalar_arasi_gorunurluk() {
+        // Üç dosya: p (0) `use b`, b (1) `use c`, c (2) hiçbir şey. `use` satırının konumu
+        // kendi dosyasını taşır (birleşik `Program.uses`).
+        let cok = || {
+            let mut prog = parse(UC_FN).unwrap();
+            prog.files = vec![dosya("p", None), dosya("b", None), dosya("c", None)];
+            let mut p_use = Span::new(1, 5);
+            p_use.file = 0;
+            let mut b_use = Span::new(1, 5);
+            b_use.file = 1;
+            prog.uses = vec![("b".into(), p_use), ("c".into(), b_use)];
+            prog
+        };
+        let kos_ = |c: LoadedContract, prog: Program| run_program_hooks(&set_of(vec![c], vec![true]), prog, 0);
+        for (a, b, want) in [(0, 0, 1), (0, 1, 1), (0, 2, 0), (1, 2, 1), (1, 0, 0), (2, 0, 0), (2, 1, 0), (2, 2, 1)] {
+            let out = kos_(uses_file_kancasi(a, b), cok()).unwrap();
+            assert_eq!(donusler(&out)[0], want, "uses_file({a}, {b}) {want} olmalı (kendisi ya da `use` edilen)");
+        }
+        // Tablo dışı indeks (iki tarafta da) meta hatası.
+        for (a, b) in [(3, 0), (0, 3)] {
+            let e = kos_(uses_file_kancasi(a, b), cok()).unwrap_err();
+            assert_eq!(e.code, "E0050", "uses_file({a}, {b}) reddedilmeli: {}", e.message);
+            assert!(e.message.contains("uses_file"), "mesaj işlevi anmalı: {}", e.message);
+        }
+        // Tek dosya: (0, 0) 1, başka indeks hata.
+        let out = kos_(uses_file_kancasi(0, 0), parse(UC_FN).unwrap()).unwrap();
+        assert_eq!(donusler(&out)[0], 1, "tek dosyada uses_file(0, 0) 1");
+        let e = kos_(uses_file_kancasi(0, 1), parse(UC_FN).unwrap()).unwrap_err();
         assert_eq!(e.code, "E0050", "tek dosyada 1 geçersiz: {}", e.message);
     }
 }

@@ -224,6 +224,7 @@ fn cok_dosya(kaynaklar: &[&str], katman: u64) -> Result<Program, Diagnostic> {
                 q.decls.extend(p.decls);
                 q.statics.extend(p.statics);
                 q.functions.extend(p.functions);
+                q.uses.extend(p.uses);
                 q.files.push(info);
             }
         }
@@ -261,8 +262,16 @@ fn cok_dosya_katman_dosya_basina() {
 #[test]
 fn cok_dosya_pub_struct_baska_dosyada() {
     let a = "@sys\npub struct Ad { a: u8, b: u64 }\n";
+    let giris = "@sys\nuse m1\nfn f(p: *Ad) -> u64 { return p.b }\n";
+    cok_dosya(&[giris, a], 1).expect("pub struct onu `use` eden dosyada kullanılabilmeli");
+}
+
+#[test]
+fn cok_dosya_pub_struct_use_edilmemis() {
+    // `use m1` yok: `pub struct` görünmez. "fn f(p: *Ad) -> u64": `Ad` 10. sütunda (dosya 0).
+    let a = "@sys\npub struct Ad { a: u8, b: u64 }\n";
     let giris = "@sys\nfn f(p: *Ad) -> u64 { return p.b }\n";
-    cok_dosya(&[giris, a], 1).expect("pub struct başka dosyada kullanılabilmeli");
+    cok_red(&[giris, a], 1, 0, (2, 10), &["`Ad` yapısı `src/m1.erkin` dosyasında `pub`; `use m1` ekle"]);
 }
 
 #[test]

@@ -1,0 +1,6 @@
+@metal
+
+// `@metal`: türsüz parametre ve dönüş kabul edilir.
+pub fn ikile(x) {
+    return x * 2
+}

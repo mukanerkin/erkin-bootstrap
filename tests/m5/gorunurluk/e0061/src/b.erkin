@@ -1,0 +1,3 @@
+pub fn ortak() {
+    return 2
+}

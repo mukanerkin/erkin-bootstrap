@@ -1,0 +1,15 @@
+@sys
+
+// Sınanan `src` dosyası: iki `pub` fonksiyon ve bir özel yardımcı.
+
+pub fn topla(a: u64, b: u64) -> u64 {
+    return a + b
+}
+
+pub fn kare(a: u64) -> u64 {
+    return carp(a, a)
+}
+
+fn carp(a: u64, b: u64) -> u64 {
+    return a * b
+}

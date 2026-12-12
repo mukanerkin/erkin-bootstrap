@@ -1,0 +1,15 @@
+@sys
+use nokta
+
+// `@sys` dosyası: her parametre ve dönüş türlü. `Nokta` `nokta` dosyasının `pub struct`'ı.
+
+static sayac: u64 = 7
+
+fn yardimci(x: u64) -> u64 {
+    return x * 2
+}
+
+// yardimci(7) + 3 + 4 = 21
+pub fn hesap_deger(p: *Nokta) -> u64 {
+    return yardimci(sayac) + p.x + p.y
+}

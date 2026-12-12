@@ -1,0 +1,8 @@
+@sys
+
+// `Nokta` `nokta` dosyasında `pub` ama bu dosya onu `use` etmiyor: E0045, tür adının konumu 5:12.
+fn main() -> u64 {
+    let n: Nokta
+    n.x = 1
+    return n.x
+}

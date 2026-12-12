@@ -1,0 +1,4 @@
+// b dosyası
+pub fn ayni() {
+    return 2
+}

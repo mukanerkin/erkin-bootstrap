@@ -1,0 +1,7 @@
+@metal
+fn main() {
+    return 0
+}
+use b
+
+// `use` fonksiyondan sonra: E0055, 5:1.
