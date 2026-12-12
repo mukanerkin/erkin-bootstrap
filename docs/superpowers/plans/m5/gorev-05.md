@@ -16,6 +16,10 @@
 
 **Ek:** M1–M4'ün bütün e2e testleri değişmeden geçer (bayt özdeşliği).
 
+**Dalga 2'den gelen ek iş (00-ortak dalga 2 notu):**
+- **Yapılar için `use` denetimi:** `use` edilmemiş dosyanın `pub struct`'ına başvuru teşhis olmalı (E0045, ipucu "`use <dosya>` ekle"). `types` dosyalar arası `use` ilişkisini bilmiyor; gereken en küçük meta API'yi (ör. `uses_file(i, j)` → 0/1, yalnız program kancasında) öner, ana oturumun onayıyla ekle, önce başarısız testle.
+- `docs/spec.md`'ye beş (+ eklenirse altıncı) meta API'yi, bildirim adlarının yeniden adlandırılmadığını ve `v3`/`L3` biçimli özel adların bilinen sınırını yaz.
+
 - [ ] **Adım 1:** Testleri yaz, kırmızıyı gör (Görev 3–4 dalda değilse) ya da doğrudan koştur.
 - [ ] **Adım 2:** Düşenleri çöz: önce test/programı şüpheye al; derleyici hatasıysa en küçük düzeltme, önce başarısız birim testiyle, raporda ayrıca.
 - [ ] **Adım 3:** `cargo test` yeşil, sıfır uyarı, 5 stres turu.

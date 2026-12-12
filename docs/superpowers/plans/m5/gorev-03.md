@@ -8,7 +8,7 @@
 - **Bulma:** `src/*.erkin` (`config.erkin` hariç); `src/contracts/` dizini atlanır; başka alt dizin ya da `.erkin` dışı dosya E0063. Dosya adı modül adıdır; tanımlayıcı değilse E0063. Sıra belirlenimci: giriş dosyası 0, diğerleri ada göre.
 - **Ayrıştırma:** her dosya `parse_with_file(src, expander, i)` ile.
 - **`use`:** olmayan dosya E0056 (aranan yol), kendini E0057.
-- **Birleştirme:** özel `fn`/`static`/bildirim adları `$<modül>$<ad>` olur; çağrılar ve ad başvuruları dosyanın görünürlüğüne göre çözülür (kendi özel adları, kendi `pub` adları, `use` ettiği dosyaların `pub` adları). E0058/E0059/E0060/E0061/E0062 kuralları tasarım §2'deki gibi. Kontrat genişletmelerinin ürettiği `$..` adları dokunulmaz. `Program.files` doldurulur.
+- **Birleştirme:** özel `fn`/`static` adları `$<modül>$<ad>` olur (bildirim adları değişmez; 00-ortak dalga 2 notu); çağrılar ve ad başvuruları dosyanın görünürlüğüne göre çözülür (kendi özel adları, kendi `pub` adları, `use` ettiği dosyaların `pub` adları). E0058/E0059/E0060/E0061/E0062 kuralları tasarım §2'deki gibi. Kontrat genişletmelerinin ürettiği `$..` adları dokunulmaz. `Program.files` doldurulur.
 - **Sıra:** bulma → her dosyayı ayrıştırma → birleştirme + görünürlük → `run_program_hooks` → katman kuralı (dosya başına: config katmanı ≥ her dosyanın katmanı, E0011) → `lower`.
 - **Teşhis yolu:** her teşhis `span.file`'a göre doğru dosyanın yoluyla basılır; kontrat genişletmesi ve `program` kancası teşhisleri dahil. M3'teki "(`<kontrat>` kontratının açtığı kodda)" notu korunur.
 - **Tek dosya:** birleştirme hiçbir adı değiştirmez; ikili bayt bayt aynı.
