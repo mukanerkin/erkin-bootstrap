@@ -1,0 +1,14 @@
+@metal
+
+// `*[T; N]` indeksi: eleman T'dir (Go gibi otomatik), adres = taban + i × boyut(T).
+fn main() {
+    let a: [u32; 4]
+    let pa: *[u32; 4] = &a
+    pa[3] = 0xDEAD
+    if a[3] != 0xDEAD { return 1 }
+    a[1] = 11
+    if pa[1] != 11 { return 2 }
+    let b: word = &a
+    if load32(b + 12) != 0xDEAD { return 3 }
+    return 0
+}

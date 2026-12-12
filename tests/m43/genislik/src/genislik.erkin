@@ -1,0 +1,31 @@
+@metal
+
+// Her tamsayı türünde alan. T: a u8@0, b i8@1, c u16@2, d i16@4, e u32@8, f i32@12,
+// g u64@16, h i64@24; boyut 32. Varsayılan giriş: hepsini yazar, okur; 0 ya da düşen denetim.
+struct T { a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64 }
+
+fn main() {
+    let t: T
+    t.a = 200
+    t.b = -100
+    t.c = 60000
+    t.d = -30000
+    t.e = 4000000000
+    t.f = -2000000000
+    t.g = 0xFFFFFFFFFFFFFFFF
+    t.h = -5
+    if t.a != 200 { return 1 }
+    if t.b != -100 { return 2 }
+    if t.c != 60000 { return 3 }
+    if t.d != -30000 { return 4 }
+    if t.e != 4000000000 { return 5 }
+    if t.f != -2000000000 { return 6 }
+    if t.g != 0xFFFFFFFFFFFFFFFF { return 7 }
+    if t.h != -5 { return 8 }
+    let w: word = &t
+    if load8(w + 1) != 156 { return 9 }           // −100 = 0x9C
+    if load16(w + 4) != 35536 { return 10 }       // −30000 + 65536 = 35536
+    if load32(w + 12) != 2294967296 { return 11 } // −2·10^9 + 2^32 = 2294967296
+    if load64(w + 24) != 0xFFFFFFFFFFFFFFFB { return 12 }
+    return 0
+}

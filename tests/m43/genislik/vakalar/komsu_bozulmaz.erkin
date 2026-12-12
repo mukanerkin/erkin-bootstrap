@@ -1,0 +1,39 @@
+@metal
+
+// Yazma yalnız alanın genişliği kadar bayt yazar: komşu alanlar bozulmaz.
+// @metal'de word → dar tür örtüktür ve kanonik biçim için kırpılır.
+struct T { a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64 }
+
+fn main() {
+    let t: T
+    let w: word = &t
+    // Önce her şeyi 0xFF doldur (32 bayt).
+    store64(w + 0, 0xFFFFFFFFFFFFFFFF)
+    store64(w + 8, 0xFFFFFFFFFFFFFFFF)
+    store64(w + 16, 0xFFFFFFFFFFFFFFFF)
+    store64(w + 24, 0xFFFFFFFFFFFFFFFF)
+    t.a = 0                                       // yalnız bayt 0
+    if load8(w + 1) != 0xFF { return 1 }
+    if load8(w + 0) != 0 { return 2 }
+    t.c = 0                                       // bayt 2..3
+    if load8(w + 1) != 0xFF { return 3 }
+    if load8(w + 4) != 0xFF { return 4 }
+    t.e = 0                                       // bayt 8..11
+    if load32(w + 12) != 0xFFFFFFFF { return 5 }
+    if load32(w + 4) != 0xFFFFFFFF { return 6 }   // d (4..5) + dolgu (6..7)
+    t.d = 0                                       // bayt 4..5
+    if load16(w + 6) != 0xFFFF { return 7 }
+    // Geniş bir word değerin düşük baytları yazılır: 0x1234567890 → u32 0x34567890.
+    let g: word = 0x1234567890
+    t.f = 0
+    t.e = g
+    if load32(w + 8) != 0x34567890 { return 8 }
+    if load32(w + 12) != 0 { return 9 }           // f bozulmadı
+    let k: word = 0x1FF
+    t.a = k                                       // 0xFF yazılır, b'ye taşmaz
+    t.b = 5
+    t.a = k
+    if t.b != 5 { return 10 }
+    if t.a != 255 { return 11 }
+    return 0
+}

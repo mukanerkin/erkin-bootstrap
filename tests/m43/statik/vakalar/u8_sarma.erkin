@@ -1,0 +1,13 @@
+@sys
+
+// Türlü static de türün kurallarına uyar: u8 255 + 1 → 0.
+static b: u8
+
+fn main() -> u64 {
+    b = 255
+    b = b + 1
+    if b != 0 { return 1 }
+    b = 0x7F
+    if b != 0x7F { return 2 }
+    return 0
+}

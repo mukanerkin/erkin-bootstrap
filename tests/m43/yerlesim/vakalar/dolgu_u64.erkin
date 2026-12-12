@@ -1,0 +1,21 @@
+@metal
+
+// u8 sonrası u64: P { a: u8, b: u64 } → b hiza 8 → @8, boyut 16.
+struct P { a: u8, b: u64 }
+
+fn main() {
+    let h: P
+    h.a = 0xFF
+    h.b = 0x0102030405060708
+    let a: word = &h
+    if load8(a + 0) != 0xFF { return 1 }
+    if load64(a + 8) != 0x0102030405060708 { return 2 }
+    if load8(a + 1) != 0 { return 3 }
+    if load32(a + 4) != 0 { return 4 }           // dolgu 1..7 sıfır
+    let d: [P; 2]
+    let p: *P = &d
+    let q: word = p + 1
+    let b: word = &d
+    if q - b != 16 { return 5 }
+    return 0
+}

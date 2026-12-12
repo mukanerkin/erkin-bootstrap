@@ -1,0 +1,16 @@
+@metal
+
+// Değersiz skaler `let` 0 ile başlar. Varsayılan giriş.
+fn main() {
+    let x: u32
+    let y: i8
+    let z: u64
+    if x != 0 { return 1 }
+    if y != 0 { return 2 }
+    if z != 0 { return 3 }
+    x = x + 5
+    y = y - 1
+    if x != 5 { return 4 }
+    if y != -1 { return 5 }
+    return 0
+}
