@@ -296,3 +296,40 @@ fn kitap_kosucusu_tek_hedef_farki() {
         assert!(h.contains("(vm): beklenen çıkış 1, gelen Some(0)"), "{h}");
     }
 }
+
+/// `tests/` dizini olan her kitap projesinin `uncle test`'i iki hedefte geçer (uncle test her testi
+/// zaten iki hedefte koşturur). Bu testler başka hiçbir yerde koşmadığı için sessiz kalmasınlar.
+#[test]
+fn kitap_projelerinin_uncle_testleri() {
+    let kitap = root().join("tests/kitap");
+    let mut adlar: Vec<PathBuf> = std::fs::read_dir(&kitap)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join("tests").is_dir())
+        .collect();
+    adlar.sort();
+    assert!(adlar.len() >= 2, "en az c_aralik ve zig_chip8'in testleri bekleniyordu: {adlar:?}");
+    let mut hatalar = Vec::new();
+    for proje in &adlar {
+        let p = kopyala(proje);
+        let out = Command::new(env!("CARGO_BIN_EXE_uncle"))
+            .current_dir(p.parent().unwrap())
+            .env("UNCLE_CONTRACTS_DIR", root().join("contracts"))
+            .env("UNCLE_LIB_DIR", root().join("lib"))
+            .env("ERKIN_HOME", p.parent().unwrap().join("erkin-home"))
+            .args(["test", p.file_name().unwrap().to_str().unwrap()])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            hatalar.push(format!(
+                "{}: uncle test başarısız ({:?})\n{}{}",
+                proje.file_name().unwrap().to_string_lossy(),
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    assert!(hatalar.is_empty(), "kitap projelerinin uncle testleri:\n{}", hatalar.join("\n"));
+}
