@@ -1,0 +1,218 @@
+@metal
+
+// `match <ifade> { <kol>… }` — tamsayı eşleme (B1.5, tasarım §4).
+//
+//   match r {
+//       1, 2 => { … }
+//       R.A => { … }
+//       -1 => { … }
+//       _ => { … }          // isteğe bağlı varsayılan kol; en fazla bir, sonda
+//   }
+//
+// İfade bir kez hesaplanıp üretilmiş bir değişkende tutulur; kollar sırayla `==` ile denetlenir,
+// ilk eşleşen kol koşar, düşme yok. `_` yoksa eşleşmeyen durumda hiçbir şey olmaz. Şimdilik
+// yalnız deyim.
+//
+// Desen: tamsayı literali, karakter sabiti, `-literal`, `const` adı (çekirdek kancalardan önce
+// literale çevirir) ya da `Ad.Uye` (`enum` kontratı tamsayıya çevirir). Biçim denetimi ve aynı
+// desenin iki kez yazılması `program` kancasında denetlenir: değerler (`int_value`) yalnız orada
+// okunur. Kanca, `lower`'ın ürettiği `$match$…` değişkeniyle yapılan `==` karşılaştırmalarını
+// bulur; her `match` kendi değişkenini aldığı için desenler değişken adına göre gruplanır.
+// `match` kontratı `types`'tan önce listelenmelidir (`types` karşılaştırmaları yeniden yazar).
+contract match {
+    keywords [match]
+    uses [while]
+
+    // Biçim = [ifade, kollar, varsayılan]: kol = [desenler, blok]; varsayılan 0 ya da 1
+    // öğeli liste (blok).
+    parse(cur) {
+        let e = meta.parse_expr(cur)
+        meta.expect_symbol(cur, "{")
+        meta.skip_newlines(cur)
+        if meta.peek_symbol(cur, "}") {
+            meta.error(0, "`match` boş; en az bir kol yaz: `<desen> => { … }`")
+        }
+        let arms = meta.list()
+        let def = meta.list()
+        while meta.peek_symbol(cur, "}") == 0 {
+            if meta.list_len(def) != 0 {
+                meta.error(meta.parse_expr(cur), "`_` kolu sonda olmalı; ondan sonra kol yazılamaz")
+            }
+            if meta.peek_word(cur, "_") {
+                meta.expect_word(cur, "_")
+                arrow(cur)
+                meta.list_push(def, meta.parse_block(cur))
+            } else {
+                let pats = meta.list()
+                meta.list_push(pats, pattern(cur))
+                while meta.peek_symbol(cur, ",") {
+                    meta.expect_symbol(cur, ",")
+                    meta.list_push(pats, pattern(cur))
+                }
+                arrow(cur)
+                let arm = meta.list()
+                meta.list_push(arm, pats)
+                meta.list_push(arm, meta.parse_block(cur))
+                meta.list_push(arms, arm)
+            }
+            meta.skip_newlines(cur)
+        }
+        meta.expect_symbol(cur, "}")
+        let f = meta.list()
+        meta.list_push(f, e)
+        meta.list_push(f, arms)
+        meta.list_push(f, def)
+        return f
+    }
+
+    // `let t = e`; her kol için `if !(t == d1 || t == d2) goto sonraki; blok; goto bitis`;
+    // varsa varsayılan blok; `bitis`.
+    lower(form) {
+        let arms = meta.list_get(form, 1)
+        let def = meta.list_get(form, 2)
+        let t = meta.new_name()
+        let end = meta.new_label()
+        let b = meta.block()
+        meta.block_push(b, meta.let(t, meta.list_get(form, 0)))
+        let n = meta.list_len(arms)
+        let i = 0
+        while i < n {
+            let arm = meta.list_get(arms, i)
+            let pats = meta.list_get(arm, 0)
+            let cond = meta.binary("==", meta.name(t), meta.list_get(pats, 0))
+            let k = 1
+            while k < meta.list_len(pats) {
+                cond = meta.binary("||", cond, meta.binary("==", meta.name(t), meta.list_get(pats, k)))
+                k = k + 1
+            }
+            let next = meta.new_label()
+            meta.block_push(b, meta.if_not_goto(cond, next))
+            meta.block_push(b, meta.list_get(arm, 1))
+            meta.block_push(b, meta.goto(end))
+            meta.block_push(b, meta.label(next))
+            i = i + 1
+        }
+        if meta.list_len(def) != 0 {
+            meta.block_push(b, meta.list_get(def, 0))
+        }
+        meta.block_push(b, meta.label(end))
+        return b
+    }
+
+    // Desenleri denetler; programı değiştirmez.
+    program(p) {
+        let buf[16]
+        walk(p, meta.map(), buf)
+        return 0
+    }
+
+    // `_` tek başına bir kol olmalı (`1, _` yazılamaz); öbür desenler ifadedir.
+    fn pattern(cur) {
+        if meta.peek_word(cur, "_") {
+            meta.error(meta.parse_expr(cur), "`_` desenler arasında yazılamaz; varsayılan kol tek başına `_ => { … }` olur")
+        }
+        return meta.parse_expr(cur)
+    }
+
+    // `=>` iki belirteçtir: `=` ve `>`.
+    fn arrow(cur) {
+        meta.expect_symbol(cur, "=")
+        meta.expect_symbol(cur, ">")
+        return 0
+    }
+
+    // `$match$… == desen` karşılaştırmalarını arar (g: değişken adı → desen tabloları).
+    fn walk(h, g, buf) {
+        if meta.kind(h) == 24 {
+            if meta.op(h) == 9 {
+                let l = meta.child(h, 0)
+                if meta.kind(l) == 20 {
+                    if own_name(l, buf) {
+                        check(l, meta.child(h, 1), g)
+                        return 0
+                    }
+                }
+            }
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            walk(meta.child(h, i), g, buf)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Ad bu kontratın ürettiği bir ad mı (`$match$`)?
+    fn own_name(h, buf) {
+        if meta.name_text(h, buf, 16) < 8 {
+            return 0
+        }
+        return load8(buf) == 36 && load8(buf + 1) == 109 && load8(buf + 2) == 97 && load8(buf + 3) == 116 && load8(buf + 4) == 99 && load8(buf + 5) == 104 && load8(buf + 6) == 36
+    }
+
+    // Desen tabloları (değişken başına): 0..3 tamsayı değerleri (üst iki bite göre; tablo
+    // anahtarı 62 bit), 4 `Ad.Uye` desenleri (ad → (üye → 1)).
+    fn check(t, pat, g) {
+        let st = meta.map_get(g, t)
+        if st == 0 {
+            st = meta.map()
+            meta.map_set(g, t, st)
+        }
+        let k = meta.kind(pat)
+        if k == 18 {
+            note_int(st, meta.int_value(pat), pat)
+            return 0
+        }
+        if k == 23 {
+            if meta.op(pat) == 2 {
+                if meta.kind(meta.child(pat, 0)) == 18 {
+                    note_int(st, 0 - meta.int_value(meta.child(pat, 0)), pat)
+                    return 0
+                }
+            }
+        }
+        if k == 25 {
+            let base = meta.child(pat, 0)
+            if meta.kind(base) == 20 {
+                let fm = sub(st, 4)
+                let bm = meta.map_get(fm, base)
+                if bm == 0 {
+                    bm = meta.map()
+                    meta.map_set(fm, base, bm)
+                }
+                if meta.map_has(bm, pat) {
+                    dup(pat)
+                }
+                meta.map_set(bm, pat, 1)
+                return 0
+            }
+        }
+        meta.error(pat, "`match` deseni sabit olmalı: tamsayı, karakter sabiti, `-tamsayı`, `const` adı ya da `Enum.Uye`")
+        return 0
+    }
+
+    fn note_int(st, v, pat) {
+        let m = sub(st, v >> 62)
+        let lo = v & 0x3FFFFFFFFFFFFFFF
+        if meta.map_has(m, lo) {
+            dup(pat)
+        }
+        meta.map_set(m, lo, 1)
+        return 0
+    }
+
+    fn sub(st, k) {
+        let m = meta.map_get(st, k)
+        if m == 0 {
+            m = meta.map()
+            meta.map_set(st, k, m)
+        }
+        return m
+    }
+
+    fn dup(pat) {
+        meta.error(pat, "aynı desen bu `match`'te iki kez yazılmış; ilk eşleşen kol koşar, bu desen hiç eşleşmez")
+        return 0
+    }
+}

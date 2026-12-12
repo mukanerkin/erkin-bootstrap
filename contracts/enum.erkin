@@ -1,0 +1,371 @@
+@metal
+
+// `enum` — adlı tamsayı sabitleri (B1.5, tasarım §4).
+//
+//   pub enum Renk {
+//       Kirmizi            // 0
+//       Yesil = 10,        // 10
+//       Mavi               // 11
+//   }
+//
+// Üst seviye bildirim; üyeler `,` ya da satır sonuyla ayrılır, son ayırıcı isteğe bağlı.
+// Değerler 0'dan başlar, `= N` sonrakini N+1'den sürdürür; `N` tamsayı literali ya da karakter
+// sabiti. `Ad.Uye` erişimi `program` kancasında tamsayı literaline çevrilir, bildirim silinir.
+// `enum` adı şimdilik tür adı değildir.
+//
+// Görünürlük `types`'taki yapılar gibidir: özel enum yalnız kendi dosyasında, `pub enum` onu
+// `use` eden dosyalarda görünür (`pub` adlar proje genelinde tek). Fonksiyonun parametresi ya da
+// yereli, `static` adı enum adını gölgeler: `n.x` o zaman alan erişimidir.
+//
+// Sıra: kanca `types`'tan önce koşmalı, `contracts = [enum, types, …]`; yoksa `types` `Ad.Uye`'yi
+// yapı alanı sanır.
+//
+// Bağlam tamponu `c`: [0] dosya başına enum tabloları (dosya → (ad → tanım)), [8] `pub` enum'lar
+// (ad → tanım), [16] özel enum'lar (ad → dosya; başka dosyadan başvuruyu teşhis için), [24] mesaj
+// tamponu adresi, [32] mesaj uzunluğu, [40] `static` adları.
+// Tanım bir tablodur: 0 üyeler (ad → değer), 1 bildirimin dosyası.
+contract enum {
+    keywords [enum]
+    uses [while]
+
+    // Biçim = [ad, [[üye], [üye, değer], …]]; doğrulama `program` kancasında.
+    parse(cur) {
+        let name = meta.parse_ident(cur)
+        meta.expect_symbol(cur, "{")
+        let ms = meta.list()
+        meta.skip_newlines(cur)
+        while meta.peek_symbol(cur, "}") == 0 {
+            let m = meta.list()
+            meta.list_push(m, meta.parse_ident(cur))
+            if meta.peek_symbol(cur, "=") {
+                meta.expect_symbol(cur, "=")
+                meta.list_push(m, meta.parse_expr(cur))
+            }
+            meta.list_push(ms, m)
+            if meta.peek_symbol(cur, ",") {
+                meta.expect_symbol(cur, ",")
+            }
+            meta.skip_newlines(cur)
+        }
+        meta.expect_symbol(cur, "}")
+        let form = meta.list()
+        meta.list_push(form, name)
+        meta.list_push(form, ms)
+        return form
+    }
+
+    program(p) {
+        let c[48]
+        let msg[256]
+        store64(c, meta.map())
+        store64(c + 8, meta.map())
+        store64(c + 16, meta.map())
+        store64(c + 24, msg)
+        store64(c + 32, 0)
+        store64(c + 40, meta.map())
+        let n = meta.child_count(p)
+        let i = 0
+        while i < n {
+            let d = meta.child(p, i)
+            if meta.kind(d) == 5 && meta.name_eq(d, "enum") {
+                declare(d, c)
+                meta.replace(d, 0)
+            }
+            if meta.kind(d) == 4 {
+                meta.map_set(load64(c + 40), d, 1)
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < n {
+            let h = meta.child(p, i)
+            let locals = meta.map()
+            if meta.kind(h) == 2 {
+                collect(h, locals)
+            }
+            walk(h, locals, c)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Bildirimi denetleyip tablolara yazar.
+    fn declare(d, c) {
+        let form = meta.child(d, 0)
+        let name = meta.child(form, 0)
+        let ms = meta.child(form, 1)
+        let f = meta.file_of(d)
+        let own = meta.map_get(load64(c), f)
+        if own == 0 {
+            own = meta.map()
+            meta.map_set(load64(c), f, own)
+        }
+        let vis = meta.is_pub(d)
+        if meta.map_has(own, name) {
+            msg_start(c)
+            msg_q(c, name)
+            msg_str(c, " enum'u bu dosyada iki kez tanımlı")
+            msg_fail(d, c)
+        }
+        if meta.child_count(ms) == 0 {
+            msg_start(c)
+            msg_q(c, name)
+            msg_str(c, " enum'u boş; en az bir üye yaz")
+            msg_fail(d, c)
+        }
+        if vis {
+            if meta.map_has(load64(c + 8), name) {
+                msg_start(c)
+                msg_q(c, name)
+                msg_str(c, " ")
+                msg_file(c, meta.map_get(meta.map_get(load64(c + 8), name), 1))
+                msg_str(c, " dosyasında da `pub enum` olarak tanımlı; `pub enum` adları proje genelinde tek olmalı")
+                msg_fail(d, c)
+            }
+        }
+        let members = meta.map()
+        let seen = meta.map()
+        let next = 0
+        let k = meta.child_count(ms)
+        let j = 0
+        while j < k {
+            let m = meta.child(ms, j)
+            let mn = meta.child(m, 0)
+            if meta.child_count(m) == 2 {
+                let v = meta.child(m, 1)
+                if meta.kind(v) != 18 {
+                    msg_start(c)
+                    msg_q(c, mn)
+                    msg_str(c, " üyesinin değeri tamsayı literali ya da karakter sabiti olmalı")
+                    msg_fail(v, c)
+                }
+                next = meta.int_value(v)
+            }
+            if meta.map_has(members, mn) {
+                msg_start(c)
+                msg_q(c, mn)
+                msg_str(c, " üyesi ")
+                msg_q(c, name)
+                msg_str(c, " enum'unda iki kez yazılmış")
+                msg_fail(mn, c)
+            }
+            let vm = sub(seen, next >> 62)
+            let lo = next & 0x3FFFFFFFFFFFFFFF
+            if meta.map_has(vm, lo) {
+                msg_start(c)
+                msg_q(c, mn)
+                msg_str(c, " üyesinin değeri ")
+                msg_num(c, next)
+                msg_str(c, ", ")
+                msg_q(c, meta.map_get(vm, lo))
+                msg_str(c, " üyesiyle aynı; enum değerleri farklı olmalı")
+                msg_fail(mn, c)
+            }
+            meta.map_set(vm, lo, mn)
+            meta.map_set(members, mn, next)
+            next = next + 1
+            j = j + 1
+        }
+        let def = meta.map()
+        meta.map_set(def, 0, members)
+        meta.map_set(def, 1, f)
+        meta.map_set(own, name, def)
+        if vis {
+            meta.map_set(load64(c + 8), name, def)
+        } else {
+            meta.map_set(load64(c + 16), name, f)
+        }
+        return 0
+    }
+
+    fn sub(st, k) {
+        let m = meta.map_get(st, k)
+        if m == 0 {
+            m = meta.map()
+            meta.map_set(st, k, m)
+        }
+        return m
+    }
+
+    // Fonksiyonun parametre ve yerel adları (kapsamdan bağımsız; gölgeleme için).
+    fn collect(h, locals) {
+        let k = meta.kind(h)
+        if k == 3 || k == 8 || k == 9 {
+            meta.map_set(locals, h, 1)
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            collect(meta.child(h, i), locals)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // `Ad.Uye` alan düğümlerini tamsayıyla değiştirir.
+    fn walk(h, locals, c) {
+        if meta.kind(h) == 25 {
+            let b = meta.child(h, 0)
+            if meta.kind(b) == 20 {
+                if meta.map_has(locals, b) == 0 && meta.map_has(load64(c + 40), b) == 0 {
+                    let def = lookup(b, c)
+                    if def != 0 {
+                        let members = meta.map_get(def, 0)
+                        if meta.map_has(members, h) == 0 {
+                            msg_start(c)
+                            msg_q(c, b)
+                            msg_str(c, " enum'unda ")
+                            msg_q(c, h)
+                            msg_str(c, " üyesi yok")
+                            msg_fail(h, c)
+                        }
+                        meta.replace(h, meta.int(meta.map_get(members, h)))
+                        return 0
+                    }
+                }
+            }
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            walk(meta.child(h, i), locals, c)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Adın enum tanımı: önce adın kendi dosyasının enum'ları, sonra `pub` enum'lar. Başka
+    // dosyanın özel enum'u ya da `use` edilmemiş dosyanın `pub` enum'u teşhistir; hiç yoksa 0.
+    fn lookup(b, c) {
+        let f = meta.file_of(b)
+        let own = meta.map_get(load64(c), f)
+        if own != 0 {
+            if meta.map_has(own, b) {
+                return meta.map_get(own, b)
+            }
+        }
+        if meta.map_has(load64(c + 8), b) {
+            let def = meta.map_get(load64(c + 8), b)
+            let df = meta.map_get(def, 1)
+            if meta.uses_file(f, df) == 0 {
+                msg_start(c)
+                msg_q(c, b)
+                msg_str(c, " enum'u ")
+                msg_file(c, df)
+                msg_str(c, " dosyasında `pub`")
+                let start = load64(c + 32)
+                msg_str(c, "; `use ")
+                if msg_module(c, df) {
+                    msg_str(c, "` ekle")
+                } else {
+                    // Test dosyası `use` edilemez: ipucu yok.
+                    store64(c + 32, start)
+                    msg_str(c, " ama bu dosya onu göremez")
+                }
+                msg_fail(b, c)
+            }
+            return def
+        }
+        if meta.map_has(load64(c + 16), b) {
+            msg_start(c)
+            msg_q(c, b)
+            msg_str(c, " enum'u ")
+            msg_file(c, meta.map_get(load64(c + 16), b))
+            msg_str(c, " dosyasına özel; o dosyada `pub enum ")
+            msg_name(c, b)
+            msg_str(c, "` yaz")
+            msg_fail(b, c)
+        }
+        return 0
+    }
+
+    // ---- mesaj (`types`'taki yardımcıların eşi) ----
+
+    fn msg_start(c) {
+        store64(c + 32, 0)
+        store8(load64(c + 24), 0)
+        return 0
+    }
+
+    // Dizeyi mesaja ekler (255 baytta keser).
+    fn msg_str(c, s) {
+        let buf = load64(c + 24)
+        let n = load64(c + 32)
+        while load8(s) != 0 && n < 255 {
+            store8(buf + n, load8(s))
+            n = n + 1
+            s = s + 1
+        }
+        store8(buf + n, 0)
+        store64(c + 32, n)
+        return 0
+    }
+
+    fn msg_name(c, h) {
+        let n = load64(c + 32)
+        store64(c + 32, n + meta.name_text(h, load64(c + 24) + n, 256 - n))
+        return 0
+    }
+
+    // Adı ters tırnak içinde ekler.
+    fn msg_q(c, h) {
+        msg_str(c, "`")
+        msg_name(c, h)
+        msg_str(c, "`")
+        return 0
+    }
+
+    // Dosyanın yolunu ters tırnak içinde ekler (`src/nesne.erkin`).
+    fn msg_file(c, f) {
+        msg_str(c, "`")
+        let n = load64(c + 32)
+        store64(c + 32, n + meta.file_text(f, load64(c + 24) + n, 256 - n))
+        msg_str(c, "`")
+        return 0
+    }
+
+    // Dosyanın modül adını ekler (`src/nesne.erkin` → `nesne`). Dosya `src/<ad>.erkin`
+    // biçiminde değilse (test dosyası) hiçbir şey eklemez ve 0 döner.
+    fn msg_module(c, f) {
+        let buf = load64(c + 24)
+        let n = load64(c + 32)
+        let at = buf + n
+        let m = meta.file_text(f, at, 256 - n)
+        let ok = m > 10 && load8(at) == 115 && load8(at + 1) == 114 && load8(at + 2) == 99 && load8(at + 3) == 47 && load8(at + m - 6) == 46
+        if ok == 0 {
+            store8(at, 0)
+            return 0
+        }
+        let k = 0
+        while k < m - 10 {
+            store8(at + k, load8(at + 4 + k))
+            k = k + 1
+        }
+        store8(at + k, 0)
+        store64(c + 32, n + k)
+        return 1
+    }
+
+    // Sayıyı ondalık ekler (işaretsiz).
+    fn msg_num(c, v) {
+        let d[24]
+        let i = 23
+        store8(d + i, 0)
+        i = i - 1
+        store8(d + i, 48 + urem(v, 10))
+        v = udiv(v, 10)
+        while v != 0 {
+            i = i - 1
+            store8(d + i, 48 + urem(v, 10))
+            v = udiv(v, 10)
+        }
+        msg_str(c, d + i)
+        return 0
+    }
+
+    // Mesajla teşhis verir (dönmez).
+    fn msg_fail(h, c) {
+        meta.error(h, load64(c + 24))
+        return 0
+    }
+}

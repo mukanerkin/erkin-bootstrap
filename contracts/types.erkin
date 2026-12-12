@@ -280,6 +280,10 @@ contract types {
         let i = 0
         while i < n {
             let d = meta.child(p, i)
+            // `enum` kancası koşmadan buraya gelen bildirim: `Ad.Uye` yapı alanı sanılırdı.
+            if meta.kind(d) == 5 && meta.name_eq(d, "enum") {
+                meta.error(d, "`enum` kontratı `types`'tan önce listelenmeli: contracts = [enum, types]")
+            }
             if meta.kind(d) == 5 && meta.name_eq(d, "struct") {
                 let form = meta.child(d, 0)
                 let name = meta.child(form, 0)
