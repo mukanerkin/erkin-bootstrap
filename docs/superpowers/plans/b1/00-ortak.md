@@ -14,6 +14,8 @@
 - **Dil özelliği eklenmez.** Kitap projeleri bugünkü Erkin'le yazılır. Bir port bugünkü Erkin'le yazılamıyorsa (ör. VM'de taklit edilmeyen bir sistem çağrısı) dur ve ana oturuma sor.
 - **Başvuru kitap klasörü yalnız okunur:** `/projects/books/programlama-dilleri` altında hiçbir şey değiştirilmez; başvuru kodunu derlemek gerekirse çıktılar scratchpad'e.
 
+**Dizin adları alt çizgilidir** (`c_sayac`, `zig_chip8`): proje adı = giriş dosyası adı ve M5'ten beri tanımlayıcı olmak zorunda (E0063). `uncle new` tanımlayıcı olmayan adı E0032 ile reddeder (Görev 1, ana oturum kararı).
+
 ## Paylaşılan arayüzler (sözleşme)
 
 ```text
@@ -23,7 +25,7 @@ arama: <proje>/src/<yol>.erkin → $ERKIN_HOME/lib (yoksa ~/.erkin/lib) → $UNC
 uncle check: dış modül başına `modül <yol> → <dosya>` satırı
 
 // Kitap örnek düzeni (Görev 1 koşucuyu yazar; Görev 3–5 doldurur)
-tests/kitap/<kitap>-<proje>/            // uncle projesi (src/config.erkin, src/<kitap>-<proje>.erkin ya da proje adı)
+tests/kitap/<kitap>_<proje>/            // uncle projesi (src/config.erkin, src/<kitap>-<proje>.erkin ya da proje adı)
 tests/kitap/<…>/ornekler/<ad>.args      // isteğe bağlı: `args:` değeri, ör. input:girdi.txt, repeat:5
 tests/kitap/<…>/ornekler/<ad>.girdi     // isteğe bağlı: stdin
 tests/kitap/<…>/ornekler/<ad>.cikti     // zorunlu: beklenen stdout (bayt bayt)
@@ -96,4 +98,4 @@ Kitap portları (Görev 3–5) kütüphanede olmayan bir yardımcıya ihtiyaç d
 | 2 | [gorev-02.md](gorev-02.md) | `lib/`: text, io, args, rand, time | `lib/*.erkin`, `lib/README.md`, `crates/uncle/tests/b1_lib.rs` | — | 1 | — |
 | 3 | [gorev-03.md](gorev-03.md) | Kitap portları: üst düzey diller (13 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | — |
 | 4 | [gorev-04.md](gorev-04.md) | Kitap portları: assembly kitapları (8 proje) | `tests/kitap/` (yalnız kendi dizinleri) | 1, 2 | 2 | — |
-| 5 | [gorev-05.md](gorev-05.md) | CHIP-8 capstone | `tests/kitap/zig-chip8/` | 1, 2 | 2 | — |
+| 5 | [gorev-05.md](gorev-05.md) | CHIP-8 capstone | `tests/kitap/zig_chip8/` | 1, 2 | 2 | — |

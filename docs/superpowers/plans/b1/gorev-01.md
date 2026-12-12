@@ -12,7 +12,7 @@
 - Teşhis: proje dosyası `src/a/b.erkin`, dış dosya mutlak yol.
 - `uncle check`: her dış modül için `modül <yol> → <dosya>` satırı (kontrat satırlarından sonra).
 - `uncle test`: test dosyasının `use`'ları da aynı aramayla.
-- **Kitap koşucusu** `kitap.rs`: `tests/kitap/*/ornekler/` altındaki her örneği (00-ortak düzeni) iki hedefte `uncle run <proje> [with args:"…"]` ile, `.girdi` stdin'e verilerek koşturur; stdout `.cikti` ile, çıkış kodu `.kod` (yoksa 0) ile aynı olmalı; rapor proje/örnek/hedefi adlandırır. `.cikti`'siz örnek, tanınmayan uzantı ya da `ornekler/`'i olmayan `tests/kitap/` projesi test hatası. Bu görev bir **örnek port** ekler: `tests/kitap/ornek-selam/` (kitaptan bağımsız, iki örnekli) — koşucunun kanıtı; Görev 3–5 gerçek portları ekler.
+- **Kitap koşucusu** `kitap.rs`: `tests/kitap/*/ornekler/` altındaki her örneği (00-ortak düzeni) iki hedefte `uncle run <proje> [with args:"…"]` ile, `.girdi` stdin'e verilerek koşturur; stdout `.cikti` ile, çıkış kodu `.kod` (yoksa 0) ile aynı olmalı; rapor proje/örnek/hedefi adlandırır. `.cikti`'siz örnek, tanınmayan uzantı ya da `ornekler/`'i olmayan `tests/kitap/` projesi test hatası. Bu görev bir **örnek port** ekler: `tests/kitap/ornek_selam/` (kitaptan bağımsız, iki örnekli) — koşucunun kanıtı; Görev 3–5 gerçek portları ekler.
 
 - [ ] **Adım 1: Başarısız testleri yaz**
 
@@ -29,7 +29,7 @@
 #[test] fn lib_dosyasinin_use_u()          // lib/a.erkin `use b` → lib/b.erkin bulunur
 #[test] fn lib_hata_mutlak_yol()           // lib dosyasındaki tür hatası → mutlak yol
 #[test] fn taninmayan_dosya_hala_e0063()   // src/notlar.txt → E0063; src/alt-dizin/ (tanımlayıcı değil) → E0063
-#[test] fn kitap_kosucusu_ornek()          // tests/kitap/ornek-selam iki hedefte geçer
+#[test] fn kitap_kosucusu_ornek()          // tests/kitap/ornek_selam iki hedefte geçer
 #[test] fn kitap_kosucusu_eksik_cikti()    // geçici bir kitap dizininde .cikti'siz örnek → koşucu hata verir
 ```
 

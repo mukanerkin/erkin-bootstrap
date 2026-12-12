@@ -6,19 +6,19 @@
 
 | # | Proje | Dizin |
 |---|---|---|
-| 1 | Selamlama CLI (C `mini-proje-cli`) | `tests/kitap/c-cli` |
-| 6 | Diziyi yerinde ters çevirme (C `ters-cevir`) | `tests/kitap/c-ters-cevir` |
-| 8 | Bayrak maskesi (C `bayraklar`) | `tests/kitap/c-bayraklar` |
-| 10 | `wc` benzeri sayaç (C `sayac`) | `tests/kitap/c-sayac` |
-| 11 | Durum makinesi (Rust `durum-makinesi` turnike) | `tests/kitap/rust-durum-makinesi` |
-| 12 | Sayı satırı toplayıcı (Zig `arac`, tamsayı) | `tests/kitap/zig-arac` |
-| 13 | Halka tampon (C `ring-buffer`) | `tests/kitap/c-ring-buffer` |
-| 14 | Kesir tipi (Python `kesir`) | `tests/kitap/py-kesir` |
-| 15 | Hesap makinesi CLI (Ada `hesap`) | `tests/kitap/ada-hesap` |
-| 16 | Sözleşmeli sıralama + ikili arama (Ada `siralama`) | `tests/kitap/ada-siralama` |
-| 17 | Taşma güvenli `aralik` + testler (C `test`) | `tests/kitap/c-aralik` (`uncle test` testleri de) |
-| 18 | Envanter raporu (Go `envanter`, kuruş tamsayı) | `tests/kitap/go-envanter` |
-| 20 | Çok dosyalı metin kütüphanesi (Rust `kutuphane`) | `tests/kitap/rust-kutuphane` (dizinli `use` ile) |
+| 1 | Selamlama CLI (C `mini-proje-cli`) | `tests/kitap/c_cli` |
+| 6 | Diziyi yerinde ters çevirme (C `ters-cevir`) | `tests/kitap/c_ters_cevir` |
+| 8 | Bayrak maskesi (C `bayraklar`) | `tests/kitap/c_bayraklar` |
+| 10 | `wc` benzeri sayaç (C `sayac`) | `tests/kitap/c_sayac` |
+| 11 | Durum makinesi (Rust `durum-makinesi` turnike) | `tests/kitap/rust_durum_makinesi` |
+| 12 | Sayı satırı toplayıcı (Zig `arac`, tamsayı) | `tests/kitap/zig_arac` |
+| 13 | Halka tampon (C `ring-buffer`) | `tests/kitap/c_ring_buffer` |
+| 14 | Kesir tipi (Python `kesir`) | `tests/kitap/py_kesir` |
+| 15 | Hesap makinesi CLI (Ada `hesap`) | `tests/kitap/ada_hesap` |
+| 16 | Sözleşmeli sıralama + ikili arama (Ada `siralama`) | `tests/kitap/ada_siralama` |
+| 17 | Taşma güvenli `aralik` + testler (C `test`) | `tests/kitap/c_aralik` (`uncle test` testleri de) |
+| 18 | Envanter raporu (Go `envanter`, kuruş tamsayı) | `tests/kitap/go_envanter` |
+| 20 | Çok dosyalı metin kütüphanesi (Rust `kutuphane`) | `tests/kitap/rust_kutuphane` (dizinli `use` ile) |
 
 **Kurallar:**
 - Her proje 00-ortak örnek düzeninde; `ornekler/KAYNAK.md` başvuru yolunu ve çıktıyı üreten komutu (ya da kitap metnindeki yeri) yazar. Başvuru kodu derlenecekse çıktılar scratchpad'e; kitap klasörüne dokunulmaz.

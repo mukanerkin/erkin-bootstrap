@@ -74,7 +74,7 @@ use text, third_party/foo/bar
 
 ## 4. Kitap projeleri
 
-- Her proje bir uncle projesidir: `tests/kitap/<kitap>-<proje>/` (ör. `tests/kitap/c-sayac`).
+- Her proje bir uncle projesidir: `tests/kitap/<kitap>_<proje>/` (ör. `tests/kitap/c_sayac`).
 - **Örnek çalıştırmalar** `tests/kitap/<…>/ornekler/<ad>.*`: `.args` (isteğe bağlı, `args:` değeri),
   `.girdi` (isteğe bağlı stdin), `.cikti` (beklenen stdout), `.kod` (beklenen çıkış kodu). Ortak bir cargo
   testi bütün örnekleri iki hedefte koşturur.
