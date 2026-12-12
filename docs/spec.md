@@ -1,4 +1,4 @@
-# Erkin dil tanımı (M4-1)
+# Erkin dil tanımı (M4-1b)
 
 Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
 [tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-cekirdek-dil.md`, §6 uncle: `06-uncle.md`).
@@ -64,19 +64,27 @@ Tamsayı (ondalık, `0x…`, `0b…`; u64 sınırı), dize (`"…"`; kaçışlar
 
 | Seviye | Operatörler | Not |
 |---|---|---|
-| 1 | `== != < <= > >=` | **zincirlenmez** (`a < b < c` E0005); 0/1 üretir |
-| 2 | `\|` | |
-| 3 | `^` | |
-| 4 | `&` | |
-| 5 | `<< >>` | |
-| 6 | `+ -` | |
-| 7 | `* / %` | `/ %` yalnız okunur (yukarıda) |
-| 8 | `e as T` | soldan, tekrarlanabilir: `-x as u32` = `(-x) as u32` |
-| 9 | tekli `-` `~` `&ad` | |
-| 10 | sonek `e.ad` `e[i]` | en sıkı |
+| 1 | `\|\|` | mantıksal veya, kısa devreli (M4-1b) |
+| 2 | `&&` | mantıksal ve, kısa devreli (M4-1b) |
+| 3 | `== != < <= > >=` | **zincirlenmez** (`a < b < c` E0005); 0/1 üretir |
+| 4 | `\|` | |
+| 5 | `^` | |
+| 6 | `&` | |
+| 7 | `<< >>` | |
+| 8 | `+ -` | |
+| 9 | `* / %` | `/ %` yalnız okunur (yukarıda) |
+| 10 | `e as T` | soldan, tekrarlanabilir: `-x as u32` = `(-x) as u32` |
+| 11 | tekli `-` `~` `&ad` | |
+| 12 | sonek `e.ad` `e[i]` | en sıkı |
 
-Aynı seviyede soldan birleşir. Bu C'den farklıdır: karşılaştırma en düşüktür, bu yüzden
-`a & 1 == 0` ifadesi `(a & 1) == 0` demektir. `/` ve `%` okunur ama anlamlarını bir kontrat verir (yoksa E0006); `!` çekirdekte yoktur (E0006).
+Aynı seviyede soldan birleşir. Bu C'den farklıdır: bit işleçleri karşılaştırmadan sıkıdır, bu yüzden
+`a & 1 == 0` ifadesi `(a & 1) == 0` demektir; `a < b && c < d` ise `(a < b) && (c < d)`.
+`/` ve `%` okunur ama anlamlarını bir kontrat verir (yoksa E0006). `!` çekirdekte yoktur (E0006); `x == 0` yazılır.
+
+**`&&` ve `||` (M4-1b):** sonuç 0 ya da 1'dir (sıfır olmayan her değer doğrudur). Kısa devrelidir: `a && b`'de
+`a` 0 ise, `a || b`'de `a` sıfırdan farklıysa `b` hiç hesaplanmaz (yan etkileri de olmaz). İfadenin her yerinde
+geçerlidir (çağrı argümanı, `let`, `return`, iç içe parantez) ve kontrat kodunda da aynı anlamı taşır.
+Belirteç en uzun eşleşmeyle okunur: `a&&b` mantıksal ve'dir; bit-ve ile adres almak için boşluk gerekir: `a & &x`.
 Çekirdek optimizasyon yapmaz: sabit katlama yoktur, `2 + 3` çalışma anında toplanır
 (`len("…")` dize sabitinin özelliğidir, istisna değildir).
 
@@ -272,10 +280,45 @@ tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
 | yalnız `program` | `is(h, "tür")` `child_count(h)` `child(h, i)` | 1/0 · sayı · düğüm (sınır dışı E0050) |
 | | `int_value(h)` `name_eq(h, ad)` `op_eq(h, "/")` `type_of(h)` | sayı · 1/0 · 1/0 · tür düğümü ya da 0 |
 | | `set_type(h, T)` `replace(h, x)` `layer()` `static_buf(ad, n)` | 0 · 0 · 0..3 · `static ad[n]` düğümü |
+| | `parent(h)` (M4-1b) | üst düğüm; kök, henüz yerleştirilmemiş öğe ve `parent(0)` 0 |
+| sayı kodları (M4-1b) | `kind(h)` `kind_code("ad")` | düğüm türü kodu (aşağıda); `kind(0)` 0, düğüm olmayan tutamaç E0050, bilinmeyen ad E0045 |
+| | `op(h)` `op_code("+")` | işleç kodu (aşağıda); `unary`/`binary` dışı E0050, bilinmeyen işleç E0045 |
+| tablo (M4-1b) | `map_keys(m)` | anahtarların `list`'i, **ekleme sırasıyla**; tamsayı anahtar sayı, metin anahtar `name` tutamacı olarak; var olan anahtara `map_set` sırayı değiştirmez |
 
-"Yalnız `program`" satırındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045.
+"Yalnız `program`" satırındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045. Sayı kodu işlevleri ve
+`map_keys` her kancada çalışır. `kind(h)` kurucuyla yapılmış öğeler (`int(1)`, `call(…)` …) için de türünün kodunu
+verir. `replace`'ten sonra `h`'nin üst düğümü değişmez.
 
-`binary` işleç dizesi çekirdeğin işleçleridir (`+ - * & | ^ << >> == != < <= > >=`).
+`binary` işleç dizesi çekirdeğin işleçleridir (`+ - * & | ^ << >> == != < <= > >= && ||`).
+
+**Düğüm türü kodları** (`kind`/`kind_code`; düğüm ağacı tablosundaki sırayla):
+
+| Kod | Tür | Kod | Tür | Kod | Tür |
+|---|---|---|---|---|---|
+| 1 | `program` | 11 | `set` | 21 | `addr` |
+| 2 | `fn` | 12 | `return` | 22 | `call` |
+| 3 | `param` | 13 | `expr_stmt` | 23 | `unary` |
+| 4 | `static` | 14 | `if` | 24 | `binary` |
+| 5 | `decl` | 15 | `label` | 25 | `field` |
+| 6 | `block` | 16 | `goto` | 26 | `index` |
+| 7 | `list` | 17 | `raw` | 27 | `cast` |
+| 8 | `let` | 18 | `int` | 28 | `type_name` |
+| 9 | `let_buf` | 19 | `str` | 29 | `type_ptr` |
+| 10 | `assign` | 20 | `name` | 30 | `type_array` |
+
+**İşleç kodları** (`op`/`op_code`): 1 `+`, 2 `-`, 3 `*`, 4 `&`, 5 `|`, 6 `^`, 7 `<<`, 8 `>>`, 9 `==`, 10 `!=`,
+11 `<`, 12 `<=`, 13 `>`, 14 `>=`, 15 `/`, 16 `%`, 17 `&&`, 18 `||`, 19 `~`. Tekli `-` 2 döner.
+
+### Meta-VM hızı
+
+Kontrat kancaları adım sınırlı bir sanal makinede çalışır (kanca başına 10M adım, `program` kancasında 200M).
+Saniyedeki adım sayısını ölçen sınama isteğe bağlıdır (`#[ignore]`) ve şöyle koşturulur:
+
+```bash
+cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
+```
+
+Çıktısı `meta-VM: N adım, T sn, S milyon adım/sn` satırıdır.
 
 ### Kurulumla gelen kontratlar
 
@@ -368,7 +411,7 @@ Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  -
 | E0042 | kontrat adım sınırını aştı |
 | E0043 | çekirdek kelimesi sahiplenilemez |
 | E0044 | kelimeyi iki kontrat sahipleniyor |
-| E0045 | kontratın kendi hatası (`meta.error`, VM'de sıfıra bölme, geçersiz adres) |
+| E0045 | kontratın kendi hatası (`meta.error`, VM'de sıfıra bölme ya da taşma, geçersiz adres, eksik kanca, meta işlevinin yanlış kullanımı) |
 | E0046 | kontrat bulunamadı (aranan yollar listelenir) |
 | E0047 | `extends` hedefi ya da `base.` kancası yok |
 | E0048 | kontrat kendini `uses` ile kullanıyor |

@@ -130,6 +130,11 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         self.contract
     }
 
+    /// Kancayı tetikleyen kelimenin konumu.
+    pub(crate) fn at(&self) -> Span {
+        self.at
+    }
+
     /// `parse` kancasının döndürdüğü öğeyi üst seviye biçime çevirir (tasarım §4).
     pub fn take_form(&self, h: u64) -> Result<Form, Diagnostic> {
         self.form_at(h, 0)
@@ -238,19 +243,15 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     pub(crate) fn bad(&self, func: &str, expected: &str, h: u64) -> Diagnostic {
         let span = self.entry(h).map(|(_, s)| *s).unwrap_or(self.at);
-        diag::bad_handle(self.contract, func, &format!("beklenen: {expected}"), Some(span))
+        diag::bad_handle(self.contract, func, expected, Some(span))
     }
 
-    pub(crate) fn fail(&self, message: &str) -> Diagnostic {
-        diag::contract_error(self.contract, message, Some(self.at))
-    }
 
     fn cursor(&mut self, f: MetaFn, h: u64) -> Result<&mut Cursor<'a, 'h>, Diagnostic> {
         if !matches!(self.item(h), Some(Item::Cursor)) {
             return Err(self.bad(f.name(), "imleç", h));
         }
-        let msg = format!("`meta.{}` imleç olmadan çağrıldı", f.name());
-        let err = self.fail(&msg);
+        let err = diag::meta_no_cursor(self.contract, f.name(), self.at);
         match self.cur.as_deref_mut() {
             Some(c) => Ok(c),
             None => Err(err),
@@ -345,7 +346,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     fn width(&self, f: MetaFn, w: u64) -> Result<u64, Diagnostic> {
         match w {
             8 | 16 | 32 | 64 => Ok(w),
-            _ => Err(self.fail(&format!("`meta.{}`: genişlik 8, 16, 32 ya da 64 olmalı, {w} verildi", f.name()))),
+            _ => Err(diag::meta_bad_width(self.contract, f.name(), w, self.at)),
         }
     }
 
@@ -403,7 +404,7 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::Binary => {
                 let op = self.string(f, a[0], mem, "işleç")?;
                 let Some(&(_, bop)) = BINOPS.iter().find(|(s, _)| *s == op) else {
-                    return Err(self.fail(&format!("bilinmeyen işleç `{op}`")));
+                    return Err(diag::meta_unknown_binop(self.contract, &op, self.at));
                 };
                 let lhs = Box::new(self.expr(f, a[1])?);
                 let rhs = Box::new(self.expr(f, a[2])?);
@@ -486,7 +487,7 @@ impl MetaHost for Host<'_, '_, '_> {
                 let v = self.list(f, a[0])?;
                 match usize::try_from(a[1]).ok().and_then(|i| v.get(i)) {
                     Some(&x) => Ok(x),
-                    None => Err(self.fail(&format!("`meta.list_get`: indeks {} liste uzunluğunu ({}) aşıyor", a[1], v.len()))),
+                    None => Err(diag::meta_list_index(self.contract, a[1], v.len(), self.at)),
                 }
             }
             MetaFn::ListLen => Ok(self.list(f, a[0])?.len() as u64),
@@ -628,6 +629,7 @@ mod tests {
         let e = kos(&mut h, &["%"], kotu).unwrap_err();
         assert_eq!(e.code, "E0045", "bilinmeyen işleç E0045 olmalı: {}", e.message);
         assert!(e.message.contains('%') && e.message.contains("deneme"), "mesaj işleci ve kontratı anmalı: {}", e.message);
+        assert_eq!(e.message, diag::meta_unknown_binop("deneme", "%", Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
     }
 
     #[test]
@@ -715,6 +717,7 @@ mod tests {
         assert_eq!(kos(&mut h, &[], mc(MetaFn::ListGet, vec![i(l), i(1)])).unwrap(), 7, "list_get(1) yedi olmalı");
         let e = kos(&mut h, &[], mc(MetaFn::ListGet, vec![i(l), i(2)])).unwrap_err();
         assert_eq!(e.code, "E0045", "aralık dışı indeks E0045 olmalı: {}", e.message);
+        assert_eq!(e.message, diag::meta_list_index("deneme", 2, 2, Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
     }
 
     #[test]
@@ -822,6 +825,7 @@ mod tests {
         let e = kos(&mut h, &[], mc(MetaFn::Load, vec![i(12), mc(MetaFn::Int, vec![i(64)])])).unwrap_err();
         assert_eq!(e.code, "E0045", "geçersiz genişlik E0045 olmalı: {}", e.message);
         assert!(e.message.contains("12"), "mesaj genişliği anmalı: {}", e.message);
+        assert_eq!(e.message, diag::meta_bad_width("deneme", "load", 12, Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
         let e = kos(&mut h, &[], mc(MetaFn::Store, vec![i(7), mc(MetaFn::Int, vec![i(64)]), mc(MetaFn::Int, vec![i(1)])])).unwrap_err();
         assert_eq!(e.code, "E0045", "store'da da geçersiz genişlik E0045 olmalı: {}", e.message);
         let blk = kos(&mut h, &[], mc(MetaFn::Block, vec![])).unwrap();
@@ -871,6 +875,7 @@ mod tests {
         assert_eq!(e.code, "E0050", "int'in işleci yoktur: {}", e.message);
         let e = kos(&mut h, &["yok"], mc(MetaFn::KindCode, vec![s(0)])).unwrap_err();
         assert_eq!(e.code, "E0045", "bilinmeyen tür adı E0045 olmalı: {}", e.message);
+        assert_eq!(e.message, diag::meta_unknown_kind("deneme", "kind_code", "yok", Span { line: 1, col: 1 }).message, "metin kurucudan gelmeli");
     }
 
     /// `m` tablosunun anahtar listesi: sayılar olduğu gibi, adlar metinleriyle.

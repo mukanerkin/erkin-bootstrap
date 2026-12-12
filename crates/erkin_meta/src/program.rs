@@ -828,7 +828,7 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
         MetaFn::Is => {
             let name = host.string(f, a[1], mem, "dize")?;
             let Some(k) = Kind::from_name(&name) else {
-                return Err(host.fail(&format!("`meta.is`: bilinmeyen düğüm türü `{name}`")));
+                return Err(diag::meta_unknown_kind(host.contract(), fname, &name, host.at()));
             };
             if a[0] == 0 {
                 return Ok(0);
@@ -901,7 +901,7 @@ pub(crate) fn code_call(host: &Host, f: MetaFn, a: &[u64], mem: &Memory) -> Resu
             let name = host.string(f, a[0], mem, "dize")?;
             match Kind::from_name(&name) {
                 Some(k) => Ok(k.code()),
-                None => Err(host.fail(&format!("`meta.kind_code`: bilinmeyen düğüm türü `{name}`"))),
+                None => Err(diag::meta_unknown_kind(host.contract(), fname, &name, host.at())),
             }
         }
         MetaFn::Op => match host.item(a[0]).and_then(item_op).and_then(Op::name).and_then(op_code) {
@@ -912,10 +912,10 @@ pub(crate) fn code_call(host: &Host, f: MetaFn, a: &[u64], mem: &Memory) -> Resu
             let name = host.string(f, a[0], mem, "işleç")?;
             match op_code(&name) {
                 Some(c) => Ok(c),
-                None => Err(host.fail(&format!("`meta.op_code`: bilinmeyen işleç `{name}`"))),
+                None => Err(diag::meta_unknown_op_code(host.contract(), &name, host.at())),
             }
         }
-        _ => Err(host.fail(&format!("`meta.{fname}` sayı kodu işlevi değil"))),
+        _ => Err(diag::meta_not_code_fn(host.contract(), fname, host.at())),
     }
 }
 

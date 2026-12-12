@@ -138,7 +138,7 @@ pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<
     let program_hook = id_of("program").filter(|_| c.program_hook.is_some()).or(cc.base_program);
     // Zincirde ikisinden biri yeterli: `program` kancası kelimesiz bir kontratı da taşıyabilir.
     if lower_hook.is_none() && program_hook.is_none() {
-        return Err(diag::contract_error(&c.name, "kontratın `lower` ya da `program` kancası yok", Some(c.span)));
+        return Err(diag::contract_no_hooks(&c.name, c.span));
     }
     Ok(ContractIr {
         module: Module { functions, strings, statics: Vec::new(), main: 0, uses_args },

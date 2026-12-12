@@ -134,7 +134,7 @@ fn eval_bin(op: BinOp, a: u64, b: u64, contract: &str) -> Result<u64, Diagnostic
         BinOp::Urem => a % b,
         // x86 `idiv` MIN / -1'de #DE verir; VM çökmek yerine teşhis üretir.
         BinOp::Sdiv | BinOp::Srem if sa == i64::MIN && sb == -1 => {
-            return Err(diag::contract_error(contract, "işaretli bölme taşması", None))
+            return Err(diag::meta_signed_div_overflow(contract))
         }
         BinOp::Sdiv => (sa / sb) as u64,
         BinOp::Srem => (sa % sb) as u64,
@@ -142,7 +142,7 @@ fn eval_bin(op: BinOp, a: u64, b: u64, contract: &str) -> Result<u64, Diagnostic
 }
 
 fn pop(stack: &mut Vec<u64>, contract: &str) -> Result<u64, Diagnostic> {
-    stack.pop().ok_or_else(|| diag::contract_error(contract, "değer yığını boş (bozuk IR)", None))
+    stack.pop().ok_or_else(|| diag::meta_stack_empty(contract))
 }
 
 fn align8(n: usize) -> usize {
@@ -217,14 +217,10 @@ impl Vm {
         // Çerçeve açar: yerel + 16 bayt (kaydedilmiş rbp/dönüş yeri) + parametreler.
         let enter = |mem: &mut Memory, frames: &mut Vec<Frame>, f: FuncId, args: &[u64]| -> Result<(), Diagnostic> {
             let Some(def) = funcs.get(f) else {
-                return Err(diag::contract_error(contract, &format!("tanımsız işlev numarası {f}"), None));
+                return Err(diag::meta_unknown_function(contract, f));
             };
             if args.len() != def.params as usize {
-                return Err(diag::contract_error(
-                    contract,
-                    &format!("`{}` {} argüman alır, {} verildi", def.name, def.params, args.len()),
-                    None,
-                ));
+                return Err(diag::meta_fn_arity(contract, &def.name, def.params as u64, args.len()));
             }
             if frames.len() >= DEPTH_LIMIT {
                 return Err(diag::contract_step_limit(contract, limit));
@@ -278,7 +274,7 @@ impl Vm {
                 Inst::Call { func, args } => {
                     let n = *args as usize;
                     if stack.len() < n {
-                        return Err(diag::contract_error(contract, "değer yığını boş (bozuk IR)", None));
+                        return Err(diag::meta_stack_empty(contract));
                     }
                     let at = stack.len() - n;
                     let call_args: Vec<u64> = stack.split_off(at);
@@ -328,22 +324,18 @@ impl Vm {
                         match labels[frames.last().expect("çerçeve var").func].get(*l as usize).copied().flatten() {
                             Some(idx) => frames.last_mut().expect("çerçeve var").pc = idx,
                             None => {
-                                return Err(diag::contract_error(contract, &format!("tanımsız etiket {l} (bozuk IR)"), None))
+                                return Err(diag::meta_unknown_ir_label(contract, *l as u64))
                             }
                         }
                     }
                 }
                 Inst::Meta { func, args } => {
                     if *args != func.arity() {
-                        return Err(diag::contract_error(
-                            contract,
-                            &format!("`meta.{}` {} argüman alır, {} verildi", func.name(), func.arity(), args),
-                            None,
-                        ));
+                        return Err(diag::meta_call_arity(contract, func.name(), func.arity() as u64, *args as u64));
                     }
                     let n = *args as usize;
                     if stack.len() < n {
-                        return Err(diag::contract_error(contract, "değer yığını boş (bozuk IR)", None));
+                        return Err(diag::meta_stack_empty(contract));
                     }
                     let vals = stack.split_off(stack.len() - n);
                     stack.push(host.call(*func, &vals, mem)?);
@@ -665,6 +657,7 @@ mod tests {
         // x86'da idiv MIN/-1'de #DE verir; VM çökmemeli.
         let e = tek(vec![Inst::PushInt(i64::MIN as u64), Inst::PushInt(u64::MAX), Inst::Bin(BinOp::Sdiv), Inst::Return], 0, 0, 0, &[]).unwrap_err();
         assert_eq!(e.code, "E0045", "MIN / -1 E0045 vermeli");
+        assert_eq!(e.message, diag::meta_signed_div_overflow("deneme").message, "metin kurucudan gelmeli");
     }
 
     #[test]
@@ -697,6 +690,44 @@ mod tests {
         let body = vec![Inst::Meta { func: MetaFn::Block, args: 0 }, Inst::Return];
         let mut vm = Vm::load(modul(vec![func("f", 0, 0, 0, body)], vec![], vec![]), "x").unwrap();
         assert_eq!(vm.call(0, &[], &mut Hata).unwrap_err().code, "E0045", "host teşhisi aynen dönmeli");
+    }
+
+    /// Sayaç döngüsü: `K` tur, tur başına 10 adım; toplam `10 * K + 10` adım
+    /// (giriş 2, son sınama 5, çıkış 3). Sonuç `K`.
+    fn sayac_dongusu(k: u64) -> Module {
+        let body = vec![
+            Inst::PushInt(0), Inst::StoreLocal(0),
+            Inst::Label(0), Inst::LoadLocal(0), Inst::PushInt(k), Inst::Bin(BinOp::Ult), Inst::JumpIfZero(1),
+            Inst::LoadLocal(0), Inst::PushInt(1), Inst::Bin(BinOp::Add), Inst::StoreLocal(0), Inst::Jump(0),
+            Inst::Label(1), Inst::LoadLocal(0), Inst::Return,
+        ];
+        modul(vec![func("f", 0, 1, 2, body)], vec![], vec![])
+    }
+
+    #[test]
+    fn sayac_dongusu_adim_formulu() {
+        // Ölçüm testinin bastığı adım sayısı bu formüle dayanır; sınırla doğrulanır.
+        let k = 3;
+        let n = 10 * k + 10;
+        let mut vm = Vm::load(sayac_dongusu(k), "deneme").unwrap();
+        assert_eq!(vm.call_limited(0, &[], &mut FakeHost::default(), n).unwrap(), k, "tam {n} adımda bitmeli");
+        let e = vm.call_limited(0, &[], &mut FakeHost::default(), n - 1).unwrap_err();
+        assert_eq!(e.code, "E0042", "{} adım yetmemeli", n - 1);
+    }
+
+    /// Meta-VM adım hızı ölçümü (M4-2'deki büyük kontrat için taban çizgisi).
+    /// Koşturma: `cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn olcum_adim_hizi() {
+        let k = 5_000_000;
+        let n = 10 * k + 10;
+        let mut vm = Vm::load(sayac_dongusu(k), "olcum").unwrap();
+        let t = std::time::Instant::now();
+        let r = vm.call_limited(0, &[], &mut FakeHost::default(), n).unwrap();
+        let sn = t.elapsed().as_secs_f64();
+        assert_eq!(r, k, "döngü sonucu tur sayısı olmalı");
+        println!("meta-VM: {n} adım, {sn:.3} sn, {:.1} milyon adım/sn", n as f64 / sn / 1e6);
     }
 
     #[test]

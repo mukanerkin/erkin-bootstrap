@@ -273,7 +273,7 @@ pub fn uses_cycle(chain: &[String], span: Span) -> Diagnostic {
 pub fn bad_handle(contract: &str, func: &str, expected: &str, span: Option<Span>) -> Diagnostic {
     Diagnostic {
         code: "E0050",
-        message: format!("`{contract}` kontratında `meta.{func}`: {expected} bekleniyordu"),
+        message: format!("`{contract}` kontratında `meta.{func}`: beklenen: {expected} bekleniyordu"),
         span,
     }
 }
@@ -307,6 +307,82 @@ pub fn contract_bad_address(contract: &str, addr: u64) -> Diagnostic {
 
 pub fn contract_div_zero(contract: &str) -> Diagnostic {
     bare("E0045", format!("`{contract}` kontratı: sıfıra bölme"))
+}
+
+// ---- E0045: meta-VM iç hataları (IR'da konum yok) ----
+
+/// `idiv` MIN / -1: x86 #DE verir; VM çökmek yerine bunu üretir.
+pub fn meta_signed_div_overflow(contract: &str) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: işaretli bölme taşması"))
+}
+
+pub fn meta_stack_empty(contract: &str) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: değer yığını boş (bozuk IR)"))
+}
+
+pub fn meta_unknown_function(contract: &str, func: usize) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: tanımsız işlev numarası {func}"))
+}
+
+/// Kontrat içi işlev yanlış sayıda argümanla çağrıldı.
+pub fn meta_fn_arity(contract: &str, func: &str, expected: u64, found: usize) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: `{func}` {expected} argüman alır, {found} verildi"))
+}
+
+pub fn meta_unknown_ir_label(contract: &str, label: u64) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: tanımsız etiket {label} (bozuk IR)"))
+}
+
+/// `meta.*` işlevi yanlış sayıda argümanla çağrıldı.
+pub fn meta_call_arity(contract: &str, func: &str, expected: u64, found: u64) -> Diagnostic {
+    bare("E0045", format!("`{contract}` kontratı: `meta.{func}` {expected} argüman alır, {found} verildi"))
+}
+
+// ---- E0045: kanca eksikliği ----
+
+pub fn contract_no_lower_hook(contract: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `lower` kancası yok; bu kelime deyim olarak kullanılamaz"), span)
+}
+
+pub fn contract_no_parse_hook(contract: &str, word: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `{word}` üst seviyede kullanıldı ama `{contract}` kontratının `parse` kancası yok"), span)
+}
+
+pub fn contract_no_hooks(contract: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: kontratın `lower` ya da `program` kancası yok"), span)
+}
+
+// ---- E0045: meta API kullanım hataları ----
+
+pub fn meta_no_cursor(contract: &str, func: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `meta.{func}` imleç olmadan çağrıldı"), span)
+}
+
+pub fn meta_bad_width(contract: &str, func: &str, width: u64, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `meta.{func}`: genişlik 8, 16, 32 ya da 64 olmalı, {width} verildi"), span)
+}
+
+/// `meta.binary`'ye verilen işleç adı tanınmadı.
+pub fn meta_unknown_binop(contract: &str, op: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: bilinmeyen işleç `{op}`"), span)
+}
+
+pub fn meta_list_index(contract: &str, index: u64, len: usize, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `meta.list_get`: indeks {index} liste uzunluğunu ({len}) aşıyor"), span)
+}
+
+/// `meta.is` / `meta.kind_code`'a verilen düğüm türü adı tanınmadı.
+pub fn meta_unknown_kind(contract: &str, func: &str, name: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `meta.{func}`: bilinmeyen düğüm türü `{name}`"), span)
+}
+
+pub fn meta_unknown_op_code(contract: &str, name: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `meta.op_code`: bilinmeyen işleç `{name}`"), span)
+}
+
+/// Sayı kodu dağıtıcısına başka bir işlev yönlendirildi (iç tutarlılık).
+pub fn meta_not_code_fn(contract: &str, func: &str, span: Span) -> Diagnostic {
+    at("E0045", format!("`{contract}` kontratı: `meta.{func}` sayı kodu işlevi değil"), span)
 }
 
 #[cfg(test)]
@@ -428,5 +504,36 @@ mod tests {
         assert!(m.contains("struct") && m.contains("types") && m.contains("program"), "kelime ve kontrat anılmalı: {m}");
         assert!(static_is_address("b", s).message.contains("tampon"), "E0036 tamponu da anmalı");
         assert!(uses_cycle(&["a".to_string(), "b".to_string(), "a".to_string()], s).message.contains("a → b → a"));
+    }
+
+    /// M4-1b Görev 3: `diag.rs` dışından taşınan metinler kelimesi kelimesine
+    /// korunur. Beklenen metinler taşınmadan önceki çağrı yerlerinden alındı.
+    #[test]
+    fn tasinan_kontrat_metinleri_aynen_korunur() {
+        let s = Span { line: 2, col: 5 };
+        let durumlar: [(Diagnostic, &str, &str, Option<Span>); 17] = [
+            (meta_signed_div_overflow("k"), "E0045", "`k` kontratı: işaretli bölme taşması", None),
+            (meta_stack_empty("k"), "E0045", "`k` kontratı: değer yığını boş (bozuk IR)", None),
+            (meta_unknown_function("k", 7), "E0045", "`k` kontratı: tanımsız işlev numarası 7", None),
+            (meta_fn_arity("k", "f", 2, 3), "E0045", "`k` kontratı: `f` 2 argüman alır, 3 verildi", None),
+            (meta_unknown_ir_label("k", 4), "E0045", "`k` kontratı: tanımsız etiket 4 (bozuk IR)", None),
+            (meta_call_arity("k", "child", 2, 1), "E0045", "`k` kontratı: `meta.child` 2 argüman alır, 1 verildi", None),
+            (contract_no_lower_hook("k", s), "E0045", "`k` kontratı: `lower` kancası yok; bu kelime deyim olarak kullanılamaz", Some(s)),
+            (contract_no_parse_hook("k", "struct", s), "E0045", "`k` kontratı: `struct` üst seviyede kullanıldı ama `k` kontratının `parse` kancası yok", Some(s)),
+            (contract_no_hooks("k", s), "E0045", "`k` kontratı: kontratın `lower` ya da `program` kancası yok", Some(s)),
+            (meta_no_cursor("k", "expect_word", s), "E0045", "`k` kontratı: `meta.expect_word` imleç olmadan çağrıldı", Some(s)),
+            (meta_bad_width("k", "load", 12, s), "E0045", "`k` kontratı: `meta.load`: genişlik 8, 16, 32 ya da 64 olmalı, 12 verildi", Some(s)),
+            (meta_unknown_binop("k", "**", s), "E0045", "`k` kontratı: bilinmeyen işleç `**`", Some(s)),
+            (meta_list_index("k", 5, 2, s), "E0045", "`k` kontratı: `meta.list_get`: indeks 5 liste uzunluğunu (2) aşıyor", Some(s)),
+            (meta_unknown_kind("k", "kind_code", "yok", s), "E0045", "`k` kontratı: `meta.kind_code`: bilinmeyen düğüm türü `yok`", Some(s)),
+            (meta_unknown_op_code("k", "**", s), "E0045", "`k` kontratı: `meta.op_code`: bilinmeyen işleç `**`", Some(s)),
+            (meta_not_code_fn("k", "child", s), "E0045", "`k` kontratı: `meta.child` sayı kodu işlevi değil", Some(s)),
+            (bad_handle("k", "child", "düğüm", Some(s)), "E0050", "`k` kontratında `meta.child`: beklenen: düğüm bekleniyordu", Some(s)),
+        ];
+        for (d, kod, metin, konum) in durumlar {
+            assert_eq!(d.code, kod, "yanlış kod: {}", d.message);
+            assert_eq!(d.message, metin, "taşınan metin değişmemeli");
+            assert_eq!(d.span, konum, "konum korunmalı: {}", d.message);
+        }
     }
 }
