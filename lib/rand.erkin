@@ -1,0 +1,57 @@
+@sys
+
+// rand — işletim sisteminden tohum ve küçük bir PRNG (xorshift64*, Vigna 2014).
+// Gereken kontratlar: types, while, for.
+//
+// Kriptografik değildir: oyun, simülasyon, karıştırma içindir.
+
+// Üreteç durumu; sıfır olmamalı (`rng_init` bunu sağlar).
+pub struct Rng {
+    s: u64
+}
+
+// Durumu `seed` ile kurar. xorshift sıfır durumda kilitlenir; `seed = 0` ise sabit, sıfır
+// olmayan bir tohum (altın oran sabiti 0x9E3779B97F4A7C15) kullanılır.
+pub fn rng_init(r: *Rng, seed: u64) -> u64 {
+    if seed == 0 {
+        r.s = 0x9E3779B97F4A7C15
+    } else {
+        r.s = seed
+    }
+    return 0
+}
+
+// İşletim sisteminden 8 rastgele bayt (`getrandom`). Başarısızsa 0 döner (`rng_init` onu
+// sabit tohuma çevirir).
+pub fn rng_seed_os() -> u64 {
+    let t: u64 = 0
+    if syscall(318, &t, 8, 0) != 8 {
+        return 0
+    }
+    return t
+}
+
+// Sıradaki 64 bitlik değer: x ^= x >> 12; x ^= x << 25; x ^= x >> 27; çıktı x · 0x2545F4914F6CDD1D.
+pub fn rng_next(r: *Rng) -> u64 {
+    let x: u64 = r.s
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    r.s = x
+    return x * 0x2545F4914F6CDD1D
+}
+
+// [0, n) aralığında yansız değer (reddetmeyle: 2^64 mod n'den küçük değerler atılır).
+// n = 0 ise 0.
+pub fn rng_below(r: *Rng, n: u64) -> u64 {
+    if n == 0 {
+        return 0
+    }
+    // (2^64 − n) mod n = 2^64 mod n: bu eşiğin altındaki değerler fazladan bir tur sayar.
+    let esik: u64 = (0 - n) % n
+    let v: u64 = rng_next(r)
+    while v < esik {
+        v = rng_next(r)
+    }
+    return v % n
+}
