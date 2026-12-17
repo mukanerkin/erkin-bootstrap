@@ -1,5 +1,5 @@
-//! x86-64 hedefi: komut kodlayıcı, ELF64 yazıcı ve çekirdek IR'dan makine koduna
-//! çeviri. Assembler, linker ya da libc kullanılmaz.
+//! The x86-64 target: instruction encoder, ELF64 writer and translation from the core IR
+//! to machine code. No assembler, linker or libc is used.
 
 pub mod codegen;
 pub mod elf;
