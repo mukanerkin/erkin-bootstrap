@@ -1,14 +1,14 @@
-//! `uncle test`: `<root>/tests/*.erkin` programlarını derler, çalıştırır ve
-//! başlık yorumlarındaki beklentilerle karşılaştırır. Her test dosyası giriş dosyasıdır ve
-//! `use` ile `src/` dosyalarını içerebilir; `src/<proje>.erkin`'in `main`'i derlemeye girmez.
+//! `uncle test`: compiles and runs the `<root>/tests/*.erkin` programs and
+//! compares them with the expectations in their header comments. Every test file is an entry file and
+//! may include `src/` files with `use`; the `main` of `src/<project>.erkin` is not part of the build.
 //!
-//! Başlıklar: `// expected-exit: N` (zorunlu), `// expected-stdout: …`, `// args: a b`,
-//! `// stdin: …`, `// target: x86_64-linux-elf|vm`. Kaçışlar `\n`, `\t`, `\\`. `args`
-//! kaçış çözüldükten sonra `cli::split_list` ile bölünür (virgül; `{{ … }}` değişmez grup).
+//! Headers: `// expected-exit: N` (required), `// expected-stdout: …`, `// args: a b`,
+//! `// stdin: …`, `// target: x86_64-linux-elf|vm`. Escapes `\n`, `\t`, `\\`. `args`
+//! is split with `cli::split_list` after unescaping (comma; `{{ … }}` is a literal group).
 //!
-//! Her test iki hedefte koşar (B0): makine kodu ve meta-VM; `target:` başlığı yalnız birini seçer.
-//! Her hedef beklentiyi ayrı ayrı tutmalıdır; iki hedef farklı sonuç verirse bu ayrıca raporlanır
-//! (derleyiciyi bağımsız bir çalıştırıcıyla ölçmek: fark kod üreticinin ya da VM'in hatasıdır).
+//! Every test runs on two targets (B0): machine code and the meta-VM; the `target:` header selects only one.
+//! Each target must meet the expectation separately; if the two targets give different results this is reported
+//! separately (measuring the compiler with an independent runner: the difference is a bug of the code generator or the VM).
 
 use crate::build::{exit_code, front_end_full, resolve_project, run_vm, write_atomic, Overrides, MACHINE, VM};
 use erkin_meta::run::RealIo;
@@ -17,23 +17,23 @@ use std::path::{Path, PathBuf};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-/// Bir test dosyasının başlık yorumlarından okunan beklentiler ve koşma ayarları.
+/// Expectations and run settings read from the header comments of a test file.
 #[derive(Default)]
 struct Expect {
     exit: Option<String>,
     stdout: Option<Vec<u8>>,
-    /// `// args:` — kaçışlar çözüldükten sonra virgüllerden bölünür (`cli::split_list`).
+    /// `// args:` — split at commas after unescaping (`cli::split_list`).
     args: Vec<String>,
-    /// `// stdin:` — stdin'e yazılır; yoksa stdin boştur.
+    /// `// stdin:` — written to stdin; stdin is empty if absent.
     stdin: Option<Vec<u8>>,
-    /// `// target:` — yalnız bu hedefte koşar.
+    /// `// target:` — runs only on this target.
     target: Option<String>,
 }
 
-/// Başlık adları.
+/// Header names.
 const HEADERS: [&str; 5] = ["expected-exit", "expected-stdout", "args", "stdin", "target"];
 
-/// Eski (Türkçe) başlık adları ve yerlerine gelenler: sessizce yok sayılmaz, adıyla reddedilir.
+/// Old (Turkish) header names and their replacements: not silently ignored, rejected by name.
 const OLD_HEADERS: [(&str, &str); 5] = [
     ("beklenen-cikis", "expected-exit"),
     ("beklenen-stdout", "expected-stdout"),
@@ -42,7 +42,7 @@ const OLD_HEADERS: [(&str, &str); 5] = [
     ("hedef", "target"),
 ];
 
-/// Başlıkları okur. Aynı başlığın iki kez verilmesi ve eski başlık adı testin kalma nedenidir (`Err`).
+/// Reads the headers. Giving the same header twice or using an old header name is the reason a test is rejected (`Err`).
 fn read_headers(src: &str) -> Result<Expect, String> {
     let mut e = Expect::default();
     let mut seen: Vec<&str> = Vec::new();
@@ -59,7 +59,7 @@ fn read_headers(src: &str) -> Result<Expect, String> {
             return Err(format!("`// {name}:` header given twice"));
         }
         seen.push(name);
-        // Değerden önceki tek boşluk ayırıcıdır; kalanı (sondaki boşluklar dahil) değerdir.
+        // The single blank before the value is the separator; the rest (trailing blanks included) is the value.
         let raw = value.strip_prefix(' ').unwrap_or(value);
         match name {
             "expected-exit" => e.exit = Some(value.trim().to_string()),
@@ -76,7 +76,7 @@ fn read_headers(src: &str) -> Result<Expect, String> {
     Ok(e)
 }
 
-/// `\n`, `\t`, `\\` kaçışlarını çözer; bilinmeyen kaçışı olduğu gibi bırakır.
+/// Decodes the `\n`, `\t`, `\\` escapes; leaves an unknown escape as it is.
 fn unescape(s: &str) -> Vec<u8> {
     let mut out = String::new();
     let mut chars = s.chars();
@@ -99,8 +99,8 @@ fn unescape(s: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Yeni yazılmış ikiliyi `args` ile çalıştırır; `stdin` verilirse süreç onu okur, verilmezse
-/// stdin boştur (`Command::output()` stdin'i miras vermez). ETXTBSY'de kısa bekleyip yeniden dener.
+/// Runs the freshly written binary with `args`; if `stdin` is given the process reads it, otherwise
+/// stdin is empty (`Command::output()` does not inherit stdin). Waits briefly and retries on ETXTBSY.
 fn run_capture(path: &Path, args: &[String], stdin: Option<&[u8]>) -> std::io::Result<Output> {
     let mut tries = 0;
     loop {
@@ -114,12 +114,12 @@ fn run_capture(path: &Path, args: &[String], stdin: Option<&[u8]>) -> std::io::R
             }
             Err(e) => return Err(e),
             Ok(mut child) => {
-                // Girdi ayrı iş parçacığında yazılır: program okumadan çok yazarsa boru tıkanmasın.
+                // The input is written on a separate thread so that the pipe does not clog if the program writes more than it reads.
                 let writer = match (stdin, child.stdin.take()) {
                     (Some(data), Some(mut pipe)) => {
                         let data = data.to_vec();
                         Some(std::thread::spawn(move || {
-                            // Program girdinin hepsini okumadan çıkabilir (EPIPE); bu test hatası değil.
+                            // The program may exit without reading all of the input (EPIPE); this is not a test failure.
                             let _ = pipe.write_all(&data);
                         }))
                     }
@@ -135,17 +135,17 @@ fn run_capture(path: &Path, args: &[String], stdin: Option<&[u8]>) -> std::io::R
     }
 }
 
-/// Bir test dosyasının sonucu; `targets` koşulan hedeflerdir (raporda adlandırılır).
+/// Result of one test file; `targets` are the targets that ran (named in the report).
 enum Outcome {
     Passed { targets: Vec<&'static str> },
     Failed(String),
 }
 
-/// Bir hedefte koşmanın gözlenen sonucu: çıkış kodu ve stdout, ya da VM teşhisi.
+/// Observed result of running on one target: exit code and stdout, or a VM diagnostic.
 #[derive(PartialEq)]
 enum Run {
     Exited { code: i32, stdout: Vec<u8> },
-    /// VM teşhisi, render edilmiş (`error[E0067]: … --> yol:satır:sütun`).
+    /// VM diagnostic, rendered (`error[E0067]: … --> path:line:column`).
     Diagnosed(String),
 }
 
@@ -157,7 +157,7 @@ impl Run {
         }
     }
 
-    /// Beklentiyle karşılaştırır; tutmuyorsa nedeni.
+    /// Compares with the expectation; the reason if it does not hold.
     fn check(&self, want_exit: i32, want_stdout: Option<&[u8]>) -> Option<String> {
         match self {
             Run::Diagnosed(text) => Some(text.trim_end().to_string()),
@@ -174,7 +174,7 @@ impl Run {
     }
 }
 
-/// İki hedefin farkı, yalnız farklı olan alanlarla (`exit code 2 / 0`).
+/// Difference between the two targets, only the differing fields (`exit code 2 / 0`).
 fn difference(machine: &Run, vm: &Run) -> String {
     match (machine, vm) {
         (Run::Exited { code: a, stdout: sa }, Run::Exited { code: b, stdout: sb }) => {
@@ -191,7 +191,7 @@ fn difference(machine: &Run, vm: &Run) -> String {
     }
 }
 
-/// Bir test dosyasını sınar; `Err` derleme/G-Ç teşhisi (yolu ile birlikte).
+/// Runs one test file; `Err` is a compile/I-O diagnostic (with its path).
 fn check_one(root: &Path, project: &str, file: &Path, cache: &Path, name: &str, shown_root: &Path) -> Result<Outcome, (PathBuf, Diagnostic)> {
     let shown = file.display().to_string();
     let src = std::fs::read_to_string(file).map_err(|e| (file.to_path_buf(), diag::io(&shown, e)))?;
@@ -214,7 +214,7 @@ fn check_one(root: &Path, project: &str, file: &Path, cache: &Path, name: &str, 
     let Ok(want_exit) = exit_text.parse::<i32>() else {
         return Ok(Outcome::Failed(format!("`expected-exit` must be a number: `{exit_text}`")));
     };
-    // İki hedef aynı argv'yi görür: `argv(0)` makine kodunun yazıldığı yol.
+    // Both targets see the same argv: `argv(0)` is the path the machine code was written to.
     let bin = cache.join(name);
     let mut runs: Vec<(&str, Run)> = Vec::new();
     for &t in &targets {
@@ -254,7 +254,7 @@ fn check_one(root: &Path, project: &str, file: &Path, cache: &Path, name: &str, 
     }
 }
 
-/// `uncle test`: kalan test yoksa 0, bir test kalırsa 1, teşhis varsa 2.
+/// `uncle test`: 0 if every test passes, 1 if any test fails, 2 if there is a diagnostic.
 pub fn test(source: &Path) -> i32 {
     let project = match resolve_project(source) {
         Ok(p) => p,

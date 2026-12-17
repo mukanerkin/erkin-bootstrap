@@ -1,20 +1,20 @@
-//! Çok dosyalı projeler: `src/` altındaki `.erkin` dosyalarını (alt dizinler dahil) bulur,
-//! `use` ile ulaşılan kütüphane dosyalarını ekler, her birini kendi dosya kimliğiyle ayrıştırır
-//! ve tek bir programda birleştirir.
+//! Multi-file projects: finds the `.erkin` files under `src/` (subdirectories included),
+//! adds the library files reached through `use`, parses each with its own file id
+//! and merges them into one program.
 //!
-//! Modül adı `src/`'ye göreli yoldur (`third_party/foo/bar`). `use` yolu önce projede, sonra
-//! kütüphane kademelerinde (`$ERKIN_HOME/lib`, `$UNCLE_LIB_DIR`) aranır; ilk bulunan kazanır
-//! (B1, "CI4'teki gibi"). Proje dışındaki dosyalar yalnız `use` ile ulaşılınca derlemeye girer.
+//! A module name is the path relative to `src/` (`third_party/foo/bar`). A `use` path is searched first in the project, then in
+//! the library tiers (`$ERKIN_HOME/lib`, `$UNCLE_LIB_DIR`); the first one found wins
+//! (B1, "as in CI4"). Files outside the project enter the build only when reached through `use`.
 //!
-//! Birleştirme dosyaya özel `fn` ve `static` adlarını `$<modül>$<ad>` yapar (lexer `$` kabul
-//! etmediği için kullanıcı adıyla çakışmaz), her ad başvurusunu yazıldığı dosyanın
-//! görünürlüğüyle çözer (kendi adları, kendi `pub` adları, `use` ettiği dosyaların `pub`
-//! adları) ve görünürlük hatalarını adıyla reddeder (E0056–E0063). Kontrat genişletmelerinin
-//! ürettiği `$..` adlarına dokunulmaz. Tek dosyalı projede hiçbir ad değişmez.
+//! Merging turns file-private `fn` and `static` names into `$<module>$<name>` (the lexer does not accept `$`,
+//! so they cannot clash with user names), resolves every name reference with the
+//! visibility of the file it is written in (its own names, its own `pub` names, the `pub`
+//! names of the files it `use`s) and rejects visibility errors by name (E0056–E0063). The `$..` names
+//! produced by contract expansions are left alone. In a single-file project no name changes.
 //!
-//! B1.5: `const` adları da aynı ad tablosuna girer (aynı görünürlük kuralları); birleştirmeden
-//! sonra `resolve_consts` her `const` başvurusunu değeriyle değiştirir ve tanımları siler.
-//! Böylece `program` kancaları ve `lower` `const` görmez, yerinde tamsayı literali görür.
+//! B1.5: `const` names also enter the same name table (same visibility rules); after merging,
+//! `resolve_consts` replaces every `const` reference with its value and deletes the definitions.
+//! So the `program` hooks and `lower` do not see `const`; they see an integer literal in its place.
 
 use erkin_core::config::Layer;
 use erkin_core::lower::BUILTINS;
@@ -30,16 +30,16 @@ use std::path::{Path, PathBuf};
 
 type Failure = (PathBuf, Diagnostic);
 
-/// Bir kaynak dosya: iç önek anahtarı (modül adı; test dosyasında `tests:<ad>`), yolu ve
-/// proje dışından (kütüphaneden) gelip gelmediği.
+/// A source file: internal prefix key (module name; `tests:<name>` for a test file), its path and
+/// whether it comes from outside the project (from the library).
 struct Source {
     module: String,
     path: PathBuf,
     external: bool,
 }
 
-/// Kütüphane kademeleri, arama sırasıyla (proje `src/`'sinden sonra). Kontratların
-/// `SearchPaths` düzeninin aynısı, `contracts` yerine `lib`.
+/// Library tiers, in search order (after the project's `src/`). The same layout as the contracts'
+/// `SearchPaths`, with `lib` instead of `contracts`.
 pub struct LibPaths {
     /// `$ERKIN_HOME/lib` (yoksa `~/.erkin/lib`)
     pub user: Option<PathBuf>,
@@ -53,7 +53,7 @@ impl LibPaths {
         LibPaths::from_values(exe_dir, var("ERKIN_HOME"), var("HOME").or_else(|| var("USERPROFILE")), var("UNCLE_LIB_DIR"))
     }
 
-    /// Ortama dokunmayan saf kurucu: `from_env` değerleri okuyup buraya verir.
+    /// Pure constructor that does not touch the environment: `from_env` reads the values and passes them here.
     pub fn from_values(exe_dir: Option<&Path>, erkin_home: Option<OsString>, home: Option<OsString>, install: Option<OsString>) -> LibPaths {
         let user = match (erkin_home, home) {
             (Some(h), _) => Some(PathBuf::from(h).join("lib")),
@@ -67,26 +67,26 @@ impl LibPaths {
         LibPaths { user, install }
     }
 
-    /// Bir modülün kütüphane kademelerindeki aday yolları, arama sırasıyla.
+    /// Candidate paths of a module in the library tiers, in search order.
     fn candidates(&self, module: &str) -> Vec<PathBuf> {
         [&self.user, &self.install].into_iter().flatten().map(|d| d.join(format!("{module}.erkin"))).collect()
     }
 
-    /// İlk bulunan kütüphane dosyası, mutlak yoluyla (teşhis onu gösterir).
+    /// The first library file found, with its absolute path (diagnostics point at it).
     fn find(&self, module: &str) -> Option<PathBuf> {
         let p = self.candidates(module).into_iter().find(|p| p.is_file())?;
         Some(fs::canonicalize(&p).unwrap_or(p))
     }
 }
 
-/// Dosya adı modül adı olabilir mi: ASCII tanımlayıcı kuralı (lexer ile aynı).
+/// Can a file name be a module name: the ASCII identifier rule (same as the lexer).
 fn is_ident(s: &str) -> bool {
     let mut cs = s.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// `src/` altındaki modüller (alt dizinler dahil), yola göre sıralı. Kökteki `config.erkin`,
-/// `contracts/` ve `profiles/` (B2) atlanır; `.erkin` dışı dosya ya da adı tanımlayıcı olmayan
+/// Modules under `src/` (subdirectories included), sorted by path. `config.erkin` at the root,
+/// `contracts/` and `profiles/` (B2) are skipped; a non-`.erkin` file or one whose name is not an identifier
 /// dosya/dizin E0063.
 fn discover(src: &Path) -> Result<Vec<String>, Failure> {
     let mut names = Vec::new();
@@ -95,7 +95,7 @@ fn discover(src: &Path) -> Result<Vec<String>, Failure> {
     Ok(names)
 }
 
-/// `dir` (`src/`'ye göre `prefix`) altını gezer. Girdiler ada göre işlenir ki ilk teşhis
+/// Walks under `dir` (`prefix` relative to `src/`). Entries are processed by name so that the first diagnostic
 /// belirlenimci olsun.
 fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Failure> {
     let io = |e| (dir.to_path_buf(), diag::io(&dir.display().to_string(), e));
@@ -130,7 +130,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Failure> 
     Ok(())
 }
 
-/// Bir dosyada tanımlı üst seviye ad.
+/// A top-level name defined in a file.
 #[derive(Clone, Copy)]
 struct Def {
     file: usize,
@@ -138,32 +138,32 @@ struct Def {
     span: Span,
 }
 
-/// Bir adın bir dosyadan bakınca neye çözüldüğü.
+/// What a name resolves to when looked at from a file.
 enum Seen {
-    /// Bu dosyanın ya da `use` edilen dosyanın adı; birleşik programdaki ad.
+    /// A name of this file or of a `use`d file; the name in the merged program.
     Visible(String),
-    /// `use` edilmemiş dosyanın `pub` adı (modül).
+    /// A `pub` name of a file that was not `use`d (module).
     NotUsed(usize),
-    /// Başka dosyanın özel adı (modül).
+    /// A private name of another file (module).
     Private(usize),
-    /// Hiçbir dosyada yok (ya da yerleşik); olduğu gibi kalır, `lower` karar verir.
+    /// Not in any file (or built in); stays as it is, `lower` decides.
     Unknown,
 }
 
 struct Merger<'a> {
     files: &'a [Source],
-    /// Ad → tanımlandığı dosyalar (dosya sırasıyla).
+    /// Name → the files it is defined in (in file order).
     defs: HashMap<String, Vec<Def>>,
-    /// `uses[i]`: i. dosyanın `use` ettiği dosyalar.
+    /// `uses[i]`: the files that file i `use`s.
     uses: Vec<HashSet<usize>>,
-    /// B2: kontrat genişletmelerinin kelime konumu → o kontratın `libs` dosyaları. Açılan kodun
-    /// kurulmuş düğümleri kelimenin konumunu taşır; o konumdaki ad bu dosyaların `pub` adlarını
-    /// `use` edilmeden görür. Kullanıcının yazdığı kod kendi konumunu taşır, görmez.
+    /// B2: word position of a contract expansion → the `libs` files of that contract. The nodes
+    /// built by the expanded code carry the position of the word; the names at that position see the `pub` names of these files
+    /// without a `use`. Code written by the user carries its own position and does not see them.
     generated: Vec<(Span, HashSet<usize>)>,
 }
 
 impl Merger<'_> {
-    /// Dosyaya özel adın birleşik programdaki adı; giriş dosyasının `main`'i değişmez.
+    /// Name of a file-private name in the merged program; the `main` of the entry file does not change.
     fn private_name(&self, file: usize, name: &str) -> String {
         if file == 0 && name == "main" {
             name.to_string()
@@ -186,7 +186,7 @@ impl Merger<'_> {
         Seen::Private(defs[0].file)
     }
 
-    /// Global ad başvurusu: görünmüyorsa adıyla teşhis.
+    /// Global name reference: a diagnostic by name if it is not visible.
     fn global(&self, file: usize, name: &str, span: Span) -> Result<String, Diagnostic> {
         match self.lookup(file, name) {
             Seen::Visible(n) => Ok(n),
@@ -197,9 +197,9 @@ impl Merger<'_> {
         }
     }
 
-    /// Yerel ad (parametre, `let`): bu dosyanın özel adıyla aynıysa onunla aynı iç adı alır
-    /// (`lower` çakışmayı E0008 ile yakalar, tek dosyadaki gibi); görünmeyen bir `pub` adla
-    /// aynıysa ondan ayrılır.
+    /// Local name (parameter, `let`): if it equals a private name of this file it gets the same internal name
+    /// (`lower` catches the clash with E0008, as in a single file); if it equals an invisible `pub` name
+    /// it is kept apart from it.
     fn local(&self, file: usize, name: &str) -> String {
         match self.lookup(file, name) {
             Seen::Visible(n) => n,
@@ -209,7 +209,7 @@ impl Merger<'_> {
     }
 }
 
-/// Bir fonksiyon gövdesinin yerel adları: parametreler ve her `let`/`let ad[N]`.
+/// Local names of a function body: the parameters and every `let`/`let name[N]`.
 fn collect_locals(stmts: &[Stmt], out: &mut HashSet<String>) {
     for s in stmts {
         match s {
@@ -227,7 +227,7 @@ fn collect_locals(stmts: &[Stmt], out: &mut HashSet<String>) {
     }
 }
 
-/// Bir dosyanın gövdelerindeki adları birleşik programın adlarına çevirir.
+/// Translates the names in the bodies of a file into names of the merged program.
 struct Renamer<'a, 'b> {
     m: &'a Merger<'b>,
     file: usize,
@@ -275,7 +275,7 @@ impl Renamer<'_, '_> {
                     None => Ok(()),
                 }
             }
-            // Etiketler ayrı, fonksiyon kapsamlı ad alanıdır; `raw`, `break`, `continue` adsızdır.
+            // Labels are a separate, function-scoped namespace; `raw`, `break`, `continue` have no name.
             Stmt::Label { .. } | Stmt::Goto { .. } | Stmt::Raw { .. } | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
         }
     }
@@ -288,7 +288,7 @@ impl Renamer<'_, '_> {
         match e {
             Expr::Int(..) | Expr::Str(..) => Ok(()),
             Expr::Name(name, span) | Expr::AddrOf(name, span) => self.name(name, *span),
-            // Çağrılan her zaman global bir addır (yereller çağrılamaz).
+            // The callee is always a global name (locals cannot be called).
             Expr::Call { name, args, span } => {
                 self.exprs(args)?;
                 *name = self.m.global(self.file, name, *span)?;
@@ -301,7 +301,7 @@ impl Renamer<'_, '_> {
             }
             Expr::AddrOfPlace { place, .. } => self.expr(place),
             Expr::QualCall { args, .. } => self.exprs(args),
-            // Alan adı bir yapının alanıdır, global ad değildir.
+            // A field name is a field of a struct, not a global name.
             Expr::Field { base, .. } => self.expr(base),
             Expr::Index { base, index, .. } => {
                 self.expr(base)?;
@@ -314,7 +314,7 @@ impl Renamer<'_, '_> {
         }
     }
 
-    /// Boyut yerindeki `const` adı global bir addır.
+    /// A `const` name in a size position is a global name.
     fn size(&self, size: &mut Option<(String, Span)>) -> Result<(), Diagnostic> {
         match size {
             Some((n, at)) => {
@@ -325,7 +325,7 @@ impl Renamer<'_, '_> {
         }
     }
 
-    /// Tür ifadesinde yalnız `[T; AD]` boyutu bir addır; tür adları kontratın ad alanıdır.
+    /// In a type expression only the `[T; N]` size is a name; type names belong to the contract's namespace.
     fn ty(&self, t: &mut TypeExpr) -> Result<(), Diagnostic> {
         match t {
             TypeExpr::Name(..) | TypeExpr::Array(..) => Ok(()),
@@ -345,8 +345,8 @@ impl Renamer<'_, '_> {
         }
     }
 
-    /// Bildirim biçimlerindeki ifadeler ve bloklar; `Form::Name` kontratın anlamlandırdığı
-    /// bir addır (yapı ya da alan adı), dokunulmaz.
+    /// Expressions and blocks in declaration forms; `Form::Name` is a name that the contract
+    /// gives meaning to (a struct or field name), left alone.
     fn form(&self, f: &mut Form) -> Result<(), Diagnostic> {
         match f {
             Form::Int(..) | Form::Name(..) => Ok(()),
@@ -358,7 +358,7 @@ impl Renamer<'_, '_> {
     }
 }
 
-/// Dosyaların `@katman`'larından en yükseğinin adı; bilinmeyen katman E0012.
+/// The name of the highest of the files' `@layer`s; an unknown layer is E0012.
 fn file_layer(prog: &Program) -> Result<Option<String>, Diagnostic> {
     let mut highest: Option<(Layer, &str)> = None;
     for (name, span) in &prog.layers {
@@ -370,32 +370,32 @@ fn file_layer(prog: &Program) -> Result<Option<String>, Diagnostic> {
     Ok(highest.map(|(_, n)| n.to_string()))
 }
 
-/// Birleştirilmiş kaynaklar: program, `Span.file` indeksli yol tablosu ve `uncle check`'in
-/// göstereceği modül çözümleri.
+/// Merged sources: the program, the path table indexed by `Span.file`, and the module resolutions
+/// that `uncle check` will show.
 pub struct Sources {
     pub program: Program,
     pub paths: Vec<PathBuf>,
-    /// `use` ile ulaşılan ve kütüphaneden gelen ya da bir kütüphane dosyasını ezen her modül:
-    /// yol ve seçilen dosya, yola göre sıralı.
+    /// Every module reached through `use` that comes from the library or overrides a library file:
+    /// path and selected file, sorted by path.
     pub modules: Vec<(String, PathBuf)>,
 }
 
-/// Projenin kaynaklarını bulur, ayrıştırır ve birleştirir.
+/// Finds, parses and merges the sources of a project.
 ///
-/// - `test_file` yoksa giriş `src/<entry_module>.erkin` (dosya 0), ötekiler bütün `src/`
-///   modülleri yola göre.
-/// - `test_file` varsa giriş o dosyadır (dosya 0); `src/` modülleri yola göre ardından gelir
-///   ama yalnız `use` ile (geçişli) ulaşılanlar derlemeye girer. `src/<entry_module>.erkin`
-///   `use` edilirse `main`'i atlanır.
-/// - Projede bulunmayan `use` yolu `lib` kademelerinde aranır; bulunan dosya ulaşıldığı sırayla
-///   tablonun sonuna eklenir.
+/// - Without `test_file` the entry is `src/<entry_module>.erkin` (file 0), the others are all `src/`
+///   modules by path.
+/// - With `test_file` the entry is that file (file 0); the `src/` modules follow by path
+///   but only those reached (transitively) through `use` enter the build. If `src/<entry_module>.erkin`
+///   is `use`d its `main` is skipped.
+/// - A `use` path not found in the project is searched in the `lib` tiers; the file found is
+///   appended to the end of the table in the order it was reached.
 ///
-/// - B2: `libs`, yüklü kontratların `libs` modülleridir (`(kontrat, başvuru)`): `use` gibi aranır
-///   (proje, sonra kütüphane kademeleri; bulunamazsa E0056, kontrat dosyasının konumuyla) ve
-///   derlemeye girer. `pub` adları yalnız o kontratın açtığı kodda görünür.
+/// - B2: `libs` are the `libs` modules of the loaded contracts (`(contract, reference)`): searched like `use`
+///   (project, then library tiers; E0056 if not found, with the position of the contract file) and
+///   enter the build. Their `pub` names are visible only in the code that contract opens.
 ///
-/// Dönen yol tablosunun indeksi `Span.file`'dır. Tek dosyada program olduğu gibi döner
-/// (`files` boş, hiçbir ad değişmez). Teşhis, ait olduğu dosyanın yoluyla döner.
+/// The index of the returned path table is `Span.file`. With a single file the program returns as it is
+/// (`files` empty, no name changes). A diagnostic returns with the path of the file it belongs to.
 pub fn load_project_sources(
     root: &Path,
     entry_module: &str,
@@ -420,16 +420,16 @@ pub fn load_project_sources(
             files.extend(modules.iter().map(local));
         }
     }
-    // Test dosyasının anahtarı (`tests:<ad>`) `:` taşıdığından hiçbir `use` yolu onu bulmaz.
+    // The key of a test file (`tests:<name>`) contains `:`, so no `use` path can find it.
     let mut index: HashMap<String, usize> = files.iter().enumerate().map(|(i, s)| (s.module.clone(), i)).collect();
 
-    // Ayrıştırma: giriş dosyasından başlayıp `use` ile ulaşılanlar (derleme modunda hepsi).
+    // Parsing: starting from the entry file, those reached through `use` (all of them in build mode).
     let mut progs: Vec<Option<Program>> = vec![None; files.len()];
     let mut uses: Vec<HashSet<usize>> = vec![HashSet::new(); files.len()];
     let mut queue: Vec<usize> = if test_file.is_some() { vec![0] } else { (0..files.len()).collect() };
-    // `use` ile ulaşılan modüller (test dosyası hariç).
+    // Modules reached through `use` (except the test file).
     let mut reached: HashSet<usize> = HashSet::new();
-    // B2: kontratların `libs` modülleri; `(kontrat, dosya)`.
+    // B2: the `libs` modules of the contracts; `(contract, file)`.
     let mut lib_of: Vec<(String, usize)> = Vec::new();
     for (contract, l) in libs {
         let m = &l.module;
@@ -461,14 +461,14 @@ pub fn load_project_sources(
         let text = fs::read_to_string(&path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
         let prog = parse_with_file(&text, host, i as u32).map_err(fail)?;
         for (m, span) in &prog.uses {
-            // Test dosyasının iç adı `tests:<ad>` olduğundan `use <ad>` onu değil `src/<ad>`'ı gösterir.
+            // The internal name of a test file is `tests:<name>`, so `use <name>` points to `src/<name>`, not to it.
             if *m == files[i].module {
                 return Err(fail(diag::use_self(m, *span)));
             }
             let j = match index.get(m) {
                 Some(&j) => j,
                 None => {
-                    // Projede yok: kütüphane kademeleri, sırayla.
+                    // Not in the project: the library tiers, in order.
                     let Some(found) = lib.find(m) else {
                         let mut searched = vec![format!("src/{m}.erkin")];
                         searched.extend(lib.candidates(m).iter().map(|p| p.display().to_string()));
@@ -487,7 +487,7 @@ pub fn load_project_sources(
         }
         progs[i] = Some(prog);
     }
-    // `uncle check`'in göstereceği çözümler: kütüphaneden gelenler ve kütüphanedekini ezenler.
+    // The resolutions `uncle check` will show: those from the library and those overriding one in the library.
     let resolved: BTreeMap<String, PathBuf> = reached
         .iter()
         .map(|&j| &files[j])
@@ -496,8 +496,8 @@ pub fn load_project_sources(
         .collect();
     let resolved: Vec<(String, PathBuf)> = resolved.into_iter().collect();
 
-    // `main` yalnız giriş dosyasında (`pub main`'i ayrıştırıcı reddeder). Test modunda
-    // `src/<giriş>.erkin`'in `main`'i derlemeye girmez.
+    // `main` only in the entry file (the parser rejects `pub main`). In test mode the
+    // `main` of `src/<entry>.erkin` does not enter the build.
     let entry_path = src_path(entry_module);
     let shown_entry = entry_path.strip_prefix(root).unwrap_or(&entry_path).display().to_string();
     for (i, prog) in progs.iter_mut().enumerate() {
@@ -516,18 +516,18 @@ pub fn load_project_sources(
 
     let included: Vec<usize> = (0..files.len()).filter(|&i| progs[i].is_some()).collect();
     if included.len() == 1 {
-        // Tek dosya: hiçbir ad değişmez, dosya tablosu boş kalır.
-        let mut program = progs[0].take().expect("giriş dosyası ayrıştırıldı");
+        // Single file: no name changes, the file table stays empty.
+        let mut program = progs[0].take().expect("entry file was parsed");
         resolve_consts(&mut program).map_err(|d| (files[0].path.clone(), d))?;
         return Ok(Sources { program, paths: files.into_iter().map(|s| s.path).collect(), modules: resolved });
     }
 
-    // Ad tablosu. Aynı dosyada iki tanım `lower`'ın sırasıyla (önce static'ler) E0008;
-    // iki dosyada aynı `pub` ad E0060.
+    // Name table. Two definitions in the same file give E0008 in `lower`'s order (statics first);
+    // the same `pub` name in two files gives E0060.
     let mut defs: HashMap<String, Vec<Def>> = HashMap::new();
     let mut public: HashMap<String, Def> = HashMap::new();
     for &i in &included {
-        let prog = progs[i].as_ref().expect("dahil edilen dosya ayrıştırıldı");
+        let prog = progs[i].as_ref().expect("included file was parsed");
         let fail = |d| (files[i].path.clone(), d);
         let tops = prog
             .statics
@@ -552,7 +552,7 @@ pub fn load_project_sources(
             }
         }
     }
-    // Açılan kodun konumları: her genişletmenin kelimesi → kontratının `libs` dosyaları.
+    // Positions of the expanded code: the word of each expansion → the `libs` files of its contract.
     let mut generated: Vec<(Span, HashSet<usize>)> = Vec::new();
     if !lib_of.is_empty() {
         for prog in progs.iter().flatten() {
@@ -566,9 +566,9 @@ pub fn load_project_sources(
     }
     let merger = Merger { files: &files, defs, uses, generated };
 
-    // Belirsizlik: dosyanın özel adı, `use` ettiği dosyanın `pub` adıyla aynı.
+    // Ambiguity: a private name of the file equals a `pub` name of a file it `use`s.
     for &i in &included {
-        let prog = progs[i].as_ref().expect("dahil edilen dosya ayrıştırıldı");
+        let prog = progs[i].as_ref().expect("included file was parsed");
         let tops = prog
             .statics
             .iter()
@@ -585,7 +585,7 @@ pub fn load_project_sources(
         }
     }
 
-    // Yeniden adlandırma ve birleştirme.
+    // Renaming and merging.
     let mut out = Program {
         layers: Vec::new(),
         statics: Vec::new(),
@@ -599,7 +599,7 @@ pub fn load_project_sources(
     let mut infos = Vec::new();
     for (i, src) in files.iter().enumerate() {
         let fail = |d| (src.path.clone(), d);
-        // Proje dosyası köke göreli (`src/a/b.erkin`), kütüphane dosyası mutlak yoluyla.
+        // The project file relative to the root (`src/a/b.erkin`), the library file with its absolute path.
         let shown = if src.external { src.path.display().to_string() } else { src.path.strip_prefix(root).unwrap_or(&src.path).display().to_string() };
         let Some(mut prog) = progs[i].take() else {
             infos.push(FileInfo { module: src.module.clone(), path: shown, layer: None });
@@ -663,21 +663,21 @@ pub fn load_project_sources(
     Ok(Sources { program: out, paths: files.into_iter().map(|s| s.path).collect(), modules: resolved })
 }
 
-/// Çözülmüş `const` değeri: `-literal` ise `neg`.
+/// Resolved `const` value: `neg` if it is `-literal`.
 #[derive(Clone, Copy)]
 struct ConstVal {
     neg: bool,
     value: u64,
 }
 
-/// `const` tanımlarını (birleşik programın adlarıyla) değerleriyle değiştirir ve listeyi boşaltır.
-/// Kancalardan önce koşar: ifadedeki ad `Expr::Int` (ya da `-literal`) olur; `static ad[AD]`,
-/// `let ad[AD]` ve `[T; AD]` boyutu sayıya çevrilir. Atama ve `&` E0036, `const` ile aynı adlı
-/// yerel ya da üst seviye ad E0008, değer zinciri döngüsü ya da `const` olmayan ad E0072,
-/// sıfırdan büyük olmayan boyut E0039.
+/// Replaces the `const` definitions (with the names of the merged program) by their values and empties the list.
+/// Runs before the hooks: a name in an expression becomes `Expr::Int` (or `-literal`); `static name[N]`,
+/// `let name[N]` and the `[T; N]` size are turned into numbers. Assignment and `&` give E0036, a local or top-level name
+/// equal to a `const` gives E0008, a cycle in the value chain or a non-`const` name gives E0072,
+/// a size that is not greater than zero gives E0039.
 fn resolve_consts(prog: &mut Program) -> Result<(), Diagnostic> {
     let defs = std::mem::take(&mut prog.consts);
-    // Ad tablosu: aynı ad iki kez, ya da bir `fn`/`static`/yerleşikle aynı ad E0008.
+    // Name table: the same name twice, or the same name as an `fn`/`static`/built-in, gives E0008.
     let mut index: HashMap<&str, usize> = HashMap::new();
     for (i, c) in defs.iter().enumerate() {
         let taken = BUILTINS.contains(&c.name.as_str())
@@ -687,7 +687,7 @@ fn resolve_consts(prog: &mut Program) -> Result<(), Diagnostic> {
             return Err(diag::duplicate_name(&c.name, c.name_span));
         }
     }
-    // Değerler: zincir izlenir; ziyaret edilen tekrar görülürse döngü.
+    // Values: the chain is followed; seeing a visited one again is a cycle.
     let mut table: HashMap<String, ConstVal> = HashMap::new();
     for c in &defs {
         let mut seen = vec![c.name.as_str()];
@@ -747,13 +747,13 @@ fn resolve_consts(prog: &mut Program) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// `resolve_consts`'ın gezgini: `table` birleşik programın `const` adlarıdır.
+/// The walker of `resolve_consts`: `table` holds the `const` names of the merged program.
 struct ConstSubst<'t> {
     table: &'t HashMap<String, ConstVal>,
 }
 
 impl ConstSubst<'_> {
-    /// Değerin ifade biçimi, başvurunun konumuyla: `-literal` yazıldığı gibi `-literal` kalır.
+    /// The expression form of the value, with the position of the reference: `-literal` stays `-literal` as written.
     fn value(&self, v: ConstVal, at: Span) -> Expr {
         let int = Expr::Int(v.value, at);
         if v.neg {
@@ -763,7 +763,7 @@ impl ConstSubst<'_> {
         }
     }
 
-    /// Boyut: sıfırdan büyük, eksi olmayan bir `const` değeri.
+    /// Size: a `const` value that is greater than zero and not negative.
     fn size(&self, name: &str, at: Span) -> Result<u64, Diagnostic> {
         match self.table.get(name) {
             Some(v) if !v.neg && v.value > 0 => Ok(v.value),
@@ -882,7 +882,7 @@ impl ConstSubst<'_> {
     }
 }
 
-/// `&a.f[i]` zincirinin kökündeki ad.
+/// The name at the root of the `&a.f[i]` chain.
 fn place_root(e: &Expr) -> Option<&str> {
     match e {
         Expr::Name(n, _) => Some(n),
@@ -891,7 +891,7 @@ fn place_root(e: &Expr) -> Option<&str> {
     }
 }
 
-/// Teşhis metnindeki iç önekleri (`$<modül>$`) siler: kullanıcı kendi yazdığı adı görür.
+/// Removes the internal prefixes (`$<module>$`) from the diagnostic text: the user sees the name they wrote.
 pub fn hide_prefixes(mut d: Diagnostic, files: &[FileInfo]) -> Diagnostic {
     for f in files {
         d.message = d.message.replace(&format!("${}$", f.module), "");
@@ -906,6 +906,6 @@ mod tests {
     #[test]
     fn modul_adi_tanimlayici_kurali() {
         assert!(is_ident("ozet") && is_ident("_a1") && is_ident("A_b"));
-        assert!(!is_ident("") && !is_ident("1a") && !is_ident("kötü") && !is_ident("a-b") && !is_ident("a.b"));
+        assert!(!is_ident("") && !is_ident("1a") && !is_ident("caf\u{e9}") && !is_ident("a-b") && !is_ident("a.b"));
     }
 }

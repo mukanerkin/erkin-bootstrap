@@ -1,41 +1,41 @@
-//! Komut satırı ayrıştırma.
+//! Command-line parsing.
 //!
-//! Biçim (B0 tasarımı §3, kullanıcı kararı):
+//! Format (B0 design §3, user decision):
 //! `uncle <compile|run|check> <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and|,) k:v ...]`.
-//! `to:` ve `as:` tek token, her biri en fazla bir kez, `with`'ten önce. `with`'ten sonra
-//! `anahtar:değer` öğeleri gelir; aralarında `and` kelimesi ya da `,` (ayrı token ya da öğenin
-//! sonunda) durur. Anahtarlar: `layer`, `target`, `profile`, `contracts`, `args`. Çok parçalı
-//! değer kabuğun tırnağıyla tek token gelir (`args:"input:a.txt, repeat:5"`) ve `split_list` ile
-//! virgüllerden bölünür; `args` burada, `contracts` build'de. `check` çıktı üretmediği için
-//! `to:`/`as:` almaz; `args` yalnız `run`'da.
+//! `to:` and `as:` are single tokens, each at most once, before `with`. After `with` come
+//! `key:value` items; between them stands the word `and` or `,` (as a separate token or at the
+//! end of an item). Keys: `layer`, `target`, `profile`, `contracts`, `args`. A multi-part
+//! value comes as one token through the shell's quotes (`args:"input:a.txt, repeat:5"`) and is split at
+//! commas with `split_list`; `args` here, `contracts` in the build. Since `check` produces no output
+//! it takes no `to:`/`as:`; `args` only with `run`.
 
 use std::path::PathBuf;
 
-/// Config'i ezen `with` anahtarları (`profil < config < komut`).
+/// The `with` keys that override config (`profile < config < command`).
 pub const CONFIG_KEYS: [&str; 4] = ["layer", "target", "profile", "contracts"];
 
-/// Çok parçalı değeri virgüllerden böler, her öğenin kenar boşluklarını kırpar. Öğe içindeki
-/// boşluk korunur. `{{ … }}` değişmez bir gruptur: içi (virgül, boşluk, baş/son boşluk dahil)
-/// olduğu gibi kalır, `{{` ve `}}` atılır; öğenin herhangi bir yerinde ve birden çok kez olabilir.
-/// Grubun içinde `}}` yazılamaz, grup dışında öğe içinde virgül olamaz (bilinen sınırlar).
-/// Yalnız boşluktan oluşan değer boş listedir. Boş öğe (`a,,b`, `a, `), kapanmamış `{{` ve eşi
-/// olmayan `}}` hatadır; `Err` kullanıcıya gösterilecek nedeni taşır.
+/// Splits a multi-part value at commas and trims the blanks around each item. Blanks inside an item
+/// are kept. `{{ … }}` is a literal group: its inside (commas, blanks, leading/trailing blanks included)
+/// stays as it is, `{{` and `}}` are dropped; it may appear anywhere in an item and more than once.
+/// `}}` cannot be written inside a group, and a comma cannot appear in an item outside a group (known limits).
+/// A value of only blanks is the empty list. An empty item (`a,,b`, `a, `), an unclosed `{{` and an unmatched
+/// `}}` are errors; `Err` carries the reason to show the user.
 pub fn split_list(value: &str) -> Result<Vec<String>, String> {
     if value.trim().is_empty() {
         return Ok(vec![]);
     }
-    // Her öğe (karakter, gruptan mı) dizisi olarak toplanır; kırpma yalnız grup dışındakine dokunur.
+    // Each item is collected as a sequence of (character, from a group?); trimming touches only what is outside a group.
     let mut items: Vec<Vec<(char, bool)>> = vec![vec![]];
     let mut rest = value;
     while let Some(c) = rest.chars().next() {
         if let Some(after) = rest.strip_prefix("{{") {
             let Some(end) = after.find("}}") else {
-                return Err("kapanmamış `{{` (grup `}}` ile kapanır)".to_string());
+                return Err("unclosed `{{` (a group is closed with `}}`)".to_string());
             };
             items.last_mut().unwrap().extend(after[..end].chars().map(|c| (c, true)));
             rest = &after[end + 2..];
         } else if rest.starts_with("}}") {
-            return Err("eşi olmayan `}}` (grup `{{` ile açılır)".to_string());
+            return Err("unmatched `}}` (a group is opened with `{{`)".to_string());
         } else {
             if c == ',' {
                 items.push(vec![]);
@@ -49,7 +49,7 @@ pub fn split_list(value: &str) -> Result<Vec<String>, String> {
     for item in items {
         let start = item.iter().position(|&(c, g)| g || !c.is_whitespace());
         let Some(start) = start else {
-            return Err("boş öğe var; öğeler virgülle ayrılır".to_string());
+            return Err("empty item; items are separated by commas".to_string());
         };
         let end = item.iter().rposition(|&(c, g)| g || !c.is_whitespace()).unwrap();
         out.push(item[start..=end].iter().map(|&(c, _)| c).collect());
@@ -57,32 +57,32 @@ pub fn split_list(value: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `compile`, `run` ve `check` komutlarının ortak argümanları.
+/// Arguments shared by the `compile`, `run` and `check` commands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuildArgs {
     pub source: PathBuf,
     pub to: Option<PathBuf>,
     pub as_name: Option<String>,
-    /// Config anahtarları, verildiği sırayla (değerler build'de denetlenir).
+    /// Config keys in the order given (values are checked in the build).
     pub with: Vec<(String, String)>,
-    /// Programın argümanları (`argv(1)` ve sonrası); yalnız `run`.
+    /// The program's arguments (`argv(1)` onwards); `run` only.
     pub args: Vec<String>,
 }
 
-/// uncle'ın alt komutları.
+/// The subcommands of uncle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Help,
     New { name: String },
     Compile(BuildArgs),
     Run(BuildArgs),
-    /// Derlemeden denetler; çıktı üretmez (`to:`/`as:` yok).
+    /// Checks without compiling; produces no output (no `to:`/`as:`).
     Check(BuildArgs),
     Test { source: PathBuf },
 }
 
-/// Program adı hariç argüman listesini bir komuta çevirir.
-/// Hata durumunda kullanıcıya gösterilecek Türkçe mesajı döndürür.
+/// Turns the argument list, without the program name, into a command.
+/// On error returns the message to show the user.
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let Some((cmd, rest)) = args.split_first() else {
         return Ok(Command::Help);
@@ -91,20 +91,20 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "help" | "-h" | "--help" => Ok(Command::Help),
         "new" => match rest {
             [name] => Ok(Command::New { name: name.clone() }),
-            [] => Err("`new` bir proje adı bekliyor".into()),
-            _ => Err("`new` yalnız bir proje adı alır".into()),
+            [] => Err("`new` expects a project name".into()),
+            _ => Err("`new` takes only one project name".into()),
         },
         "compile" | "run" | "check" => {
             let (args, saw_args) = parse_build(rest)?;
             if saw_args && cmd != "run" {
-                return Err(format!("`args` yalnız `run` ile verilir; `{cmd}` programı çalıştırmaz"));
+                return Err(format!("`args` is given only with `run`; `{cmd}` does not run the program"));
             }
             match cmd.as_str() {
                 "compile" => Ok(Command::Compile(args)),
                 "run" => Ok(Command::Run(args)),
                 _ => {
                     if args.to.is_some() || args.as_name.is_some() {
-                        return Err("`check` çıktı üretmez; `to:` ve `as:` verilemez".into());
+                        return Err("`check` produces no output; `to:` and `as:` cannot be given".into());
                     }
                     Ok(Command::Check(args))
                 }
@@ -113,17 +113,17 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "test" => match rest {
             [source] => Ok(Command::Test { source: source.into() }),
             [] => Err("`test` bir proje dizini bekliyor".into()),
-            _ => Err("`test` yalnız bir proje dizini alır".into()),
+            _ => Err("`test` takes only one project directory".into()),
         },
-        other => Err(format!("bilinmeyen komut: `{other}` (yardım için: uncle help)")),
+        other => Err(format!("unknown command: `{other}` (for help: uncle help)")),
     }
 }
 
-/// Kaynaktan sonrasını ayrıştırır; ikinci değer `args` öğesinin verilip verilmediğidir
-/// (boş `args:` da verilmiş sayılır, `compile`/`check`'te hata olsun diye).
+/// Parses what comes after the source; the second value is whether an `args` item was given
+/// (an empty `args:` counts as given, so that it is an error for `compile`/`check`).
 fn parse_build(rest: &[String]) -> Result<(BuildArgs, bool), String> {
     let Some((source, mut rest)) = rest.split_first() else {
-        return Err("kaynak bekleniyordu (örnek: uncle compile .)".into());
+        return Err("expected a source (example: uncle compile .)".into());
     };
     let mut out = BuildArgs { source: source.into(), to: None, as_name: None, with: vec![], args: vec![] };
     while let Some((word, tail)) = rest.split_first() {
@@ -132,15 +132,15 @@ fn parse_build(rest: &[String]) -> Result<(BuildArgs, bool), String> {
             return Ok((out, saw_args));
         }
         if word == "to" || word == "as" {
-            let example = tail.first().map_or(if word == "to" { "out" } else { "ad" }, |v| v.as_str());
-            return Err(format!("`{word}` artık tek token yazılır: `{word}:{example}`"));
+            let example = tail.first().map_or(if word == "to" { "out" } else { "name" }, |v| v.as_str());
+            return Err(format!("`{word}` is now written as a single token: `{word}:{example}`"));
         }
         let (key, value) = word.split_once(':').unwrap_or((word, ""));
         if key != "to" && key != "as" {
-            return Err(format!("beklenmeyen argüman: `{word}` (`to:<dizin>`, `as:<ad>` ya da `with` bekleniyordu)"));
+            return Err(format!("unexpected argument: `{word}` (expected `to:<dir>`, `as:<name>` or `with`)"));
         }
         if value.is_empty() {
-            return Err(format!("`{key}:` bir değer bekliyor (örnek: `{key}:{}`)", if key == "to" { "out" } else { "ad" }));
+            return Err(format!("`{key}:` expects a value (example: `{key}:{}`)", if key == "to" { "out" } else { "name" }));
         }
         let dup = if key == "to" {
             out.to.replace(value.into()).is_some()
@@ -155,67 +155,67 @@ fn parse_build(rest: &[String]) -> Result<(BuildArgs, bool), String> {
     Ok((out, false))
 }
 
-/// `with`'ten sonraki öğeleri `out`'a işler. `args` verildiyse `true` döner.
+/// Processes the items after `with` into `out`. Returns `true` if `args` was given.
 fn parse_with(items: &[String], out: &mut BuildArgs) -> Result<bool, String> {
     let mut seen: Vec<String> = Vec::new();
-    // Sıradaki token bir öğe olmalı mı (başta ve her ayırıcıdan sonra evet).
+    // Whether the next token must be an item (yes at the start and after every separator).
     let mut want_item = true;
     for tok in items {
         if tok == "and" || tok == "," {
             if want_item {
                 return Err(match seen.last() {
-                    None => format!("`with`'ten hemen sonra `{tok}` gelemez; önce bir `anahtar:değer` yaz"),
-                    Some(k) => format!("`{k}` öğesinden sonra art arda iki ayırıcı var (`{tok}`)"),
+                    None => format!("`{tok}` cannot come right after `with`; first write a `key:value` item"),
+                    Some(k) => format!("two separators in a row after item `{k}` (`{tok}`)"),
                 });
             }
             want_item = true;
             continue;
         }
         if !want_item {
-            return Err(format!("öğeler arasında `and` ya da `,` eksik: `{tok}` öncesi"));
+            return Err(format!("`and` or `,` is missing between items: before `{tok}`"));
         }
         if tok == "with" {
             return Err("`with` birden fazla kez verildi".into());
         }
-        // Öğenin sonundaki virgül ayırıcıdır: `layer:sys,`.
+        // A comma at the end of an item is a separator: `layer:sys,`.
         let (item, sep) = match tok.strip_suffix(',') {
             Some(i) => (i, true),
             None => (tok.as_str(), false),
         };
         want_item = sep;
         if let Some(old) = item.strip_prefix('-') {
-            return Err(format!("`{item}` eski biçim; `{old}` yaz (örnek: `with layer:sys`)"));
+            return Err(format!("`{item}` is the old form; write `{old}` (example: `with layer:sys`)"));
         }
         let Some((key, value)) = item.split_once(':') else {
-            return Err(format!("`{item}` geçersiz; biçim `anahtar:değer` (örnek: `layer:sys`)"));
+            return Err(format!("`{item}` is invalid; the form is `key:value` (example: `layer:sys`)"));
         };
         if key.is_empty() {
-            return Err(format!("`{item}` geçersiz; anahtar eksik (biçim `anahtar:değer`)"));
+            return Err(format!("`{item}` is invalid; the key is missing (form `key:value`)"));
         }
         if key == "to" || key == "as" {
-            return Err(format!("`{key}:` `with`'ten önce yazılır (örnek: `uncle compile . {key}:… with layer:sys`)"));
+            return Err(format!("`{key}:` is written before `with` (example: `uncle compile . {key}:… with layer:sys`)"));
         }
         if key != "args" && !CONFIG_KEYS.contains(&key) {
             return Err(format!(
-                "`with` için bilinmeyen anahtar: `{key}` (anahtarlar: layer, target, profile, contracts, args)"
+                "unknown key for `with`: `{key}` (keys: layer, target, profile, contracts, args)"
             ));
         }
         if seen.iter().any(|k| k == key) {
-            return Err(format!("`with` anahtarı `{key}` birden fazla kez verildi"));
+            return Err(format!("`with` key `{key}` was given more than once"));
         }
         seen.push(key.to_string());
         if key == "args" {
-            out.args = split_list(value).map_err(|why| format!("`args:{value}` geçersiz: {why} (örnek: `args:\"a, b\"`)"))?;
+            out.args = split_list(value).map_err(|why| format!("`args:{value}` is invalid: {why} (example: `args:\"a, b\"`)"))?;
         } else if value.is_empty() && key != "contracts" {
-            return Err(format!("`{key}:` bir değer bekliyor"));
+            return Err(format!("`{key}:` expects a value"));
         } else {
             out.with.push((key.to_string(), value.to_string()));
         }
     }
     if want_item {
         return Err(match seen.last() {
-            None => "`with` en az bir `anahtar:değer` bekliyor (örnek: `with layer:sys`)".into(),
-            Some(k) => format!("`{k}` öğesinden sonra ayırıcı var ama öğe yok"),
+            None => "`with` expects at least one `key:value` (example: `with layer:sys`)".into(),
+            Some(k) => format!("there is a separator after item `{k}` but no item"),
         });
     }
     Ok(seen.iter().any(|k| k == "args"))
@@ -238,11 +238,11 @@ mod tests {
     }
 
     #[test]
-    fn yeni_bicim_ayristirilir() {
+    fn new_form_is_parsed() {
         let got = parse_args(&s(&[
             "run", ".", "to:out", "as:x", "with", "target:x86_64-linux-elf", "and", "layer:sys,", "args:a, b",
         ]));
-        // `run` `to:` almaz ama bu ayrıştırıcının değil build'in işi (E0021); burada alanlar sınanır.
+        // `run` takes no `to:`, but that is the build's job (E0021), not this parser's; here the fields are tested.
         assert_eq!(
             got,
             Ok(Command::Run(BuildArgs {
@@ -256,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn compile_bicimleri() {
+    fn compile_forms() {
         assert_eq!(parse_args(&s(&["compile", "x"])), Ok(Command::Compile(build("x"))));
         assert_eq!(
             parse_args(&s(&["compile", "x", "to:y"])),
@@ -274,19 +274,19 @@ mod tests {
     }
 
     #[test]
-    fn eski_bicim_ipucu_verir() {
+    fn old_form_gives_hint() {
         let e = parse_args(&s(&["compile", ".", "to", "out"])).unwrap_err();
-        assert!(e.contains("`to:out`"), "ipucu yeni biçimi göstermeli: {e}");
-        let e = parse_args(&s(&["compile", ".", "as", "ad"])).unwrap_err();
-        assert!(e.contains("`as:ad`"), "ipucu yeni biçimi göstermeli: {e}");
+        assert!(e.contains("`to:out`"), "the hint must show the new form: {e}");
+        let e = parse_args(&s(&["compile", ".", "as", "name"])).unwrap_err();
+        assert!(e.contains("`as:name`"), "the hint must show the new form: {e}");
         let e = parse_args(&s(&["compile", ".", "with", "-layer:sys"])).unwrap_err();
-        assert!(e.contains("`layer:sys`"), "ipucu yeni biçimi göstermeli: {e}");
+        assert!(e.contains("`layer:sys`"), "the hint must show the new form: {e}");
     }
 
     #[test]
-    fn ayirici_hatalari() {
+    fn separator_errors() {
         let e = parse_args(&s(&["compile", ".", "with", "layer:sys", "target:x"])).unwrap_err();
-        assert!(e.contains("`and`") && e.contains("target:x"), "eksik ayırıcı adıyla: {e}");
+        assert!(e.contains("`and`") && e.contains("target:x"), "named by the missing separator: {e}");
         for bad in [
             &["compile", ".", "with", "and", "layer:sys"][..],
             &["compile", ".", "with", ",", "layer:sys"],
@@ -301,31 +301,31 @@ mod tests {
     }
 
     #[test]
-    fn bilinmeyen_ve_tekrar_anahtar() {
+    fn unknown_and_repeated_key() {
         let e = parse_args(&s(&["run", ".", "with", "targt:vm"])).unwrap_err();
-        assert!(e.contains("`targt`"), "anahtar mesajda olmalı: {e}");
+        assert!(e.contains("`targt`"), "the key must be in the message: {e}");
         let e = parse_args(&s(&["run", ".", "with", "layer:sys", "and", "layer:app"])).unwrap_err();
-        assert!(e.contains("`layer`") && e.contains("birden fazla"), "tekrar anahtar mesajda olmalı: {e}");
+        assert!(e.contains("`layer`") && e.contains("more than once"), "the repeated key must be in the message: {e}");
         let e = parse_args(&s(&["run", ".", "with", ":sys"])).unwrap_err();
-        assert!(e.contains("`:sys`"), "anahtarsız öğe reddedilmeli: {e}");
+        assert!(e.contains("`:sys`"), "an item without a key must be rejected: {e}");
         let e = parse_args(&s(&["run", ".", "with", "layer"])).unwrap_err();
-        assert!(e.contains("`layer`"), "değersiz öğe reddedilmeli: {e}");
-        assert!(parse_args(&s(&["run", ".", "with", "layer:"])).is_err(), "boş katman reddedilmeli");
+        assert!(e.contains("`layer`"), "an item without a value must be rejected: {e}");
+        assert!(parse_args(&s(&["run", ".", "with", "layer:"])).is_err(), "an empty layer must be rejected");
     }
 
     #[test]
-    fn to_as_hatalari() {
+    fn to_as_errors() {
         assert!(parse_args(&s(&["compile", "x", "to:a", "to:b"])).unwrap_err().contains("birden fazla"));
         assert!(parse_args(&s(&["compile", "x", "as:a", "as:b"])).unwrap_err().contains("birden fazla"));
-        assert!(parse_args(&s(&["compile", "x", "to:"])).is_err(), "boş `to:` reddedilmeli");
-        assert!(parse_args(&s(&["compile", "x", "as:"])).is_err(), "boş `as:` reddedilmeli");
-        assert!(parse_args(&s(&["compile", "x", "with", "layer:sys", "and", "to:y"])).unwrap_err().contains("önce"));
+        assert!(parse_args(&s(&["compile", "x", "to:"])).is_err(), "an empty `to:` must be rejected");
+        assert!(parse_args(&s(&["compile", "x", "as:"])).is_err(), "an empty `as:` must be rejected");
+        assert!(parse_args(&s(&["compile", "x", "with", "layer:sys", "and", "to:y"])).unwrap_err().contains("first"));
         assert!(parse_args(&s(&["compile", "x", "with", "layer:sys", "with", "profile:none"])).is_err());
         assert!(parse_args(&s(&["compile", "x", "fazla"])).unwrap_err().contains("fazla"));
     }
 
     #[test]
-    fn args_ve_contracts_bolunur() {
+    fn args_and_contracts_are_split() {
         assert_eq!(
             parse_args(&s(&["run", "x", "with", "args:", "and", "contracts:"])),
             Ok(Command::Run(BuildArgs { with: vec![kv("contracts", "")], ..build("x") }))
@@ -341,58 +341,58 @@ mod tests {
         assert_eq!(
             parse_args(&s(&["run", "x", "with", "args:  "])),
             Ok(Command::Run(build("x"))),
-            "yalnız boşluk argümansızdır"
+            "only blanks means no arguments"
         );
     }
 
-    fn liste(v: &str) -> Result<Vec<String>, String> {
+    fn items(v: &str) -> Result<Vec<String>, String> {
         split_list(v)
     }
 
     #[test]
-    fn grup_virgulu_korur() {
+    fn group_keeps_comma() {
         assert_eq!(
-            liste("title:{{Merhaba, dünya}}, repeat:5"),
-            Ok(vec!["title:Merhaba, dünya".to_string(), "repeat:5".to_string()])
+            items("title:{{Hello, world}}, repeat:5"),
+            Ok(vec!["title:Hello, world".to_string(), "repeat:5".to_string()])
         );
-        // Bir öğede birden fazla grup, öğenin herhangi bir yerinde.
-        assert_eq!(liste("{{a,}}b{{,c}}, d"), Ok(vec!["a,b,c".to_string(), "d".to_string()]));
+        // More than one group in an item, anywhere in the item.
+        assert_eq!(items("{{a,}}b{{,c}}, d"), Ok(vec!["a,b,c".to_string(), "d".to_string()]));
     }
 
     #[test]
-    fn grup_boslugu_korur() {
-        // Grubun içindeki baş/son boşluk kalır; dışındaki kırpılır.
-        assert_eq!(liste("  {{ a  b }}  , x"), Ok(vec![" a  b ".to_string(), "x".to_string()]));
-        assert_eq!(liste("t: {{ y }} "), Ok(vec!["t:  y ".to_string()]));
+    fn group_keeps_blanks() {
+        // Leading/trailing blanks inside a group stay; those outside are trimmed.
+        assert_eq!(items("  {{ a  b }}  , x"), Ok(vec![" a  b ".to_string(), "x".to_string()]));
+        assert_eq!(items("t: {{ y }} "), Ok(vec!["t:  y ".to_string()]));
     }
 
     #[test]
-    fn kapanmamis_grup_reddedilir() {
-        let e = liste("a, {{b, c").unwrap_err();
-        assert!(e.contains("kapanmamış") && e.contains("{{"), "{e}");
+    fn unclosed_group_is_rejected() {
+        let e = items("a, {{b, c").unwrap_err();
+        assert!(e.contains("unclosed") && e.contains("{{"), "{e}");
         let e = parse_args(&s(&["run", "x", "with", "args:{{a"])).unwrap_err();
-        assert!(e.contains("kapanmamış"), "{e}");
+        assert!(e.contains("unclosed"), "{e}");
     }
 
     #[test]
-    fn esi_olmayan_kapanis_reddedilir() {
-        let e = liste("a}}, b").unwrap_err();
-        assert!(e.contains("eşi olmayan") && e.contains("}}"), "{e}");
-        let e = liste("{{a}}}}").unwrap_err();
-        assert!(e.contains("eşi olmayan"), "{e}");
-        assert!(parse_args(&s(&["run", "x", "with", "args:b}}"])).unwrap_err().contains("eşi olmayan"));
+    fn unmatched_close_is_rejected() {
+        let e = items("a}}, b").unwrap_err();
+        assert!(e.contains("unmatched") && e.contains("}}"), "{e}");
+        let e = items("{{a}}}}").unwrap_err();
+        assert!(e.contains("unmatched"), "{e}");
+        assert!(parse_args(&s(&["run", "x", "with", "args:b}}"])).unwrap_err().contains("unmatched"));
     }
 
     #[test]
-    fn args_bos_oge_reddedilir() {
+    fn args_empty_item_is_rejected() {
         for bad in ["args:a,,b", "args:a, ", "args:,a"] {
             let e = parse_args(&s(&["run", "x", "with", bad])).unwrap_err();
-            assert!(e.contains("boş öğe"), "{bad}: {e}");
+            assert!(e.contains("empty item"), "{bad}: {e}");
         }
     }
 
     #[test]
-    fn args_yalniz_run_da() {
+    fn args_only_with_run() {
         for cmd in ["compile", "check"] {
             let e = parse_args(&s(&[cmd, "x", "with", "args:a"])).unwrap_err();
             assert!(e.contains("`args`") && e.contains("run"), "{cmd}: {e}");
@@ -400,28 +400,28 @@ mod tests {
     }
 
     #[test]
-    fn bilinmeyen_komut_reddedilir() {
+    fn unknown_command_is_rejected() {
         assert!(parse_args(&s(&["derle", "x"])).unwrap_err().contains("derle"));
     }
 
     #[test]
-    fn check_bicimi() {
+    fn check_form() {
         assert_eq!(parse_args(&s(&["check", "x"])), Ok(Command::Check(build("x"))));
         assert_eq!(
             parse_args(&s(&["check", "x", "with", "layer:sys"])),
             Ok(Command::Check(BuildArgs { with: vec![kv("layer", "sys")], ..build("x") }))
         );
-        assert!(parse_args(&s(&["check", "x", "to:y"])).unwrap_err().contains("çıktı üretmez"));
+        assert!(parse_args(&s(&["check", "x", "to:y"])).unwrap_err().contains("produces no output"));
         assert!(parse_args(&s(&["check", "x", "as:y"])).is_err());
     }
 
     #[test]
-    fn bos_arguman_help_dir() {
+    fn empty_arguments_is_help() {
         assert_eq!(parse_args(&[]), Ok(Command::Help));
     }
 
     #[test]
-    fn new_ve_test() {
+    fn new_and_test() {
         assert_eq!(parse_args(&s(&["new", "p"])), Ok(Command::New { name: "p".into() }));
         assert_eq!(parse_args(&s(&["test", "p"])), Ok(Command::Test { source: "p".into() }));
         assert!(parse_args(&s(&["new"])).is_err());

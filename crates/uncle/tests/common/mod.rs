@@ -1,26 +1,26 @@
-//! Testlerin ortak yardımcısı: resmi paketlerin (`erkin-contracts`) yeri.
+//! Shared test helper: the location of the official packages (`erkin-contracts`).
 //!
-//! `match`, `enum` kontratları ve `lib/` uncle ile gelmez; `erkin-contracts` deposundadır ve bu
-//! depoya `packages/erkin-contracts` git submodule'ü olarak bağlıdır. Testler o yolu
-//! `ERKIN_HOME` olarak verir: uncle `$ERKIN_HOME/contracts` ve `$ERKIN_HOME/lib`'i arar.
-//! Yolu değiştirmek bütün testleri taşır.
+//! The `match` and `enum` contracts and `lib/` do not ship with uncle; they live in the `erkin-contracts`
+//! repository, which is attached to this repository as the git submodule `packages/erkin-contracts`.
+//! Tests pass that path as `ERKIN_HOME`: uncle searches `$ERKIN_HOME/contracts` and `$ERKIN_HOME/lib`.
+//! Changing the path moves all the tests.
 
 use std::path::{Path, PathBuf};
 
-/// Resmi paketlerin kökü (`<depo>/packages/erkin-contracts`), mutlak yoluyla.
+/// Root of the official packages (`<repo>/packages/erkin-contracts`), with its absolute path.
 pub fn packages() -> PathBuf {
     packages_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
-/// `kok/packages/erkin-contracts`. Submodule klonlanmamışsa (dizin yok ya da boş) sessizce
-/// geçilmez: `git submodule update --init` öneren adlandırılmış bir hatayla düşer.
-pub fn packages_in(kok: &Path) -> PathBuf {
-    let yol = kok.join("packages/erkin-contracts");
-    let tam = ["contracts/match.erkin", "contracts/enum.erkin", "lib/text.erkin"].iter().all(|f| yol.join(f).is_file());
+/// `root/packages/erkin-contracts`. If the submodule is not cloned (directory missing or empty) this is
+/// not passed over silently: it fails with a named error that suggests `git submodule update --init`.
+pub fn packages_in(root: &Path) -> PathBuf {
+    let path = root.join("packages/erkin-contracts");
+    let complete = ["contracts/match.erkin", "contracts/enum.erkin", "lib/text.erkin"].iter().all(|f| path.join(f).is_file());
     assert!(
-        tam,
-        "resmi paketler bulunamadı: {} klonlanmamış; depo kökünde `git submodule update --init` çalıştırın",
-        yol.display()
+        complete,
+        "official packages not found: {} is not cloned; run `git submodule update --init` in the repo root",
+        path.display()
     );
-    std::fs::canonicalize(&yol).unwrap()
+    std::fs::canonicalize(&path).unwrap()
 }

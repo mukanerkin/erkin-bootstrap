@@ -1,5 +1,5 @@
-//! Derleme boru hattı: proje çözümleme, ayrıştırma, indirme, kod üretimi ve
-//! çıktının atomik yazımı.
+//! Build pipeline: project resolution, parsing, lowering, code generation and
+//! atomic writing of the output.
 
 use crate::cli::BuildArgs;
 use crate::sources::{hide_prefixes, load_project_sources, LibPaths, Sources};
@@ -19,14 +19,14 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Çözümlenmiş proje: kanonik kök dizin ve proje adı.
+/// A resolved project: canonical root directory and project name.
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
 }
 
-/// Kaynak yolunu kanonikleştirir; ad, kanonik yolun son bileşenidir
-/// (`.` ve sondaki `/` bu sayede doğru adı verir).
+/// Canonicalizes the source path; the name is the last component of the canonical path
+/// (so `.` and a trailing `/` give the right name).
 pub fn resolve_project(source: &Path) -> Result<Project, Diagnostic> {
     let shown = source.display().to_string();
     let root = fs::canonicalize(source).map_err(|e| diag::io(&shown, e))?;
@@ -38,7 +38,7 @@ pub fn resolve_project(source: &Path) -> Result<Project, Diagnostic> {
     Ok(Project { root, name })
 }
 
-/// Ön yüzün çözdüğü bir kontrat: ad ve `extends` zinciri (`[kendisi, alttaki, ...]`).
+/// A contract resolved by the front end: name and `extends` chain (`[itself, the one below, ...]`).
 pub struct ResolvedContract {
     pub name: String,
     pub chain: Vec<PathBuf>,
@@ -46,7 +46,7 @@ pub struct ResolvedContract {
 
 type Failure = (PathBuf, Diagnostic);
 
-/// Kontratların `layers`'ını config katmanına karşı denetler (kaynaktakilerle aynı kural).
+/// Checks the `layers` of the contracts against the config layer (same rule as the ones in the source).
 fn check_contract_layers(set: &ContractSet, cfg: &Config) -> Result<(), Failure> {
     for c in &set.contracts {
         for (name, span) in &c.layers {
@@ -60,8 +60,8 @@ fn check_contract_layers(set: &ContractSet, cfg: &Config) -> Result<(), Failure>
     Ok(())
 }
 
-/// `Expander::new` hatası kontrat adı taşır ama yolu taşımaz; hangi kontratın
-/// yüklenemediğini bulup dosyasını döndürür.
+/// An `Expander::new` error carries the contract name but not the path; finds which contract
+/// could not be loaded and returns its file.
 fn locate_load_failure(set: &ContractSet, root: &Path, d: Diagnostic) -> Failure {
     let path = set
         .contracts
@@ -69,7 +69,7 @@ fn locate_load_failure(set: &ContractSet, root: &Path, d: Diagnostic) -> Failure
         .find(|c| Vm::load(c.module.clone(), &c.name).is_err())
         .map(|c| c.chain[0].clone())
         .unwrap_or_default();
-    // Bu teşhislerin konumu yoktur; dosyayı mesaja yaz.
+    // These diagnostics have no position; put the file in the message.
     let d = if d.span.is_none() {
         diag::in_contract_file(d, &path.strip_prefix(root).unwrap_or(&path).display().to_string())
     } else {
@@ -78,9 +78,9 @@ fn locate_load_failure(set: &ContractSet, root: &Path, d: Diagnostic) -> Failure
     (path, d)
 }
 
-/// `program` kancalarına verilen katman: giriş dosyasının `@katman` satırı (birden çoksa en
-/// yükseği), yoksa config'teki. Bilinmeyen katman adı burada E0012 olur. Öteki dosyaların
-/// katmanı `Program.files`'tadır.
+/// The layer passed to the `program` hooks: the `@layer` line of the entry file (the highest one
+/// if there are several), otherwise the one in config. An unknown layer name becomes E0012 here. The
+/// layers of the other files are in `Program.files`.
 fn hook_layer(prog: &Program, cfg: &Config) -> Result<Layer, Diagnostic> {
     let mut highest = None;
     for (name, span) in prog.layers.iter().filter(|(_, s)| s.file == 0) {
@@ -90,25 +90,25 @@ fn hook_layer(prog: &Program, cfg: &Config) -> Result<Layer, Diagnostic> {
     Ok(highest.unwrap_or(cfg.layer))
 }
 
-/// Hedef adları (`config.erkin`'deki `target`).
+/// Target names (`target` in `config.erkin`).
 pub const MACHINE: &str = "x86_64-linux-elf";
 pub const VM: &str = "vm";
 
-/// Ön yüzün çıktısı: indirilmiş modül, çözülmüş kontratlar, etkin hedef (config + `with`) ve
-/// VM teşhislerini doğru dosyaya bağlamak için konumlayıcı.
+/// Output of the front end: lowered module, resolved contracts, effective target (config + `with`) and
+/// the locator that binds VM diagnostics to the right file.
 pub struct Frontend {
     pub module: Module,
     pub contracts: Vec<(ResolvedContract, bool)>,
     pub target: String,
     pub locator: Locator,
-    /// `use` çözümleri (bkz. `Sources::modules`).
+    /// `use` resolutions (see `Sources::modules`).
     pub modules: Vec<(String, PathBuf)>,
-    /// B2: etkin profil (`none` değilse): adı ve seçilen dosya.
+    /// B2: the effective profile (if not `none`): its name and the selected file.
     pub profile: Option<(String, PathBuf)>,
 }
 
-/// Birleşik programın dosyaları ve kontrat genişletmeleri: bir teşhisin `span.file`'ından yolu
-/// bulur, genişletme konumundaki teşhise kontrat notunu ekler, iç önekleri siler.
+/// Files of the combined program and contract expansions: finds the path from the `span.file` of a diagnostic,
+/// adds the contract note to a diagnostic at an expansion position, strips internal prefixes.
 pub struct Locator {
     files: Vec<PathBuf>,
     info: Vec<FileInfo>,
@@ -116,8 +116,8 @@ pub struct Locator {
 }
 
 impl Locator {
-    /// Teşhisin dosyası konumundan; konumsuz teşhis giriş dosyasına aittir. Konum bir kontrat
-    /// genişletmesinin kelimesiyse mesaja *(`ad` kontratının açtığı kodda)* eklenir (M3 kuralı).
+    /// From the position of the diagnostic's file; a diagnostic without a position belongs to the entry file. If the position is a word of a contract
+    /// expansion, *(in code opened by contract `name`)* is appended to the message (M3 rule).
     pub fn locate(&self, d: Diagnostic) -> Failure {
         let owner = self.expansions.iter().find(|(s, _)| Some(*s) == d.span).map(|(_, c)| c.clone());
         let d = match owner {
@@ -133,11 +133,11 @@ impl Locator {
     }
 }
 
-/// Bir projeyi kod üretmeden indirir: config → kontratlar → kaynakları bulma ve her dosyayı
-/// ayrıştırma (kontrat genişletmesiyle) → birleştirme ve görünürlük → `program` kancaları →
-/// katman kuralı (dosya başına) → `lower`. Teşhisle birlikte teşhisin ait olduğu dosyanın
-/// yolunu döndürür (`span.file`'a göre). `overrides` config'teki değerleri ezer.
-/// `test_file` verilirse giriş o dosyadır (bkz. `sources::load_project_sources`).
+/// Lowers a project without code generation: config → contracts → finding the sources and parsing each file
+/// (with contract expansion) → merging and visibility → `program` hooks →
+/// layer rule (per file) → `lower`. Returns the diagnostic together with the path of the file
+/// it belongs to (by `span.file`). `overrides` override the values in config.
+/// If `test_file` is given the entry is that file (see `sources::load_project_sources`).
 pub fn front_end_full(
     root: &Path,
     entry_module: &str,
@@ -153,8 +153,8 @@ pub fn front_end_full(
     let project_src = root.join("src");
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
 
-    // B2 profil: kontratları config'inkilerden önce gelir (profil < config < komut); aynı
-    // kontrat iki kez yazılırsa bir kez yüklenir. `none` hiçbir şey getirmez.
+    // B2 profile: its contracts come before those of config (profile < config < command); the same
+    // contract written twice is loaded once. `none` brings nothing.
     let profile = match cfg.profile.as_str() {
         "none" => None,
         name => {
@@ -175,13 +175,13 @@ pub fn front_end_full(
 
     let paths = SearchPaths::from_env(&project_src, exe_dir.as_deref());
     let set = load_contracts_from(&refs, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
-        // Komuttan gelen kontrat başvurularının konumu config dosyasını göstermez; konumu sil.
+        // The position of contract references from the command does not point to the config file; delete the position.
         if overrides.contracts.is_some() && p == config {
             d.span = None;
         }
         (p, d)
     })?;
-    // Yasak yetenekler kontrat kümesi çözüldükten sonra (`uses`/`extends` dahil), kancalardan önce.
+    // Forbidden capabilities after the contract set is resolved (`uses`/`extends` included), before the hooks.
     if let Some((_, prof)) = &profile {
         if let Some((contract, cap)) = forbidden(&set, &prof.forbid) {
             return Err((config.clone(), diag::capability_forbidden(&prof.name, &contract, &cap, cfg.profile_span)));
@@ -193,13 +193,13 @@ pub fn front_end_full(
         set.contracts.iter().flat_map(|c| c.libs.iter().map(|l| (c.name.clone(), l.clone()))).collect();
     let Sources { program: prog, paths: files, modules } = load_project_sources(root, entry_module, test_file, &lib, &expander, &libs)?;
     let mut locator = Locator { files, info: prog.files.clone(), expansions: Vec::new() };
-    // Kancalar config sırasıyla, katman numarasıyla koşar: 0 @metal … 3 @script.
+    // Hooks run in config order, by layer number: 0 @metal … 3 @script.
     let layer = hook_layer(&prog, &cfg).map_err(|d| locator.place(d))?;
     let prog = run_program_hooks(&set, prog, layer as u64).map_err(|d| locator.place(d))?;
     check_contract_layers(&set, &cfg)?;
     locator.expansions = prog.expansions.clone();
-    // `lower` katman kuralını birleşik programın bütün `@katman` satırlarına uygular: config
-    // katmanı her dosyanın katmanından düşük olamaz (E0011, o dosyanın konumuyla).
+    // `lower` applies the layer rule to all `@layer` lines of the combined program: the config
+    // layer cannot be lower than the layer of any file (E0011, with the position of that file).
     let module = lower(&prog, &cfg).map_err(|d| locator.locate(d))?;
     let contracts = set
         .contracts
@@ -211,12 +211,12 @@ pub fn front_end_full(
     Ok(Frontend { module, contracts, target: cfg.target, locator, modules, profile })
 }
 
-/// Modülü meta-VM'de koşturur (`target = vm`). `Ok(çıkış kodu)` ya da VM teşhisi, dosyasıyla.
+/// Runs the module on the meta-VM (`target = vm`). `Ok(exit code)` or a VM diagnostic, with its file.
 pub fn run_vm(fe: &Frontend, args: &[Vec<u8>], io: &mut dyn ProgramIo) -> Result<i32, Failure> {
     run_program(&fe.module, args, io).map_err(|d| fe.locator.locate(d))
 }
 
-/// Komut satırının `with` öğelerinden gelen config ezmeleri (`profil < config < komut`).
+/// Config overrides from the `with` items of the command line (`profile < config < command`).
 #[derive(Debug, Default)]
 pub struct Overrides {
     layer: Option<Layer>,
@@ -226,8 +226,8 @@ pub struct Overrides {
 }
 
 impl Overrides {
-    /// `with` öğelerini çözer ve değerleri config'in kurallarıyla denetler; geçersiz değer
-    /// konumsuz E0021'dir. Anahtar adları ve tekrarlar `cli`'da denetlenmiştir.
+    /// Resolves the `with` items and checks the values with the rules of config; an invalid value
+    /// is a positionless E0021. Key names and duplicates were checked in `cli`.
     pub fn parse(with: &[(String, String)]) -> Result<Overrides, Diagnostic> {
         let mut o = Overrides::default();
         for (k, v) in with {
@@ -238,8 +238,8 @@ impl Overrides {
             };
             match k.as_str() {
                 "layer" => o.layer = Some(Layer::parse(v).ok_or_else(bad)?),
-                // Değer config ayrıştırıcısına verilir ki kabul edilen değerler tek yerde kalsın;
-                // ayrıştırılan değer aynen geri gelmiyorsa (yorum, satır sonu) reddedilir.
+                // The value is given to the config parser so that accepted values live in one place;
+                // if the parsed value does not come back unchanged (comment, line end) it is rejected.
                 "target" | "profile" => {
                     let cfg = parse_config(&format!("{k} = {v}")).map_err(|_| bad())?;
                     let got = if k == "target" { cfg.target } else { cfg.profile };
@@ -275,7 +275,7 @@ impl Overrides {
         }
         if let Some(p) = &self.profile {
             cfg.profile = p.clone();
-            // Komuttan gelen değerin config'te konumu yoktur.
+            // The value from the command has no position in config.
             cfg.profile_span = None;
         }
         if let Some(c) = &self.contracts {
@@ -284,7 +284,7 @@ impl Overrides {
     }
 }
 
-/// Çıktıyı geçici dosyaya yazıp `rename` eder; hata yarım dosya bırakmaz.
+/// Writes the output to a temporary file and `rename`s it; an error leaves no half-written file.
 pub fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Diagnostic> {
     let out = dir.join(name);
     let shown = out.display().to_string();
@@ -304,13 +304,13 @@ fn print_diag(d: &Diagnostic, path: &Path) {
     eprint!("{}", d.render(&path.display().to_string()));
 }
 
-/// Teşhiste yol, kullanıcının verdiği köke göreli basılır.
+/// In a diagnostic the path is printed relative to the root the user gave.
 fn shown_path(args: &BuildArgs, project: &Project, p: &Path) -> PathBuf {
     args.source.join(p.strip_prefix(&project.root).unwrap_or(p))
 }
 
-/// Projeyi çözer ve ön yüzden (ayrıştırma + indirme) geçirir. `compile` ve
-/// `check` aynı yolu izler; teşhisi kendisi stderr'e basar.
+/// Resolves the project and passes it through the front end (parsing + lowering). `compile` and
+/// `check` follow the same path; it prints the diagnostic to stderr itself.
 fn front_end_project(args: &BuildArgs) -> Result<(Project, Frontend), ()> {
     let fail = |d: &Diagnostic| print_diag(d, &args.source);
     let project = resolve_project(&args.source).map_err(|d| fail(&d))?;
@@ -325,22 +325,22 @@ fn front_end_project(args: &BuildArgs) -> Result<(Project, Frontend), ()> {
     Ok((project, fe))
 }
 
-/// Makine kodu yazım yeri: `out_dir` yoksa `<root>/<default_dir>`; ad `as:` ya da proje adı.
+/// Machine code destination: `<root>/<default_dir>` if `out_dir` is absent; the name is `as:` or the project name.
 fn output_path(args: &BuildArgs, project: &Project, out_dir: Option<&Path>, default_dir: &str) -> (PathBuf, String) {
     let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(|| project.root.join(default_dir));
     let name = args.as_name.as_deref().unwrap_or(&project.name).to_string();
     (dir, name)
 }
 
-/// Kod üretip yazar (`vm` hedefi buraya gelmez).
+/// Generates code and writes it (the `vm` target does not come here).
 fn write_machine_code(args: &BuildArgs, project: &Project, fe: &Frontend, out_dir: Option<&Path>, default_dir: &str) -> Result<PathBuf, ()> {
     let bytes = erkin_x86_64::compile(&fe.module);
     let (dir, name) = output_path(args, project, out_dir, default_dir);
     write_atomic(&dir, &name, &bytes).map_err(|d| print_diag(&d, &args.source))
 }
 
-/// `uncle check` çıktısı: config'te listelenen her kontrat ve `extends` zinciri.
-/// Yollar proje köküne görelidir; kök dışındakiler mutlak yazılır.
+/// `uncle check` output: every contract listed in config and its `extends` chain.
+/// Paths are relative to the project root; those outside the root are written absolute.
 fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
     let shown = |p: &Path| p.strip_prefix(&project.root).unwrap_or(p).display().to_string();
     let listed: Vec<&ResolvedContract> = contracts.iter().filter(|(_, e)| *e).map(|(c, _)| c).collect();
@@ -351,22 +351,22 @@ fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
     }
 }
 
-/// `uncle check` çıktısı: etkin profil ve seçilen dosyası (proje dosyası köke göreli).
+/// `uncle check` output: the effective profile and its selected file (project file relative to the root).
 fn print_profile(project: &Project, profile: &Option<(String, PathBuf)>) {
     if let Some((name, p)) = profile {
         println!("profile {name} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
     }
 }
 
-/// `uncle check` çıktısı: kütüphaneden gelen ya da kütüphanedekini ezen her modül ve seçilen
-/// dosya (proje dosyası köke göreli, kütüphane dosyası mutlak).
+/// `uncle check` output: every module coming from the library or overriding one in the library, and the selected
+/// file (project file relative to the root, library file absolute).
 fn print_modules(project: &Project, modules: &[(String, PathBuf)]) {
     for (m, p) in modules {
         println!("module {m} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
     }
 }
 
-/// `uncle check`: `compile` ile aynı ön yüz, ama kod üretmez ve hiçbir şey yazmaz.
+/// `uncle check`: same front end as `compile`, but generates no code and writes nothing.
 pub fn check(args: &BuildArgs) -> i32 {
     match front_end_project(args) {
         Ok((project, fe)) => {
@@ -380,8 +380,8 @@ pub fn check(args: &BuildArgs) -> i32 {
     }
 }
 
-/// `uncle compile`: çıktıyı yazar, teşhisleri kendisi stderr'e basar. `vm` hedefinin derleme
-/// çıktısı yoktur: E0070, hiçbir şey yazılmaz.
+/// `uncle compile`: writes the output, prints diagnostics itself to stderr. The `vm` target has no compile
+/// output: E0070, nothing is written.
 pub fn compile(args: &BuildArgs) -> Result<PathBuf, ()> {
     let (project, fe) = front_end_project(args)?;
     if fe.target == VM {
@@ -391,16 +391,16 @@ pub fn compile(args: &BuildArgs) -> Result<PathBuf, ()> {
     write_machine_code(args, &project, &fe, args.to.as_deref(), "target")
 }
 
-/// Çalıştırılan sürecin çıkış kodu; sinyalle ölürse `128 + sinyal`.
+/// Exit code of the process that ran; `128 + signal` if it died by a signal.
 pub fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
-/// `uncle run`: `<root>/cache/<ad>`'a derler ve `args` ile çalıştırır (`argv(0)` ikilinin yolu).
-/// `vm` hedefinde ikili yazılmaz; modül meta-VM'de koşar (`argv(0)` aynı yol, iki hedef aynı
-/// argv'yi görsün). Dönen değer uncle'ın çıkış kodudur: derleme ya da VM teşhisinde 2, aksi
-/// halde programın kodu.
+/// `uncle run`: compiles to `<root>/cache/<name>` and runs with `args` (`argv(0)` is the path of the binary).
+/// On the `vm` target no binary is written; the module runs on the meta-VM (`argv(0)` the same path, so both targets see the same
+/// argv). The return value is uncle's exit code: 2 on a compile or VM diagnostic, otherwise
+/// the program's code.
 pub fn run(args: &BuildArgs) -> i32 {
     if args.to.is_some() {
         print_diag(&diag::run_takes_no_to(), &args.source);
@@ -424,7 +424,7 @@ pub fn run(args: &BuildArgs) -> i32 {
     let Ok(out) = write_machine_code(args, &project, &fe, None, "cache") else {
         return 2;
     };
-    // Aynı dosyayı yeni yazmışken başka bir fork yazma tutamacını miras almışsa ETXTBSY döner.
+    // If another fork inherited the write handle right after the same file was written, ETXTBSY is returned.
     let mut tries = 0;
     loop {
         match std::process::Command::new(&out).args(&args.args).status() {

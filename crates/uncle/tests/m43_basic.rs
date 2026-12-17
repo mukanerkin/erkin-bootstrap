@@ -13,8 +13,8 @@ fn root() -> PathBuf {
 
 fn temp_dir(tag: &str) -> PathBuf {
     // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
-    static SAYAC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = SAYAC.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("uncle-m43t-{}-{}-{}", std::process::id(), n, tag));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();

@@ -1,6 +1,6 @@
-//! Basamak 0, Görev 2: isimli komut biçimi (`to:`, `as:`, `with k:v and k:v`, `args:"…"`),
-//! program argümanları ve `uncle test`'in `argumanlar`/`girdi`/`hedef` başlıkları.
-//! Her test geçici dizinde gerçek bir proje kurar ve uncle ikilisini çalıştırır.
+//! Stage 0, Task 2: the named command form (`to:`, `as:`, `with k:v and k:v`, `args:"…"`),
+//! program arguments and the `args`/`stdin`/`target` headers of `uncle test`.
+//! Each test builds a real project in a temporary directory and runs the uncle binary.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -10,9 +10,9 @@ fn root() -> PathBuf {
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
-    static SAYAC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = SAYAC.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // The counter keeps the directories of two tests that pick the same label apart.
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("uncle-b0-{}-{}-{}", std::process::id(), n, tag));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -23,8 +23,8 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `<geçici>/p` projesi: `src/p.erkin` = `main`, config katmanı `layer`, kontratlar `contracts`.
-fn proje(tag: &str, layer: &str, contracts: &str, main: &str) -> PathBuf {
+/// Project `<temp>/p`: `src/p.erkin` = `main`, config layer `layer`, contracts `contracts`.
+fn make_project(tag: &str, layer: &str, contracts: &str, main: &str) -> PathBuf {
     let p = temp_dir(tag).join("p");
     std::fs::create_dir_all(p.join("src")).unwrap();
     std::fs::create_dir_all(p.join("tests")).unwrap();
@@ -34,7 +34,7 @@ fn proje(tag: &str, layer: &str, contracts: &str, main: &str) -> PathBuf {
     p
 }
 
-/// uncle'ı projenin üst dizininde çalıştırır; kaynak `p`. Kontratlar depodaki `contracts/`.
+/// Runs uncle in the parent directory of the project; source `p`. Contracts are the repo's `contracts/`.
 fn uncle(p: &Path, args: &[&str]) -> Output {
     let contracts = std::fs::canonicalize(root().join("contracts")).unwrap();
     Command::new(env!("CARGO_BIN_EXE_uncle"))
@@ -46,14 +46,14 @@ fn uncle(p: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// Teşhis: çıkış 2, stdout boş. stderr döner.
-fn teshis(o: &Output, neden: &str) -> String {
-    assert_eq!(o.status.code(), Some(2), "{neden}: çıkış 2 bekleniyordu: {}", out(o));
-    assert!(o.stdout.is_empty(), "{neden}: teşhiste stdout boş olmalı: {}", out(o));
+/// Diagnostic: exit 2, empty stdout. Returns stderr.
+fn expect_diag(o: &Output, why: &str) -> String {
+    assert_eq!(o.status.code(), Some(2), "{why}: expected exit 2: {}", out(o));
+    assert!(o.stdout.is_empty(), "{why}: stdout must be empty on a diagnostic: {}", out(o));
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// argc 3 ve `argv(1) = "a"`, `argv(2) = "bc"` ise argc'yi döndürür; değilse 100+ bir kod.
+/// Returns argc if argc is 3 and `argv(1) = "a"`, `argv(2) = "bc"`; otherwise a code of 100+.
 const ARGV_PROG: &str = "\
 @sys
 fn main() {
@@ -84,18 +84,18 @@ fn main() {
 const ARGC_PROG: &str = "@sys\nfn main() {\n    return argc()\n}\n";
 
 #[test]
-fn run_argumanlari_gecer() {
-    let p = proje("run-args", "sys", "", ARGV_PROG);
+fn run_passes_arguments() {
+    let p = make_project("run-args", "sys", "", ARGV_PROG);
     let o = uncle(&p, &["run", "p", "with", "args:a, bc"]);
-    assert_eq!(o.status.code(), Some(3), "argc 3 ve argv doğru olmalı: {}", out(&o));
-    // Öteki öğelerle birlikte, `and` ve sondaki virgül ayırıcısıyla.
+    assert_eq!(o.status.code(), Some(3), "argc must be 3 and argv correct: {}", out(&o));
+    // Together with the other items, with `and` and a trailing comma as separators.
     let o = uncle(&p, &["run", "p", "as:q", "with", "layer:sys,", "args:a,bc", "and", "target:x86_64-linux-elf"]);
-    assert_eq!(o.status.code(), Some(3), "ayırıcılarla da geçmeli: {}", out(&o));
-    assert!(p.join("cache/q").is_file(), "`as:q` cache/q yazmalı");
+    assert_eq!(o.status.code(), Some(3), "must pass with the separators too: {}", out(&o));
+    assert!(p.join("cache/q").is_file(), "`as:q` must write cache/q");
 }
 
-/// argc 2 ve `argv(1) = "x y"` ise 2 döndürür: öğe içindeki boşluk korunur, kenarlar kırpılır.
-const BOSLUKLU_PROG: &str = "\
+/// Returns 2 if argc is 2 and `argv(1) = "x y"`: blanks inside an item are kept, the edges are trimmed.
+const BLANKS_PROG: &str = "\
 @sys
 fn main() {
     if argc() != 2 {
@@ -118,7 +118,7 @@ fn main() {
 }
 ";
 
-/// Her argümanı (`argv(1)`'den başlayarak) arkasına `|` koyup basar; argc'yi döndürür.
+/// Prints every argument (starting from `argv(1)`) followed by `|`; returns argc.
 const ECHO_PROG: &str = "\
 @sys
 fn main() {
@@ -147,144 +147,144 @@ fn main() {
 ";
 
 #[test]
-fn run_grup_degismez_kalir() {
-    let p = proje("run-grup", "sys", "", ECHO_PROG);
-    let o = uncle(&p, &["run", "p", "with", "args:title:{{Merhaba, dünya}}, repeat:5, {{ iki }}"]);
-    assert_eq!(o.status.code(), Some(4), "üç öğe geçmeli: {}", out(&o));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "title:Merhaba, dünya|repeat:5| iki |", "grup içi virgül ve boşluk korunmalı");
-    for (bad, neden) in [("args:a, {{b", "kapanmamış"), ("args:a}}", "eşi olmayan")] {
-        let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
-        assert!(err.contains(neden), "{bad}: `{neden}` bekleniyordu: {err}");
+fn run_group_stays_unchanged() {
+    let p = make_project("run-group", "sys", "", ECHO_PROG);
+    let o = uncle(&p, &["run", "p", "with", "args:title:{{Hello, world}}, repeat:5, {{ two }}"]);
+    assert_eq!(o.status.code(), Some(4), "three items must pass: {}", out(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "title:Hello, world|repeat:5| two |", "commas and blanks inside a group must be kept");
+    for (bad, why) in [("args:a, {{b", "unclosed"), ("args:a}}", "unmatched")] {
+        let err = expect_diag(&uncle(&p, &["run", "p", "with", bad]), bad);
+        assert!(err.contains(why), "{bad}: `{why}` was expected: {err}");
     }
-    let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:{{while"]), "kapanmamış kontrat grubu");
-    assert!(err.starts_with("error[E0021]"), "kontrat listesinde E0021 olmalı: {err}");
+    let err = expect_diag(&uncle(&p, &["run", "p", "with", "contracts:{{while"]), "unclosed contract group");
+    assert!(err.starts_with("error[E0021]"), "E0021 expected for the contract list: {err}");
 }
 
 #[test]
-fn test_argumanlar_grubu() {
-    let p = proje("t-grup", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "grup", &format!("// args: title:{{{{Merhaba, dünya}}}}, repeat:5\n// expected-exit: 3\n// expected-stdout: title:Merhaba, dünya|repeat:5|\n{ECHO_PROG}"));
+fn test_args_group() {
+    let p = make_project("t-group", "sys", "", ARGC_PROG);
+    write_test_file(&p, "group", &format!("// args: title:{{{{Hello, world}}}}, repeat:5\n// expected-exit: 3\n// expected-stdout: title:Hello, world|repeat:5|\n{ECHO_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(0), "grup başlıkta da çalışmalı: {}", out(&o));
-    test_dosyasi(&p, "grup", &format!("// args: {{{{a\n// expected-exit: 2\n{ECHO_PROG}"));
+    assert_eq!(o.status.code(), Some(0), "a group must work in the header too: {}", out(&o));
+    write_test_file(&p, "group", &format!("// args: {{{{a\n// expected-exit: 2\n{ECHO_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     let s = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(o.status.code(), Some(1), "kapanmamış grup testi düşürmeli: {}", out(&o));
-    assert!(s.contains("FAIL grup") && s.contains("`args`") && s.contains("kapanmamış"), "{s}");
+    assert_eq!(o.status.code(), Some(1), "an unclosed group must fail the test: {}", out(&o));
+    assert!(s.contains("FAIL group") && s.contains("`args`") && s.contains("unclosed"), "{s}");
 }
 
 #[test]
-fn run_oge_icinde_bosluk_korunur() {
-    let p = proje("run-bosluk", "sys", "", BOSLUKLU_PROG);
+fn run_blank_inside_item_is_kept() {
+    let p = make_project("run-blanks", "sys", "", BLANKS_PROG);
     let o = uncle(&p, &["run", "p", "with", "args:  x y  "]);
-    assert_eq!(o.status.code(), Some(2), "tek öğe, içindeki boşlukla geçmeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(2), "a single item with blanks inside must pass: {}", out(&o));
 }
 
 #[test]
-fn run_bos_oge_reddedilir() {
-    let p = proje("run-bosoge", "sys", "", ARGC_PROG);
+fn run_empty_item_is_rejected() {
+    let p = make_project("run-empty-item", "sys", "", ARGC_PROG);
     for bad in ["args:a,,b", "args:a, "] {
-        let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
-        assert!(err.contains("boş öğe"), "{bad}: {err}");
+        let err = expect_diag(&uncle(&p, &["run", "p", "with", bad]), bad);
+        assert!(err.contains("empty item"), "{bad}: {err}");
     }
-    assert!(!p.join("cache").exists(), "derlenmemeli");
+    assert!(!p.join("cache").exists(), "must not compile");
 }
 
 #[test]
-fn run_bos_arguman_listesi() {
-    let p = proje("run-bos", "sys", "", ARGC_PROG);
-    assert_eq!(uncle(&p, &["run", "p", "with", "args:"]).status.code(), Some(1), "boş args argc 1 vermeli");
-    assert_eq!(uncle(&p, &["run", "p"]).status.code(), Some(1), "argümansız argc 1 vermeli");
+fn run_empty_argument_list() {
+    let p = make_project("run-empty", "sys", "", ARGC_PROG);
+    assert_eq!(uncle(&p, &["run", "p", "with", "args:"]).status.code(), Some(1), "empty args must give argc 1");
+    assert_eq!(uncle(&p, &["run", "p"]).status.code(), Some(1), "no arguments must give argc 1");
 }
 
 #[test]
-fn compile_args_reddedilir() {
-    let p = proje("compile-args", "sys", "", ARGC_PROG);
+fn compile_args_is_rejected() {
+    let p = make_project("compile-args", "sys", "", ARGC_PROG);
     for cmd in ["compile", "check"] {
-        let err = teshis(&uncle(&p, &[cmd, "p", "with", "args:a"]), cmd);
-        assert!(err.contains("`args`"), "{cmd}: hata `args`'ı anmalı: {err}");
+        let err = expect_diag(&uncle(&p, &[cmd, "p", "with", "args:a"]), cmd);
+        assert!(err.contains("`args`"), "{cmd}: the error must mention `args`: {err}");
     }
-    assert!(!p.join("target").exists(), "çıktı yazılmamalı");
+    assert!(!p.join("target").exists(), "no output must be written");
 }
 
 #[test]
-fn eski_bicim_ipucu_verir() {
-    let p = proje("eski", "sys", "", ARGC_PROG);
-    let err = teshis(&uncle(&p, &["compile", "p", "to", "out"]), "eski `to`");
-    assert!(err.contains("`to:out`"), "ipucu yeni biçimi göstermeli: {err}");
-    let err = teshis(&uncle(&p, &["compile", "p", "with", "-layer:sys"]), "eski `with`");
-    assert!(err.contains("`layer:sys`"), "ipucu yeni biçimi göstermeli: {err}");
-    assert!(!p.join("target").exists() && !p.parent().unwrap().join("out").exists(), "çıktı yazılmamalı");
+fn old_form_gives_hint() {
+    let p = make_project("old", "sys", "", ARGC_PROG);
+    let err = expect_diag(&uncle(&p, &["compile", "p", "to", "out"]), "old `to`");
+    assert!(err.contains("`to:out`"), "the hint must show the new form: {err}");
+    let err = expect_diag(&uncle(&p, &["compile", "p", "with", "-layer:sys"]), "old `with`");
+    assert!(err.contains("`layer:sys`"), "the hint must show the new form: {err}");
+    assert!(!p.join("target").exists() && !p.parent().unwrap().join("out").exists(), "no output must be written");
 }
 
 #[test]
-fn to_ve_as_yeni_bicimde_calisir() {
-    let p = proje("to-as", "sys", "", ARGC_PROG);
-    let o = uncle(&p, &["compile", "p", "to:cikti", "as:z"]);
-    assert!(o.status.success(), "derleme başarılı olmalı: {}", out(&o));
-    assert!(p.parent().unwrap().join("cikti/z").is_file(), "cikti/z yazılmalı");
+fn to_and_as_work_in_new_form() {
+    let p = make_project("to-as", "sys", "", ARGC_PROG);
+    let o = uncle(&p, &["compile", "p", "to:out_dir", "as:z"]);
+    assert!(o.status.success(), "the build must succeed: {}", out(&o));
+    assert!(p.parent().unwrap().join("out_dir/z").is_file(), "out_dir/z must be written");
 }
 
 #[test]
-fn with_degerleri_denetlenir() {
-    let p = proje("with-deger", "sys", "", ARGC_PROG);
-    // `target:vm` geçerli bir değerdir (B0 Görev 3; `compile`'da E0070, bkz. `b0.rs`).
-    // B2: `profile` her tanımlayıcıyı kabul eder; tanımlayıcı olmayan değer E0021 kalır.
-    for (item, neden) in [("target:arm", "arm"), ("profile:1x", "profil"), ("layer:xyz", "katman")] {
-        let err = teshis(&uncle(&p, &["compile", "p", "with", item]), neden);
-        assert!(err.starts_with("error[E0021]"), "{neden}: E0021 bekleniyordu: {err}");
+fn with_values_are_checked() {
+    let p = make_project("with-value", "sys", "", ARGC_PROG);
+    // `target:vm` is a valid value (B0 Task 3; E0070 for `compile`, see `b0.rs`).
+    // B2: `profile` accepts any identifier; a value that is not an identifier stays E0021.
+    for (item, why) in [("target:arm", "arm"), ("profile:1x", "profile"), ("layer:xyz", "layer")] {
+        let err = expect_diag(&uncle(&p, &["compile", "p", "with", item]), why);
+        assert!(err.starts_with("error[E0021]"), "{why}: E0021 expected: {err}");
         let (k, v) = item.split_once(':').unwrap();
-        assert!(err.contains(&format!("`{k}`")) && err.contains(&format!("`{v}`")), "{neden}: anahtar ve değer mesajda: {err}");
-        assert!(!err.contains("-->"), "{neden}: komut satırı hatası konumsuz olmalı: {err}");
+        assert!(err.contains(&format!("`{k}`")) && err.contains(&format!("`{v}`")), "{why}: key and value in the message: {err}");
+        assert!(!err.contains("-->"), "{why}: a command-line error must have no position: {err}");
     }
-    // B2: bulunamayan profil E0075, komut satırından geldiği için konumsuz.
-    let err = teshis(&uncle(&p, &["compile", "p", "with", "profile:rocket"]), "profil yok");
-    assert!(err.starts_with("error[E0075]") && err.contains("`rocket`"), "bulunamayan profil E0075 olmalı: {err}");
-    assert!(!err.contains("-->"), "komut satırından gelen profil konumsuz olmalı: {err}");
-    // Config yorumu ya da satır sonuyla kaçamaz.
+    // B2: a profile that is not found is E0075, without a position since it comes from the command line.
+    let err = expect_diag(&uncle(&p, &["compile", "p", "with", "profile:rocket"]), "no such profile");
+    assert!(err.starts_with("error[E0075]") && err.contains("`rocket`"), "a profile that is not found must be E0075: {err}");
+    assert!(!err.contains("-->"), "a profile from the command line must have no position: {err}");
+    // It cannot slip through with a config comment or a line end.
     for item in ["target:x86_64-linux-elf//x", "profile:none\nlayer = app"] {
-        let err = teshis(&uncle(&p, &["compile", "p", "with", item]), item);
-        assert!(err.starts_with("error[E0021]"), "{item:?}: E0021 bekleniyordu: {err}");
+        let err = expect_diag(&uncle(&p, &["compile", "p", "with", item]), item);
+        assert!(err.starts_with("error[E0021]"), "{item:?}: E0021 expected: {err}");
     }
-    assert!(!p.join("target").exists(), "çıktı yazılmamalı");
+    assert!(!p.join("target").exists(), "no output must be written");
     let o = uncle(&p, &["check", "p", "with", "target:x86_64-linux-elf", "and", "profile:none"]);
-    assert_eq!(o.status.code(), Some(0), "geçerli değerler kabul edilmeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(0), "valid values must be accepted: {}", out(&o));
 }
 
 #[test]
-fn with_layer_configi_ezer() {
-    let p = proje("with-layer", "metal", "", "@sys\nfn main() {\n    return 4\n}\n");
-    let err = teshis(&uncle(&p, &["run", "p"]), "metal config");
+fn with_layer_overrides_config() {
+    let p = make_project("with-layer", "metal", "", "@sys\nfn main() {\n    return 4\n}\n");
+    let err = expect_diag(&uncle(&p, &["run", "p"]), "metal config");
     assert!(err.contains("E0011"), "metal config'te @sys reddedilmeli: {err}");
-    assert_eq!(uncle(&p, &["run", "p", "with", "layer:sys"]).status.code(), Some(4), "layer:sys ile koşmalı");
+    assert_eq!(uncle(&p, &["run", "p", "with", "layer:sys"]).status.code(), Some(4), "must run with layer:sys");
 }
 
 const WHILE_PROG: &str = "@metal\nfn main() {\n    let i = 0\n    while i < 5 {\n        i = i + 1\n    }\n    return i\n}\n";
 
 #[test]
-fn contracts_ezilir() {
-    let p = proje("contracts", "metal", "while", WHILE_PROG);
-    assert_eq!(uncle(&p, &["run", "p"]).status.code(), Some(5), "config'teki while ile koşmalı");
-    let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:"]), "boş kontrat listesi");
-    assert!(err.contains("E0006"), "kontratsız `while` E0006 olmalı: {err}");
-    // Çok parçalı liste config'in yerine geçer.
+fn contracts_are_overridden() {
+    let p = make_project("contracts", "metal", "while", WHILE_PROG);
+    assert_eq!(uncle(&p, &["run", "p"]).status.code(), Some(5), "must run with the while in config");
+    let err = expect_diag(&uncle(&p, &["run", "p", "with", "contracts:"]), "empty contract list");
+    assert!(err.contains("E0006"), "`while` without a contract must be E0006: {err}");
+    // A multi-part list replaces the one in config.
     let o = uncle(&p, &["run", "p", "with", "contracts:for, while"]);
-    assert_eq!(o.status.code(), Some(5), "`contracts:\"for, while\"` ile koşmalı: {}", out(&o));
-    // Komuttan gelen bulunamayan kontrat config dosyasını göstermez.
-    let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:yok"]), "bulunamayan kontrat");
-    assert!(err.contains("E0046") && err.contains("`yok`"), "E0046 ve ad bekleniyordu: {err}");
-    assert!(!err.contains("-->"), "komuttan gelen kontratın konumu config'i göstermemeli: {err}");
+    assert_eq!(o.status.code(), Some(5), "must run with `contracts:\"for, while\"`: {}", out(&o));
+    // A contract from the command that is not found does not point at the config file.
+    let err = expect_diag(&uncle(&p, &["run", "p", "with", "contracts:missing"]), "contract not found");
+    assert!(err.contains("E0046") && err.contains("`missing`"), "E0046 and the name were expected: {err}");
+    assert!(!err.contains("-->"), "the position of a contract from the command must not point at config: {err}");
     for bad in ["contracts:while,,for", "contracts:while, ", "contracts:while for"] {
-        let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
-        assert!(err.starts_with("error[E0021]"), "{bad}: E0021 olmalı: {err}");
+        let err = expect_diag(&uncle(&p, &["run", "p", "with", bad]), bad);
+        assert!(err.starts_with("error[E0021]"), "{bad}: must be E0021: {err}");
     }
 }
 
-// ---- uncle test başlıkları ----
+// ---- uncle test headers ----
 
-/// `p/tests/<ad>.erkin` yazar.
-fn test_dosyasi(p: &Path, ad: &str, icerik: &str) {
-    std::fs::write(p.join("tests").join(format!("{ad}.erkin")), icerik).unwrap();
+/// Writes `p/tests/<name>.erkin`.
+fn write_test_file(p: &Path, name: &str, content: &str) {
+    std::fs::write(p.join("tests").join(format!("{name}.erkin")), content).unwrap();
 }
 
 const CAT_PROG: &str = "\
@@ -292,125 +292,126 @@ const CAT_PROG: &str = "\
 static buf[64]
 
 fn main() {
-    label oku
+    label again
     let n = syscall(0, 0, buf, 64)
     if slt(n, 1) {
-        goto bitti
+        goto done
     }
     syscall(1, 1, buf, n)
-    goto oku
-    label bitti
+    goto again
+    label done
     return 0
 }
 ";
 
 #[test]
-fn test_argumanlar_basligi() {
-    let p = proje("t-args", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "args", &format!("// args: a, bc\n// expected-exit: 3\n{ARGV_PROG}"));
-    test_dosyasi(&p, "bosluk", &format!("// args:  x y \n// expected-exit: 2\n{BOSLUKLU_PROG}"));
-    test_dosyasi(&p, "bos", &format!("// expected-exit: 1\n{ARGC_PROG}"));
+fn test_args_header() {
+    let p = make_project("t-args", "sys", "", ARGC_PROG);
+    write_test_file(&p, "args", &format!("// args: a, bc\n// expected-exit: 3\n{ARGV_PROG}"));
+    write_test_file(&p, "blanks", &format!("// args:  x y \n// expected-exit: 2\n{BLANKS_PROG}"));
+    write_test_file(&p, "empty", &format!("// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(0), "iki test geçmeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(0), "the tests must pass: {}", out(&o));
     assert!(String::from_utf8_lossy(&o.stdout).contains("3/3 passed"), "{}", out(&o));
-    test_dosyasi(&p, "bosoge", &format!("// args: a,,b\n// expected-exit: 4\n{ARGC_PROG}"));
+    write_test_file(&p, "empty_item", &format!("// args: a,,b\n// expected-exit: 4\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(1), "boş öğe testi düşürmeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(1), "an empty item must fail the test: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    assert!(s.contains("FAIL bosoge") && s.contains("`args`") && s.contains("boş öğe"), "{s}");
+    assert!(s.contains("FAIL empty_item") && s.contains("`args`") && s.contains("empty item"), "{s}");
 }
 
 #[test]
-fn test_girdi_basligi() {
-    let p = proje("t-girdi", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "cat", &format!("// stdin: abc\\n\\tx\n// expected-exit: 0\n// expected-stdout: abc\\n\\tx\n{CAT_PROG}"));
+fn test_stdin_header() {
+    let p = make_project("t-stdin-header", "sys", "", ARGC_PROG);
+    write_test_file(&p, "cat", &format!("// stdin: abc\\n\\tx\n// expected-exit: 0\n// expected-stdout: abc\\n\\tx\n{CAT_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(0), "girdi stdout'a kopyalanmalı: {}", out(&o));
-    // Yanlış beklenti kalmalı: girdi gerçekten stdin'e gidiyor.
-    test_dosyasi(&p, "cat", &format!("// stdin: abd\n// expected-exit: 0\n// expected-stdout: abc\n{CAT_PROG}"));
+    assert_eq!(o.status.code(), Some(0), "stdin must be copied to stdout: {}", out(&o));
+    // A wrong expectation must fail: the input really goes to stdin.
+    write_test_file(&p, "cat", &format!("// stdin: abd\n// expected-exit: 0\n// expected-stdout: abc\n{CAT_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(1), "farklı stdout kalmalı: {}", out(&o));
+    assert_eq!(o.status.code(), Some(1), "a different stdout must fail: {}", out(&o));
 }
 
 #[test]
-fn test_girdi_yoksa_stdin_bos() {
-    let p = proje("t-stdin", "sys", "", ARGC_PROG);
-    // read(0, …) hemen 0 dönmeli (dosya sonu); stdin uncle'ınkinden miras alınmaz.
+fn test_stdin_empty_without_header() {
+    let p = make_project("t-stdin", "sys", "", ARGC_PROG);
+    // read(0, …) must return 0 at once (end of file); stdin is not inherited from uncle's.
     let prog = "@sys\nstatic buf[8]\n\nfn main() {\n    return syscall(0, 0, buf, 8)\n}\n";
-    test_dosyasi(&p, "stdin", &format!("// expected-exit: 0\n// expected-stdout: \n{prog}"));
+    write_test_file(&p, "stdin", &format!("// expected-exit: 0\n// expected-stdout: \n{prog}"));
     let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(p.parent().unwrap())
         .args(["test", "p"])
         .stdin(std::process::Stdio::piped())
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(0), "stdin boş olmalı: {}", out(&o));
+    assert_eq!(o.status.code(), Some(0), "stdin must be empty: {}", out(&o));
 }
 
 #[test]
-fn test_hedef_basligi() {
-    let p = proje("t-hedef", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "elf", &format!("// target: x86_64-linux-elf\n// expected-exit: 1\n{ARGC_PROG}"));
+fn test_target_header() {
+    let p = make_project("t-target", "sys", "", ARGC_PROG);
+    write_test_file(&p, "elf", &format!("// target: x86_64-linux-elf\n// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(0), "x86_64-linux-elf hedefi koşmalı: {}", out(&o));
-    test_dosyasi(&p, "arm", &format!("// target: arm\n// expected-exit: 1\n{ARGC_PROG}"));
+    assert_eq!(o.status.code(), Some(0), "the x86_64-linux-elf target must run: {}", out(&o));
+    write_test_file(&p, "arm", &format!("// target: arm\n// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(1), "bilinmeyen hedef kalmalı: {}", out(&o));
+    assert_eq!(o.status.code(), Some(1), "an unknown target must fail: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    assert!(s.contains("FAIL arm") && s.contains("`target`") && s.contains("`arm`"), "mesaj başlığı anmalı: {s}");
+    assert!(s.contains("FAIL arm") && s.contains("`target`") && s.contains("`arm`"), "the message must mention the header: {s}");
 }
 
 #[test]
-fn test_hedef_vm_kosar() {
-    let p = proje("t-vm", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "elf", &format!("// expected-exit: 1\n{ARGC_PROG}"));
-    test_dosyasi(&p, "vmde", &format!("// target: vm\n// expected-exit: 1\n{ARGC_PROG}"));
+fn test_target_vm_runs() {
+    let p = make_project("t-vm", "sys", "", ARGC_PROG);
+    write_test_file(&p, "elf", &format!("// expected-exit: 1\n{ARGC_PROG}"));
+    write_test_file(&p, "in_vm", &format!("// target: vm\n// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     let s = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(o.status.code(), Some(0), "`target: vm` testi koşmalı: {}", out(&o));
-    assert!(s.contains("ok   vmde (vm)") && s.contains("2/2 passed"), "vm testi koşup geçmeli: {s}");
-    assert!(!p.join("cache/tests/vmde").exists(), "vm testi ikili yazmamalı");
+    assert_eq!(o.status.code(), Some(0), "the `target: vm` test must run: {}", out(&o));
+    assert!(s.contains("ok   in_vm (vm)") && s.contains("2/2 passed"), "the vm test must run and pass: {s}");
+    assert!(!p.join("cache/tests/in_vm").exists(), "a vm test must not write a binary");
 }
 
 #[test]
-fn test_cift_baslik() {
-    let p = proje("t-cift", "sys", "", ARGC_PROG);
-    for (ad, baslik) in [("girdi", "stdin"), ("args", "args"), ("hedef", "target"), ("cikis", "expected-exit"), ("stdout", "expected-stdout")] {
-        let ek = if baslik == "expected-exit" { String::new() } else { "// expected-exit: 1\n".to_string() };
-        let deger = if baslik == "target" { "x86_64-linux-elf" } else { "1" };
-        test_dosyasi(&p, ad, &format!("// {baslik}: {deger}\n// {baslik}: {deger}\n{ek}{ARGC_PROG}"));
+fn test_duplicate_header() {
+    let p = make_project("t-twice", "sys", "", ARGC_PROG);
+    for (name, header) in [("stdin", "stdin"), ("args", "args"), ("target", "target"), ("exit", "expected-exit"), ("stdout", "expected-stdout")] {
+        let extra = if header == "expected-exit" { String::new() } else { "// expected-exit: 1\n".to_string() };
+        let value = if header == "target" { "x86_64-linux-elf" } else { "1" };
+        write_test_file(&p, name, &format!("// {header}: {value}\n// {header}: {value}\n{extra}{ARGC_PROG}"));
     }
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(1), "çift başlık kalmalı: {}", out(&o));
+    assert_eq!(o.status.code(), Some(1), "a duplicate header must fail: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    for (ad, baslik) in [("girdi", "stdin"), ("args", "args"), ("hedef", "target"), ("cikis", "expected-exit"), ("stdout", "expected-stdout")] {
-        assert!(s.contains(&format!("FAIL {ad}: `// {baslik}:` header given twice")), "{ad}: mesaj başlığı anmalı: {s}");
+    for (name, header) in [("stdin", "stdin"), ("args", "args"), ("target", "target"), ("exit", "expected-exit"), ("stdout", "expected-stdout")] {
+        assert!(s.contains(&format!("FAIL {name}: `// {header}:` header given twice")), "{name}: the message must mention the header: {s}");
     }
     assert!(s.contains("0/5 passed"), "{s}");
 }
 
 #[test]
-fn test_eski_baslik_adiyla_reddedilir() {
-    // Eski (Türkçe) başlık yazımları sessizce yok sayılmaz: test kalır, rapor eski ve yeni adı anar.
-    let p = proje("t-eski", "sys", "", ARGC_PROG);
-    let eski = [
-        ("cikis", "beklenen-cikis", "expected-exit"),
+fn test_old_header_name_is_rejected() {
+    // Old (Turkish) header spellings are not silently ignored: the test fails, the report names the old and the new name.
+    // The old names below are reference data: they must stay Turkish, as users of the old form wrote them.
+    let p = make_project("t-old", "sys", "", ARGC_PROG);
+    let old = [
+        ("exit", "beklenen-cikis", "expected-exit"),
         ("stdout", "beklenen-stdout", "expected-stdout"),
         ("args", "argumanlar", "args"),
-        ("girdi", "girdi", "stdin"),
-        ("hedef", "hedef", "target"),
+        ("stdin", "girdi", "stdin"),
+        ("target", "hedef", "target"),
     ];
-    for (ad, baslik, _) in eski {
-        let ek = if baslik == "beklenen-cikis" { String::new() } else { "// expected-exit: 1\n".to_string() };
-        test_dosyasi(&p, ad, &format!("// {baslik}: 1\n{ek}{ARGC_PROG}"));
+    for (name, header, _) in old {
+        let extra = if header == "beklenen-cikis" { String::new() } else { "// expected-exit: 1\n".to_string() };
+        write_test_file(&p, name, &format!("// {header}: 1\n{extra}{ARGC_PROG}"));
     }
     let o = uncle(&p, &["test", "p"]);
-    assert_eq!(o.status.code(), Some(1), "eski başlık testi düşürmeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(1), "an old header must fail the test: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    for (ad, baslik, yeni) in eski {
+    for (name, header, new_name) in old {
         assert!(
-            s.contains(&format!("FAIL {ad}: `// {baslik}:` is the old header name; write `// {yeni}:`")),
-            "{ad}: eski ve yeni ad anılmalı: {s}"
+            s.contains(&format!("FAIL {name}: `// {header}:` is the old header name; write `// {new_name}:`")),
+            "{name}: the old and the new name must be mentioned: {s}"
         );
     }
     assert!(s.contains("0/5 passed"), "{s}");

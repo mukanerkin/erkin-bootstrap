@@ -1,7 +1,7 @@
 //! uncle — UNiversal Computer Language Erkin.
 //!
-//! Erkin'in İsviçre çakısı: derleyici, çalıştırıcı, test koşucusu ve proje
-//! oluşturucu tek ikilide.
+//! Erkin's Swiss army knife: compiler, runner, test runner and project
+//! generator in a single binary.
 
 mod build;
 mod cli;
@@ -13,30 +13,30 @@ use cli::{parse_args, Command};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-uncle — Erkin araç zinciri
+uncle — the Erkin toolchain
 
-Kullanım:
-  uncle new <ad>                         yeni proje oluşturur
-  uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with anahtar:değer and ...]
-                                         projeyi derler (varsayılan çıktı: target/)
-  uncle run <kaynak> [as:<ad>] [with ... and args:\"a, b\"]
-                                         derler ve argümanlarla çalıştırır (çıktı: cache/)
-  uncle check <kaynak> [with anahtar:değer and ...]
-                                         derlemeden denetler; hiçbir dosya yazmaz
-  uncle test <kaynak>                    tests/ altındaki programları iki hedefte sınar
-  uncle help                             bu yardımı gösterir
+Usage:
+  uncle new <name>                       creates a new project
+  uncle compile <source> [to:<dir>] [as:<name>] [with key:value and ...]
+                                         compiles the project (default output: target/)
+  uncle run <source> [as:<name>] [with ... and args:\"a, b\"]
+                                         compiles and runs with arguments (output: cache/)
+  uncle check <source> [with key:value and ...]
+                                         checks without compiling; writes no file
+  uncle test <source>                    runs the programs under tests/ on both targets
+  uncle help                             shows this help
 
-<kaynak> bir proje dizinidir; bulunduğun dizin için `.` yeter.
-`with` öğeleri `and` ya da `,` ile ayrılır; anahtarlar: layer, target, profile, contracts
-(config'i ezer) ve args (yalnız run; programın argümanları). Çok parçalı değer tırnak içinde
-yazılır; öğeler virgülle ayrılır, kenar boşlukları kırpılır. {{ … }} değişmez gruptur: içindeki
-virgül ve boşluk olduğu gibi kalır (grubun içinde }} yazılamaz):
-  uncle run . as:ornek with layer:sys, args:\"input:girdi.txt, repeat:5\"
-  uncle run . with args:\"title:{{Merhaba, dünya}}, repeat:5\"
+<source> is a project directory; `.` is enough for the current directory.
+`with` items are separated by `and` or `,`; keys: layer, target, profile, contracts
+(override config) and args (run only; the program's arguments). A multi-part value is quoted;
+items are separated by commas and surrounding blanks are trimmed. {{ … }} is a literal
+group: commas and blanks inside stay as they are (}} cannot appear inside a group):
+  uncle run . as:example with layer:sys, args:\"input:in.txt, repeat:5\"
+  uncle run . with args:\"title:{{Hello, world}}, repeat:5\"
   uncle run . with contracts:\"while, for\"
 
-Hedefler: x86_64-linux-elf (makine kodu, varsayılan) ve vm (uncle'ın meta-VM'i: bellek erişimi
-denetlenir, hatalar dosya:satır ve fonksiyon adıyla). vm yalnız run ve test ile çalışır:
+Targets: x86_64-linux-elf (machine code, default) and vm (uncle's meta-VM: memory access is
+checked, errors carry file:line and function name). vm works only with run and test:
   uncle run . with target:vm
 ";
 
@@ -82,7 +82,7 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// Teşhisi stderr'e basar, çıkış kodu 2.
+/// Prints the diagnostic to stderr, exit code 2.
 fn report(d: erkin_syntax::diag::Diagnostic, path: &str) -> ExitCode {
     eprint!("{}", d.render(path));
     ExitCode::from(2)

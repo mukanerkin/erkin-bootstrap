@@ -26,13 +26,13 @@ const TEST_HEADER: &str = "\
 // expected-stdout: hello, world\\n
 ";
 
-/// Ad kuralı: `[a-z_][a-z0-9_]*`. Proje adı giriş dosyasının (`src/<ad>.erkin`) modül adıdır;
-/// tanımlayıcı olmayan ad `check`'te E0063 olurdu (B1).
+/// Name rule: `[a-z_][a-z0-9_]*`. The project name is the module name of the entry file (`src/<name>.erkin`);
+/// a name that is not an identifier would give E0063 at `check` (B1).
 fn valid_name(name: &str) -> bool {
     matches!(name.bytes().next(), Some(b'a'..=b'z' | b'_')) && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
 }
 
-/// `parent/<name>` altında proje iskeletini kurar. Hedef varsa hiçbir şey ezilmez.
+/// Builds the project skeleton under `parent/<name>`. Nothing is overwritten if the target exists.
 pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf, Diagnostic> {
     if !valid_name(name) {
         let fixed = name.replace('-', "_");
@@ -40,7 +40,7 @@ pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf, Diagnostic> 
     }
     let root = parent.join(name);
     let shown = root.display().to_string();
-    // `create_dir` (create_dir_all değil): var olan dizinde hata verir, ezmez.
+    // `create_dir` (not create_dir_all): fails on an existing directory instead of overwriting.
     if root.exists() {
         return Err(diag::path_exists(&shown));
     }
