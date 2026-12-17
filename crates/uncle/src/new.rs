@@ -1,4 +1,4 @@
-//! `uncle new`: yeni proje iskeleti.
+//! `uncle new`: a new project skeleton.
 
 use erkin_syntax::diag::{self, Diagnostic};
 use std::fs;

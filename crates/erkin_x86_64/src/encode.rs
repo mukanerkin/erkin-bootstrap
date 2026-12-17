@@ -638,7 +638,7 @@ mod tests {
     fn setcc_conditions() {
         // 0F 90+cc /0, rm = al → ModRM 11 000 000 = C0.
         // cc: E=4, Ne=5, B=2, Be=6, A=7, Ae=3, L=C, Le=E.
-        let beklenen: [(Cond, u8); 8] = [
+        let expected: [(Cond, u8); 8] = [
             (Cond::E, 0x94),
             (Cond::Ne, 0x95),
             (Cond::B, 0x92),
@@ -648,7 +648,7 @@ mod tests {
             (Cond::L, 0x9C),
             (Cond::Le, 0x9E),
         ];
-        for (c, op) in beklenen {
+        for (c, op) in expected {
             let mut a = Asm::new();
             a.setcc(c);
             assert_eq!(a.code, [0x0F, op, 0xC0], "wrong bytes for setcc {c:?}");
@@ -704,13 +704,13 @@ mod tests {
         // movzx rax, byte [rax]: REX.W 0F B6 /r, mod=00 reg=0 rm=0 → 00.
         // movzx rax, word [rax]: REX.W 0F B7 00. mov eax,[rax]: 8B 00 (a 32-bit write zeroes the upper half).
         // mov rax,[rax]: REX.W 8B 00.
-        let beklenen: [(Width, &[u8]); 4] = [
+        let expected: [(Width, &[u8]); 4] = [
             (Width::W8, &[0x48, 0x0F, 0xB6, 0x00]),
             (Width::W16, &[0x48, 0x0F, 0xB7, 0x00]),
             (Width::W32, &[0x8B, 0x00]),
             (Width::W64, &[0x48, 0x8B, 0x00]),
         ];
-        for (w, b) in beklenen {
+        for (w, b) in expected {
             let mut a = Asm::new();
             a.load_rax(w);
             assert_eq!(a.code, b, "wrong bytes for load_rax({w:?})");
@@ -721,13 +721,13 @@ mod tests {
     fn store_widths() {
         // mov [rax], cl: 88 /r, mod=00 reg=cl(1) rm=rax(0) → 00 001 000 = 08.
         // 16 bit: 66 prefix + 89 08. 32 bit: 89 08. 64 bit: REX.W 89 08.
-        let beklenen: [(Width, &[u8]); 4] = [
+        let expected: [(Width, &[u8]); 4] = [
             (Width::W8, &[0x88, 0x08]),
             (Width::W16, &[0x66, 0x89, 0x08]),
             (Width::W32, &[0x89, 0x08]),
             (Width::W64, &[0x48, 0x89, 0x08]),
         ];
-        for (w, b) in beklenen {
+        for (w, b) in expected {
             let mut a = Asm::new();
             a.store_rax_rcx(w);
             assert_eq!(a.code, b, "wrong bytes for store_rax_rcx({w:?})");

@@ -41,9 +41,9 @@ struct Source {
 /// Library tiers, in search order (after the project's `src/`). The same layout as the contracts'
 /// `SearchPaths`, with `lib` instead of `contracts`.
 pub struct LibPaths {
-    /// `$ERKIN_HOME/lib` (yoksa `~/.erkin/lib`)
+    /// `$ERKIN_HOME/lib` (otherwise `~/.erkin/lib`)
     pub user: Option<PathBuf>,
-    /// `$UNCLE_LIB_DIR` (yoksa `<uncle dizini>/lib`)
+    /// `$UNCLE_LIB_DIR` (otherwise `<uncle dir>/lib`)
     pub install: Option<PathBuf>,
 }
 
@@ -87,7 +87,7 @@ fn is_ident(s: &str) -> bool {
 
 /// Modules under `src/` (subdirectories included), sorted by path. `config.erkin` at the root,
 /// `contracts/` and `profiles/` (B2) are skipped; a non-`.erkin` file or one whose name is not an identifier
-/// dosya/dizin E0063.
+/// file/directory is E0063.
 fn discover(src: &Path) -> Result<Vec<String>, Failure> {
     let mut names = Vec::new();
     walk(src, "", &mut names)?;
@@ -96,7 +96,7 @@ fn discover(src: &Path) -> Result<Vec<String>, Failure> {
 }
 
 /// Walks under `dir` (`prefix` relative to `src/`). Entries are processed by name so that the first diagnostic
-/// belirlenimci olsun.
+/// is deterministic.
 fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Failure> {
     let io = |e| (dir.to_path_buf(), diag::io(&dir.display().to_string(), e));
     let mut entries = Vec::new();
@@ -905,7 +905,7 @@ mod tests {
 
     #[test]
     fn modul_adi_tanimlayici_kurali() {
-        assert!(is_ident("ozet") && is_ident("_a1") && is_ident("A_b"));
+        assert!(is_ident("digest") && is_ident("_a1") && is_ident("A_b"));
         assert!(!is_ident("") && !is_ident("1a") && !is_ident("caf\u{e9}") && !is_ident("a-b") && !is_ident("a.b"));
     }
 }

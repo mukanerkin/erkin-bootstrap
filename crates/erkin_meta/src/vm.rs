@@ -8,7 +8,7 @@
 //! Memory is a single linear byte array: `[guard | strings | statics |
 //! call frames]`. Locals and parameters live in memory, which is why
 //! `AddrLocal`/`AddrParam` work. The frame layout is the same as the code generator's:
-//! yerel `j` → `fp - 8(j+1)`, parametre `i` → `fp + 16 + 8(n-1-i)`.
+//! local `j` → `fp - 8(j+1)`, parameter `i` → `fp + 16 + 8(n-1-i)`.
 
 use erkin_core::ir::{BinOp, FuncId, Function, Inst, MetaFn, Module, Width};
 use erkin_syntax::diag::{self, Diagnostic};
@@ -510,7 +510,7 @@ mod tests {
             Inst::AddrStatic(0), Inst::Load(Width::W32), Inst::Return,
         ];
         let m = module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
-        assert_eq!(run(m, 0, &[]).unwrap(), 0xFFFF_0000, "W16 yazma + W32 okuma");
+        assert_eq!(run(m, 0, &[]).unwrap(), 0xFFFF_0000, "W16 write + W32 read");
     }
 
     #[test]
@@ -557,7 +557,7 @@ mod tests {
         let mut vm = Vm::load(m, "probe").unwrap();
         let mut host = FakeHost { read_arg: Some(1), ret: 99, ..Default::default() };
         assert_eq!(vm.call(0, &[], &mut host).unwrap(), 99, "the Meta result must be pushed on the stack");
-        assert_eq!(host.strs, vec![b"in".to_vec()], "host dizeyi bellekten okuyabilmeli");
+        assert_eq!(host.strs, vec![b"in".to_vec()], "the host must be able to read the string from memory");
     }
 
     #[test]
@@ -696,7 +696,7 @@ mod tests {
     fn overflowing_signed_division_e0045() {
         // On x86 idiv raises #DE on MIN/-1; the VM must not crash.
         let e = run_single(vec![Inst::PushInt(i64::MIN as u64), Inst::PushInt(u64::MAX), Inst::Bin(BinOp::Sdiv), Inst::Return], 0, 0, 0, &[]).unwrap_err();
-        assert_eq!(e.code, "E0045", "MIN / -1 E0045 vermeli");
+        assert_eq!(e.code, "E0045", "MIN / -1 must give E0045");
         assert_eq!(e.message, diag::meta_signed_div_overflow("probe").message, "the text must come from the constructor");
     }
 

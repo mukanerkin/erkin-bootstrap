@@ -1,7 +1,7 @@
-//! The `program` hook (design m4-turler §5): `Program` is turned into a node tree with
+//! The `program` hook (design m4-types §5): `Program` is turned into a node tree with
 //! handles, hooks walk it and change it with `replace`, then the tree becomes a
 //! `Program` again. Node kinds, child order and the `replace` rules are in the "Node tree"
-//! table of plan 00-ortak (the contract with M4-2's `types` contract).
+//! table of plan 00-shared (the contract with M4-2's `types` contract).
 //!
 //! Deletion and replacement by a block do not shift indexes while the hooks run: the node becomes an
 //! empty/full `block`; flattening happens when the tree turns back into a `Program`.
@@ -93,7 +93,7 @@ const KINDS: [(Kind, &str); 32] = [
     (Kind::Continue, "continue"),
 ];
 
-/// Operator codes (plan 00-ortak): `op(h)` and `op_code("name")` are the name's position in this
+/// Operator codes (plan 00-shared): `op(h)` and `op_code("name")` are the name's position in this
 /// table (1-based). Unary `-` gets the same code as binary `-`.
 const OPS: [&str; 19] = ["+", "-", "*", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "/", "%", "&&", "||", "~"];
 
@@ -124,9 +124,9 @@ const BINOPS: [(&str, BinOp); 18] = [
 #[derive(PartialEq)]
 enum Group {
     Expr,
-    /// Deyim ya da `block` (0 siler).
+    /// A statement or `block` (0 deletes).
     Stmt,
-    /// `decl`, `static`, `fn` (0 siler).
+    /// `decl`, `static`, `fn` (0 deletes).
     Top,
     Type,
     /// Only a node of the same kind (`param`, `list`).
@@ -144,7 +144,7 @@ impl Kind {
         KINDS.iter().find(|(_, n)| *n == s).map(|(k, _)| *k)
     }
 
-    /// `kind(h)` kodu.
+    /// The `kind(h)` code.
     pub fn code(self) -> u64 {
         KINDS.iter().position(|(k, _)| *k == self).map_or(0, |i| i as u64 + 1)
     }
@@ -257,7 +257,7 @@ pub enum Extra {
     Raw(Stmt),
     /// `str` bytes.
     Bytes(Vec<u8>),
-    /// `decl`'in sahibi kontrat.
+    /// The contract that owns the `decl`.
     Owner(String),
 }
 
@@ -572,18 +572,18 @@ pub(crate) fn build_program(host: &mut Host, prog: &Program) -> Result<u64, Diag
 
 /// `bind_jumps` in program mode: the `break`/`continue` nodes under a statement node (`block` and
 /// `if` bodies) become `goto` nodes in place; the handle and location stay the same.
-pub(crate) fn bind_node_jumps(host: &mut Host, h: u64, kir: &str, devam: &str) {
+pub(crate) fn bind_node_jumps(host: &mut Host, h: u64, brk: &str, cont: &str) {
     let Some((n, _)) = host.node(h) else { return };
     let (kind, kids) = (n.kind, n.kids.clone());
     match kind {
         Kind::Break | Kind::Continue => {
             let n = host.node_mut(h).expect("the node was read above");
             n.kind = Kind::Goto;
-            n.name = Some(if kind == Kind::Break { kir } else { devam }.to_string());
+            n.name = Some(if kind == Kind::Break { brk } else { cont }.to_string());
         }
-        Kind::Block => kids.iter().for_each(|&k| bind_node_jumps(host, k, kir, devam)),
+        Kind::Block => kids.iter().for_each(|&k| bind_node_jumps(host, k, brk, cont)),
         // Child 0 is the condition expression; it contains no statements.
-        Kind::If => kids.iter().skip(1).for_each(|&k| bind_node_jumps(host, k, kir, devam)),
+        Kind::If => kids.iter().skip(1).for_each(|&k| bind_node_jumps(host, k, brk, cont)),
         _ => {}
     }
 }
@@ -596,7 +596,7 @@ pub(crate) fn before_node_returns(host: &mut Host, f: MetaFn, h: u64, d: u64) ->
     if !matches!(host.item(d), Some(Item::Node(n)) if n.kind.is_stmt()) && !matches!(host.item(d), Some(Item::Stmt(_)) | Some(Item::Block(_))) {
         return Err(host.bad(f.name(), "a statement or a block", d));
     }
-    let Some((n, _)) = host.node(h) else { return Err(host.bad(f.name(), "blok", h)) };
+    let Some((n, _)) = host.node(h) else { return Err(host.bad(f.name(), "block", h)) };
     match n.kind {
         Kind::Fn => {
             let body = n.kids.get(1).copied();
@@ -607,7 +607,7 @@ pub(crate) fn before_node_returns(host: &mut Host, f: MetaFn, h: u64, d: u64) ->
         }
         Kind::Program => Ok(()),
         k if k.is_stmt() => wrap_node_returns(host, h, d),
-        _ => Err(host.bad(f.name(), "blok", h)),
+        _ => Err(host.bad(f.name(), "block", h)),
     }
 }
 
@@ -713,7 +713,7 @@ pub(crate) fn node_expr(host: &Host, h: u64) -> Result<Expr, Diagnostic> {
             let t = n.ty.ok_or_else(|| host.bad("program", "a typed `cast`", h))?;
             Expr::Cast { expr: k(0)?, ty: node_type(host, t)?, span: sp }
         }
-        _ => return Err(host.bad("program", &format!("`{}` yerine ifade", n.kind.name()), h)),
+        _ => return Err(host.bad("program", &format!("`{}` instead of an expression", n.kind.name()), h)),
     })
 }
 
@@ -763,7 +763,7 @@ fn node_stmt(host: &Host, h: u64) -> Result<Stmt, Diagnostic> {
         },
         Kind::Break => Stmt::Break(span),
         Kind::Continue => Stmt::Continue(span),
-        _ => return Err(host.bad("program", &format!("`{}` yerine deyim", n.kind.name()), h)),
+        _ => return Err(host.bad("program", &format!("`{}` yerine inserted", n.kind.name()), h)),
     })
 }
 
@@ -854,7 +854,7 @@ fn node_top(host: &Host, h: u64, out: &mut Program) -> Result<(), Diagnostic> {
             let ret = n.ty.map(|t| node_type(host, t)).transpose()?;
             out.functions.push(FnDef { name: name_of(host, n, h)?, params, param_types, param_spans, ret, body, public: n.public, span });
         }
-        _ => return Err(host.bad("program", &format!("`{}` yerine decl, static ya da fn", n.kind.name()), h)),
+        _ => return Err(host.bad("program", &format!("`{}` instead of a decl, static or fn", n.kind.name()), h)),
     }
     Ok(())
 }
@@ -1269,7 +1269,7 @@ mod tests {
         ])
     }
     /// From the hook's parameter: the body block of the first function (when there is no decl or static).
-    fn fn_blok() -> Vec<Inst> {
+    fn fn_block() -> Vec<Inst> {
         mc(MetaFn::Child, vec![mc(MetaFn::Child, vec![p(0), i(0)]), i(1)])
     }
     fn ch(h: Vec<Inst>, k: u64) -> Vec<Inst> {
@@ -1402,7 +1402,7 @@ fn main() { return 0 }
     fn op_eq_logical() {
         // `return 1 && 2 || 3`: the return value is `||`, its left child `&&`.
         let src = "fn main() {\n return 1 && 2 || 3\n}";
-        let value_h = || ch(ch(fn_blok(), 0), 0);
+        let value_h = || ch(ch(fn_block(), 0), 0);
         let c = hook(0, 2, vec![
             check(mc(MetaFn::OpEq, vec![value_h(), s(0)]), p(0), 2, 0),
             check(mc(MetaFn::OpEq, vec![ch(value_h(), 0), s(1)]), p(0), 2, 1),
@@ -1416,8 +1416,8 @@ fn main() { return 0 }
     fn turn_division_into_udiv() {
         let src = "fn main() {\n let a = 10\n return a / 2 + 1\n}";
         let input = parse(src).unwrap();
-        let Expr::Binary { lhs: bolme, .. } = value_of(&body_of(&input)[1]) else { panic!() };
-        let old = loc(bolme);
+        let Expr::Binary { lhs: division, .. } = value_of(&body_of(&input)[1]) else { panic!() };
+        let old = loc(division);
         let visit = func("visit", 1, 1, 1, vec![
             jz(mc(MetaFn::Is, vec![p(0), s(0)]), 0),
             jz(mc(MetaFn::OpEq, vec![p(0), s(1)]), 0),
@@ -1472,7 +1472,7 @@ fn main() { return 0 }
     fn deletion_does_not_shift_indexes() {
         let src = "fn f() {\n let a = 1\n let b = 2\n let c = 3\n}";
         let c = hook(1, 3, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             drop_(mc(MetaFn::Replace, vec![ch(l(0), 0), i(0)])),
             check(bin(IrOp::Eq, mc(MetaFn::ChildCount, vec![l(0)]), i(3)), l(0), 0, 0),
             check(mc(MetaFn::NameEq, vec![ch(l(0), 2), s(1)]), l(0), 0, 1),
@@ -1489,7 +1489,7 @@ fn main() { return 0 }
         let src = "fn f() {\n let a = 1\n let b = 2\n let c = 3\n}";
         let old = match &body_of(&parse(src).unwrap())[1] { Stmt::Let { span, .. } => *span, _ => panic!() };
         let c = hook(2, 1, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             st(1, mc(MetaFn::Block, vec![])),
             drop_(mc(MetaFn::BlockPush, vec![l(1), mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(7)])])])),
             drop_(mc(MetaFn::BlockPush, vec![l(1), mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(8)])])])),
@@ -1510,7 +1510,7 @@ fn main() { return 0 }
     fn same_node_in_two_places() {
         let src = "fn f() {\n let a = 1 + 2\n let b = 0\n let c = 0\n}";
         let c = hook(2, 0, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             st(1, ch(ch(l(0), 0), 0)),
             drop_(mc(MetaFn::Replace, vec![ch(ch(l(0), 1), 0), l(1)])),
             drop_(mc(MetaFn::Replace, vec![ch(ch(l(0), 2), 0), l(1)])),
@@ -1536,7 +1536,7 @@ fn main() { return 0 }
 
     #[test]
     fn param_node_at_its_own_location() {
-        // `meta.error(first fonksiyonun ikinci parametresi, "`{ad}` parameter")`
+        // `meta.error(the second parameter of the first function, "`{ad}` parameter")`
         let src = "fn f(a, bc) {\n return a\n}";
         let param = ch(ch(mc(MetaFn::Child, vec![p(0), i(0)]), 0), 1);
         let e = err(vec![drop_(mc(MetaFn::Error, vec![param, s(0)])), ret(i(0))], &["`{ad}` parameter"], src);
@@ -1548,23 +1548,23 @@ fn main() { return 0 }
     fn statement_instead_of_expression_e0050() {
         let src = "fn f() {\n let a = 1\n return (1 as u8)\n}";
         let e = err(vec![
-            drop_(mc(MetaFn::Replace, vec![ch(ch(fn_blok(), 0), 0), mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(1)])])])),
+            drop_(mc(MetaFn::Replace, vec![ch(ch(fn_block(), 0), 0), mc(MetaFn::ExprStmt, vec![mc(MetaFn::Int, vec![i(1)])])])),
             ret(i(0)),
         ], &[], src);
         assert_eq!(e.code, "E0050", "a statement instead of an expression must be E0050: {}", e.message);
         assert!(e.message.contains("replace") && e.message.contains("probe"), "the message must mention the function and the contract: {}", e.message);
         assert_eq!(e.span, Some(Span::new(2, 10)), "the location must be the replaced expression's place");
-        let e = err(vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_blok(), 0), 0), i(0)])), ret(i(0))], &[], src);
+        let e = err(vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_block(), 0), 0), i(0)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "an expression cannot be deleted: {}", e.message);
         let e = err(vec![drop_(mc(MetaFn::Replace, vec![p(0), i(0)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "the root cannot be replaced: {}", e.message);
-        let e = err(vec![drop_(mc(MetaFn::Replace, vec![ch(fn_blok(), 0), ch(ch(fn_blok(), 0), 0)])), ret(i(0))], &[], src);
+        let e = err(vec![drop_(mc(MetaFn::Replace, vec![ch(fn_block(), 0), ch(ch(fn_block(), 0), 0)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "an expression instead of a statement must be E0050: {}", e.message);
-        let e = err(vec![drop_(mc(MetaFn::TypeOf, vec![fn_blok()])), ret(i(0))], &[], src);
+        let e = err(vec![drop_(mc(MetaFn::TypeOf, vec![fn_block()])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "an untyped let's type is 0, but a block's type cannot be asked: {}", e.message);
-        let e = err(vec![drop_(mc(MetaFn::SetType, vec![ch(ch(fn_blok(), 1), 0), i(0)])), ret(i(0))], &[], src);
+        let e = err(vec![drop_(mc(MetaFn::SetType, vec![ch(ch(fn_block(), 1), 0), i(0)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "a cast's type cannot be removed: {}", e.message);
-        let e = err(vec![drop_(mc(MetaFn::IntValue, vec![ch(fn_blok(), 0)])), ret(i(0))], &[], src);
+        let e = err(vec![drop_(mc(MetaFn::IntValue, vec![ch(fn_block(), 0)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "a let has no number: {}", e.message);
     }
 
@@ -1587,7 +1587,7 @@ fn main() { return 0 }
         let src = "fn f(n: u64) {\n let x: u32 = 1\n}";
         let input = parse(src).unwrap();
         let c = hook(4, 3, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             st(1, ch(l(0), 0)),
             st(2, mc(MetaFn::TypeOf, vec![l(1)])),
             check(mc(MetaFn::Is, vec![l(2), s(1)]), l(1), 0, 0),
@@ -1704,7 +1704,7 @@ fn main() { return 0 }
 
     #[test]
     fn layer_value() {
-        let c = || hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_blok(), 0), 0), mc(MetaFn::Int, vec![mc(MetaFn::Layer, vec![])])])), ret(i(0))], &[]);
+        let c = || hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_block(), 0), 0), mc(MetaFn::Int, vec![mc(MetaFn::Layer, vec![])])])), ret(i(0))], &[]);
         for k in [0, 3] {
             let out = run_program_hooks(&set_of(vec![c()], vec![true]), parse("fn main() {\n return 9\n}").unwrap(), k).unwrap();
             assert!(matches!(value_of(&body_of(&out)[0]), Expr::Int(v, _) if *v == k), "layer() must be {k}: {:?}", body_of(&out)[0]);
@@ -1714,9 +1714,9 @@ fn main() { return 0 }
     #[test]
     fn hooks_in_order_and_only_exposed() {
         // A sets the return value to 10, B doubles it; the disabled C would set 99.
-        let set_to = |v: u64| hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_blok(), 0), 0), mc(MetaFn::Int, vec![i(v)])])), ret(i(0))], &[]);
+        let set_to = |v: u64| hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_block(), 0), 0), mc(MetaFn::Int, vec![i(v)])])), ret(i(0))], &[]);
         let double = hook(1, 0, vec![
-            st(0, ch(ch(fn_blok(), 0), 0)),
+            st(0, ch(ch(fn_block(), 0), 0)),
             drop_(mc(MetaFn::Replace, vec![l(0), mc(MetaFn::Binary, vec![s(0), l(0), mc(MetaFn::Int, vec![i(2)])])])),
             ret(i(0)),
         ], &["*"]);
@@ -1742,11 +1742,11 @@ fn main() { return 0 }
     fn built_node_location() {
         let src = "fn main() {\n let a = 0\n   return 5\n}";
         let five = loc(value_of(&body_of(&parse(src).unwrap())[1]));
-        let c = hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_blok(), 1), 0), mc(MetaFn::Int, vec![i(6)])])), ret(i(0))], &[]);
+        let c = hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ch(fn_block(), 1), 0), mc(MetaFn::Int, vec![i(6)])])), ret(i(0))], &[]);
         let out = run(c, src).unwrap();
         assert_eq!(value_of(&body_of(&out)[1]), &Expr::Int(6, five), "the built int must take the old node's location");
         // meta.error(h, ..) gives the node's location.
-        let e = err(vec![drop_(mc(MetaFn::Error, vec![ch(ch(fn_blok(), 1), 0), s(0)])), ret(i(0))], &["never"], src);
+        let e = err(vec![drop_(mc(MetaFn::Error, vec![ch(ch(fn_block(), 1), 0), s(0)])), ret(i(0))], &["never"], src);
         assert_eq!((e.code, e.span), ("E0045", Some(five)), "the error must be at the node's location: {}", e.message);
         // An error without a location does not carry the built node's temporary location.
         let e = err(vec![drop_(mc(MetaFn::Error, vec![mc(MetaFn::Int, vec![i(1)]), s(0)])), ret(i(0))], &["never"], src);
@@ -1756,13 +1756,13 @@ fn main() { return 0 }
 
     // ---- M4-1b: kind, op, parent ----
 
-    /// The "Node kind codes" table of plan 00-ortak (from the plan, not from the code).
+    /// The "Node kind codes" table of plan 00-shared (from the plan, not from the code).
     const PLAN_KINDS: [&str; 30] = [
         "program", "fn", "param", "static", "decl", "block", "list", "let", "let_buf", "assign",
         "set", "return", "expr_stmt", "if", "label", "goto", "raw", "int", "str", "name",
         "addr", "call", "unary", "binary", "field", "index", "cast", "type_name", "type_ptr", "type_array",
     ];
-    /// The "Operator codes" list of plan 00-ortak.
+    /// The "Operator codes" list of plan 00-shared.
     const PLAN_OPS: [&str; 19] = ["+", "-", "*", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "/", "%", "&&", "||", "~"];
 
     fn equals(a: Vec<Inst>, b: Vec<Inst>) -> Vec<Inst> {
@@ -1773,7 +1773,7 @@ fn main() { return 0 }
     fn kind_codes_table() {
         let src = "fn f(a) {\n let z: [u8; 4]\n return a + 1\n}";
         let c = hook(1, 5, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             check(equals(mc(MetaFn::Kind, vec![p(0)]), i(1)), p(0), 0, 0),
             check(equals(mc(MetaFn::Kind, vec![ch(p(0), 0)]), i(2)), p(0), 0, 1),
             check(equals(mc(MetaFn::Kind, vec![ch(ch(l(0), 1), 0)]), i(24)), p(0), 0, 2),
@@ -1796,7 +1796,7 @@ fn main() { return 0 }
         }
         // kind(h) == kind_code("binary")
         body.push(check(
-            equals(mc(MetaFn::Kind, vec![ch(ch(fn_blok(), 0), 0)]), mc(MetaFn::KindCode, vec![s(24)])),
+            equals(mc(MetaFn::Kind, vec![ch(ch(fn_block(), 0), 0)]), mc(MetaFn::KindCode, vec![s(24)])),
             p(0), 0, 30,
         ));
         body.push(ret(i(0)));
@@ -1813,7 +1813,7 @@ fn main() { return 0 }
         // B1.5 contract: `break` 31, `continue` 32; they come back from the tree unchanged.
         let src = "fn f(a) {\n break\n if a { continue }\n}";
         let c = hook(1, 4, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             check(equals(mc(MetaFn::Kind, vec![ch(l(0), 0)]), i(31)), p(0), 0, 0),
             check(equals(mc(MetaFn::Kind, vec![ch(ch(ch(l(0), 1), 1), 0)]), i(32)), p(0), 0, 1),
             check(equals(mc(MetaFn::KindCode, vec![s(1)]), i(31)), p(0), 0, 2),
@@ -1828,7 +1828,7 @@ fn main() { return 0 }
         // bind_jumps(body, "brk", "cont"): every break/continue, nested `if`s included, becomes goto.
         let src = "fn f(a) {\n break\n if a { continue } else { if a { break } }\n}";
         let c = hook(0, 0, vec![
-            drop_(mc(MetaFn::BindJumps, vec![fn_blok(), s(0), s(1)])),
+            drop_(mc(MetaFn::BindJumps, vec![fn_block(), s(0), s(1)])),
             ret(i(0)),
         ], &["brk", "cont"]);
         let out = run(c, src).unwrap();
@@ -1855,7 +1855,7 @@ fn main() { return 0 }
     #[test]
     fn op_codes() {
         let src = "fn f(a) {\n let x = a / 2\n let y = -a\n let z = ~a\n}";
-        let value_ = |k: u64| ch(ch(fn_blok(), k), 0);
+        let value_ = |k: u64| ch(ch(fn_block(), k), 0);
         let mut body = vec![
             check(equals(mc(MetaFn::Op, vec![value_(0)]), i(15)), p(0), 0, 0),
             check(equals(mc(MetaFn::Op, vec![value_(1)]), i(2)), p(0), 0, 1),
@@ -1868,7 +1868,7 @@ fn main() { return 0 }
         let mut strs = vec!["operator code is wrong"];
         strs.extend(PLAN_OPS);
         run(hook(0, 22, body, &strs), src).unwrap();
-        let e = err(vec![drop_(mc(MetaFn::Op, vec![ch(ch(ch(fn_blok(), 0), 0), 1)])), ret(i(0))], &[], src);
+        let e = err(vec![drop_(mc(MetaFn::Op, vec![ch(ch(ch(fn_block(), 0), 0), 1)])), ret(i(0))], &[], src);
         assert_eq!(e.code, "E0050", "an int node has no operator: {}", e.message);
         let e = err(vec![drop_(mc(MetaFn::OpCode, vec![s(0)])), ret(i(0))], &["**"], src);
         assert_eq!(e.code, "E0045", "an unknown operator must be E0045: {}", e.message);
@@ -1880,7 +1880,7 @@ fn main() { return 0 }
         let src = "fn f(a) {\n return a + 1\n}";
         // 0: block, 1: return, 2: binary
         let c = hook(3, 6, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             st(1, ch(l(0), 0)),
             st(2, ch(l(1), 0)),
             check(equals(mc(MetaFn::Parent, vec![l(2)]), l(1)), p(0), 0, 0),
@@ -1900,7 +1900,7 @@ fn main() { return 0 }
         let src = "fn f(a) {\n return a + 1\n let b = a * 2\n}";
         // 0: block, 1: return, 2: a + 1, 3: a * 2
         let c = hook(4, 7, vec![
-            st(0, fn_blok()),
+            st(0, fn_block()),
             st(1, ch(l(0), 0)),
             st(2, ch(l(1), 0)),
             st(3, ch(ch(l(0), 1), 0)),
@@ -1951,8 +1951,8 @@ fn main() { return 0 }
         let c = Cell::new(0);
         let mut h = Host::for_program("probe", &c, 2);
         let root = build_program(&mut h, &prog).unwrap();
-        let donus = h.child_of(h.child_of(h.child_of(root, 0).unwrap(), 1).unwrap(), 0).unwrap();
-        let addr = h.child_of(donus, 0).unwrap();
+        let ret_node = h.child_of(h.child_of(h.child_of(root, 0).unwrap(), 1).unwrap(), 0).unwrap();
+        let addr = h.child_of(ret_node, 0).unwrap();
         assert_eq!(h.kind_name(addr), Some("addr"));
         assert_eq!(h.child_count(addr).unwrap(), 1, "the single child of a `&` with a suffix chain is the base expression");
         assert_eq!(h.kind_name(h.child_of(addr, 0).unwrap()), Some("index"));
@@ -1973,8 +1973,8 @@ fn main() { return 0 }
     fn layer_hook(n: u64) -> LoadedContract {
         let mut body = Vec::new();
         for k in 0..n {
-            let donus = ch(ch(ch(p(0), k), 1), 0);
-            body.push(drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![mc(MetaFn::LayerOf, vec![ch(p(0), k)])])])));
+            let ret_node = ch(ch(ch(p(0), k), 1), 0);
+            body.push(drop_(mc(MetaFn::Replace, vec![ch(ret_node, 0), mc(MetaFn::Int, vec![mc(MetaFn::LayerOf, vec![ch(p(0), k)])])])));
         }
         body.push(ret(i(0)));
         hook(0, 0, body, &[])
@@ -2016,9 +2016,9 @@ fn main() { return 0 }
     }
 
     /// The `replace(child(p, 0), static_data("u", n, [byte..]))` hook.
-    fn static_data_hook(n: u64, baytlar: &[u64]) -> LoadedContract {
+    fn static_data_hook(n: u64, bytes: &[u64]) -> LoadedContract {
         let mut body = vec![st(0, mc(MetaFn::List, vec![]))];
-        for &b in baytlar {
+        for &b in bytes {
             body.push(drop_(mc(MetaFn::ListPush, vec![l(0), i(b)])));
         }
         body.push(drop_(mc(MetaFn::Replace, vec![ch(p(0), 0), mc(MetaFn::StaticData, vec![s(0), i(n), l(0)])])));
@@ -2058,9 +2058,9 @@ fn main() { return 0 }
         // The return value is `file_of(fn) * 10 + is_pub(fn)`.
         let mut body = Vec::new();
         for k in 0..3 {
-            let donus = ch(ch(ch(p(0), k), 1), 0);
+            let ret_node = ch(ch(ch(p(0), k), 1), 0);
             let value_of = bin(IrOp::Add, bin(IrOp::Mul, mc(MetaFn::FileOf, vec![ch(p(0), k)]), i(10)), mc(MetaFn::IsPub, vec![ch(p(0), k)]));
-            body.push(drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![value_of])])));
+            body.push(drop_(mc(MetaFn::Replace, vec![ch(ret_node, 0), mc(MetaFn::Int, vec![value_of])])));
         }
         body.push(ret(i(0)));
         let c = || hook(0, 0, body.clone(), &[]);
@@ -2110,8 +2110,8 @@ fn main() { return 0 }
         let mut value_of = vec![Inst::AddrLocal(0), Inst::PushInt(0), Inst::Store(Width::W64)];
         value_of.extend(mc(MetaFn::FileText, vec![file_info, vec![Inst::AddrLocal(0)], i(max)]));
         value_of.extend([Inst::PushInt(32), Inst::Bin(IrOp::Shl), Inst::AddrLocal(0), Inst::Load(Width::W32), Inst::Bin(IrOp::Or)]);
-        let donus = ch(ch(ch(p(0), 0), 1), 0);
-        hook(2, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![value_of])])), ret(i(0))], &[])
+        let ret_node = ch(ch(ch(p(0), 0), 1), 0);
+        hook(2, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ret_node, 0), mc(MetaFn::Int, vec![value_of])])), ret(i(0))], &[])
     }
 
     #[test]
@@ -2144,9 +2144,9 @@ fn main() { return 0 }
 
     /// `uses_file(a, b)` becomes fn 0's return value.
     fn uses_file_hook(a: u64, b: u64) -> LoadedContract {
-        let donus = ch(ch(ch(p(0), 0), 1), 0);
+        let ret_node = ch(ch(ch(p(0), 0), 1), 0);
         let value_of = mc(MetaFn::UsesFile, vec![i(a), i(b)]);
-        hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(donus, 0), mc(MetaFn::Int, vec![value_of])])), ret(i(0))], &[])
+        hook(0, 0, vec![drop_(mc(MetaFn::Replace, vec![ch(ret_node, 0), mc(MetaFn::Int, vec![value_of])])), ret(i(0))], &[])
     }
 
     #[test]

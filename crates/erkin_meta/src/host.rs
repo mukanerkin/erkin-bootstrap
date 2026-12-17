@@ -20,7 +20,7 @@ pub enum Item {
     Name(String, Span),
     Label(String),
     List(Vec<u64>),
-    /// `meta.map()` tablosu.
+    /// The `meta.map()` table.
     Map(Table),
     /// A type expression read with `meta.parse_type`.
     Type(TypeExpr),
@@ -411,19 +411,19 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// becomes `goto brk` and every `continue` `goto cont`; locations are kept. In expansion mode the
     /// block is a built statement list, in program mode a node tree. Since the inner loop's `lower`
     /// runs first, its statements are already `goto`s; only the remaining ones are bound here.
-    fn bind_jumps(&mut self, f: MetaFn, h: u64, kir: &str, devam: &str) -> Result<(), Diagnostic> {
+    fn bind_jumps(&mut self, f: MetaFn, h: u64, brk: &str, cont: &str) -> Result<(), Diagnostic> {
         let idx = self.index(h);
         match idx.and_then(|i| self.arena.get_mut(i)) {
             Some((Item::Block(v), _)) => {
-                bind_stmts(v, kir, devam);
+                bind_stmts(v, brk, cont);
                 Ok(())
             }
             Some((Item::Stmt(st), _)) => {
-                bind_stmts(std::slice::from_mut(st), kir, devam);
+                bind_stmts(std::slice::from_mut(st), brk, cont);
                 Ok(())
             }
             Some((Item::Node(n), _)) if n.kind.is_stmt() => {
-                program::bind_node_jumps(self, h, kir, devam);
+                program::bind_node_jumps(self, h, brk, cont);
                 Ok(())
             }
             _ => Err(self.bad(f.name(), "a block", h)),
@@ -438,7 +438,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
         if let Some((Item::Node(_), _)) = self.entry(h) {
             return program::before_node_returns(self, f, h, d);
         }
-        let deyim = match self.item(d) {
+        let inserted = match self.item(d) {
             Some(Item::Stmt(st)) => vec![st.clone()],
             Some(Item::Block(v)) => v.clone(),
             _ => return Err(self.bad(f.name(), "a statement or a block", d)),
@@ -449,7 +449,7 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
             Some((Item::Stmt(st), _)) => (vec![st.clone()], false),
             _ => return Err(self.bad(f.name(), "a block", h)),
         };
-        let out = wrap_returns(stmts, &deyim, &mut || self.fresh('v'));
+        let out = wrap_returns(stmts, &inserted, &mut || self.fresh('v'));
         let item = match (was_block, out.len()) {
             (false, 1) => Item::Stmt(out.into_iter().next().expect("a single statement")),
             _ => Item::Block(out),
@@ -486,19 +486,19 @@ pub(crate) fn user_name(n: &str) -> &str {
 
 /// The expansion mode of `before_returns`: every `return e` → `let t = e`, `stmt`, `return t`
 /// (three statements in place; `let` is valid in nested blocks too).
-fn wrap_returns(stmts: Vec<Stmt>, deyim: &[Stmt], fresh: &mut dyn FnMut() -> String) -> Vec<Stmt> {
+fn wrap_returns(stmts: Vec<Stmt>, inserted: &[Stmt], fresh: &mut dyn FnMut() -> String) -> Vec<Stmt> {
     let mut out = Vec::with_capacity(stmts.len());
     for st in stmts {
         match st {
             Stmt::Return { value, span } => {
                 let t = fresh();
                 out.push(Stmt::Let { name: t.clone(), ty: None, value: Some(value), span });
-                out.extend(deyim.iter().cloned());
+                out.extend(inserted.iter().cloned());
                 out.push(Stmt::Return { value: Expr::Name(t, span), span });
             }
             Stmt::If { cond, then, els, span } => {
-                let then = wrap_returns(then, deyim, fresh);
-                let els = els.map(|e| wrap_returns(e, deyim, fresh));
+                let then = wrap_returns(then, inserted, fresh);
+                let els = els.map(|e| wrap_returns(e, inserted, fresh));
                 out.push(Stmt::If { cond, then, els, span });
             }
             st => out.push(st),
@@ -508,15 +508,15 @@ fn wrap_returns(stmts: Vec<Stmt>, deyim: &[Stmt], fresh: &mut dyn FnMut() -> Str
 }
 
 /// Binds the `break`/`continue`s in a statement list (nested `if` bodies included) to labels.
-fn bind_stmts(stmts: &mut [Stmt], kir: &str, devam: &str) {
+fn bind_stmts(stmts: &mut [Stmt], brk: &str, cont: &str) {
     for st in stmts {
         match st {
-            Stmt::Break(span) => *st = Stmt::Goto { name: kir.to_string(), span: *span },
-            Stmt::Continue(span) => *st = Stmt::Goto { name: devam.to_string(), span: *span },
+            Stmt::Break(span) => *st = Stmt::Goto { name: brk.to_string(), span: *span },
+            Stmt::Continue(span) => *st = Stmt::Goto { name: cont.to_string(), span: *span },
             Stmt::If { then, els, .. } => {
-                bind_stmts(then, kir, devam);
+                bind_stmts(then, brk, cont);
                 if let Some(e) = els {
-                    bind_stmts(e, kir, devam);
+                    bind_stmts(e, brk, cont);
                 }
             }
             _ => {}
@@ -771,9 +771,9 @@ impl MetaHost for Host<'_, '_, '_> {
                 Ok(0)
             }
             MetaFn::BindJumps => {
-                let kir = self.label_arg(f, a[1], mem)?;
-                let devam = self.label_arg(f, a[2], mem)?;
-                self.bind_jumps(f, a[0], &kir, &devam)?;
+                let brk = self.label_arg(f, a[1], mem)?;
+                let cont = self.label_arg(f, a[2], mem)?;
+                self.bind_jumps(f, a[0], &brk, &cont)?;
                 Ok(0)
             }
             // `static` is a top-level item, not a statement; it can only be placed into the node tree.
@@ -1312,14 +1312,14 @@ mod tests {
     #[test]
     fn user_name_rule() {
         // The merge's private name `$<module>$<name>` → `<name>`.
-        assert_eq!(user_name("$object$yardimci"), "yardimci");
+        assert_eq!(user_name("$object$helper"), "helper");
         assert_eq!(user_name("$a$b_2"), "b_2");
         // Contract-generated names (`new_label`/`new_name`, `p`-prefixed in the program hook) stay as they are.
         for nm in ["$while$L3", "$for$v12", "$types$pL0", "$types$pv7"] {
             assert_eq!(user_name(nm), nm, "`{nm}` is contract-generated; it must not be trimmed");
         }
         // Those not in prefix form stay as they are.
-        for nm in ["sayac", "$tek", "$$x", "$a$"] {
+        for nm in ["counter", "$tek", "$$x", "$a$"] {
             assert_eq!(user_name(nm), nm, "`{nm}` is not in internal-prefix form");
         }
         // A trimmed name does not start with a digit, but may start with `L`/`v` and continue without digits.

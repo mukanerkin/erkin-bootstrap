@@ -1,7 +1,7 @@
 //! Command-line parsing.
 //!
 //! Format (B0 design §3, user decision):
-//! `uncle <compile|run|check> <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and|,) k:v ...]`.
+//! `uncle <compile|run|check> <source> [to:<dir>] [as:<name>] [with k:v (and|,) k:v ...]`.
 //! `to:` and `as:` are single tokens, each at most once, before `with`. After `with` come
 //! `key:value` items; between them stands the word `and` or `,` (as a separate token or at the
 //! end of an item). Keys: `layer`, `target`, `profile`, `contracts`, `args`. A multi-part
@@ -112,7 +112,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         }
         "test" => match rest {
             [source] => Ok(Command::Test { source: source.into() }),
-            [] => Err("`test` bir proje dizini bekliyor".into()),
+            [] => Err("`test` expects a project directory".into()),
             _ => Err("`test` takes only one project directory".into()),
         },
         other => Err(format!("unknown command: `{other}` (for help: uncle help)")),
@@ -148,7 +148,7 @@ fn parse_build(rest: &[String]) -> Result<(BuildArgs, bool), String> {
             out.as_name.replace(value.to_string()).is_some()
         };
         if dup {
-            return Err(format!("`{key}:` birden fazla kez verildi"));
+            return Err(format!("`{key}:` was given more than once"));
         }
         rest = tail;
     }
@@ -175,7 +175,7 @@ fn parse_with(items: &[String], out: &mut BuildArgs) -> Result<bool, String> {
             return Err(format!("`and` or `,` is missing between items: before `{tok}`"));
         }
         if tok == "with" {
-            return Err("`with` birden fazla kez verildi".into());
+            return Err("`with` was given more than once".into());
         }
         // A comma at the end of an item is a separator: `layer:sys,`.
         let (item, sep) = match tok.strip_suffix(',') {
@@ -296,7 +296,7 @@ mod tests {
             &["compile", ".", "with", "layer:sys,", ",", "profile:none"],
             &["compile", ".", "with"],
         ] {
-            assert!(parse_args(&s(bad)).is_err(), "reddedilmeli: {bad:?}");
+            assert!(parse_args(&s(bad)).is_err(), "must be rejected: {bad:?}");
         }
     }
 
@@ -315,13 +315,13 @@ mod tests {
 
     #[test]
     fn to_as_errors() {
-        assert!(parse_args(&s(&["compile", "x", "to:a", "to:b"])).unwrap_err().contains("birden fazla"));
-        assert!(parse_args(&s(&["compile", "x", "as:a", "as:b"])).unwrap_err().contains("birden fazla"));
+        assert!(parse_args(&s(&["compile", "x", "to:a", "to:b"])).unwrap_err().contains("more than once"));
+        assert!(parse_args(&s(&["compile", "x", "as:a", "as:b"])).unwrap_err().contains("more than once"));
         assert!(parse_args(&s(&["compile", "x", "to:"])).is_err(), "an empty `to:` must be rejected");
         assert!(parse_args(&s(&["compile", "x", "as:"])).is_err(), "an empty `as:` must be rejected");
-        assert!(parse_args(&s(&["compile", "x", "with", "layer:sys", "and", "to:y"])).unwrap_err().contains("first"));
+        assert!(parse_args(&s(&["compile", "x", "with", "layer:sys", "and", "to:y"])).unwrap_err().contains("before `with`"));
         assert!(parse_args(&s(&["compile", "x", "with", "layer:sys", "with", "profile:none"])).is_err());
-        assert!(parse_args(&s(&["compile", "x", "fazla"])).unwrap_err().contains("fazla"));
+        assert!(parse_args(&s(&["compile", "x", "extra"])).unwrap_err().contains("unexpected argument"));
     }
 
     #[test]
@@ -331,10 +331,10 @@ mod tests {
             Ok(Command::Run(BuildArgs { with: vec![kv("contracts", "")], ..build("x") }))
         );
         assert_eq!(
-            parse_args(&s(&["run", "x", "with", "args: input:girdi.txt ,repeat:5, iki kelime ", ",", "contracts:while, for"])),
+            parse_args(&s(&["run", "x", "with", "args: input:input.txt ,repeat:5, two words ", ",", "contracts:while, for"])),
             Ok(Command::Run(BuildArgs {
                 with: vec![kv("contracts", "while, for")],
-                args: vec!["input:girdi.txt".into(), "repeat:5".into(), "iki kelime".into()],
+                args: vec!["input:input.txt".into(), "repeat:5".into(), "two words".into()],
                 ..build("x")
             }))
         );
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn unknown_command_is_rejected() {
-        assert!(parse_args(&s(&["derle", "x"])).unwrap_err().contains("derle"));
+        assert!(parse_args(&s(&["build", "x"])).unwrap_err().contains("build"));
     }
 
     #[test]

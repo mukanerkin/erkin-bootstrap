@@ -171,7 +171,7 @@ fn profile_brings_contract() {
 #[test]
 fn profile_config_merge() {
     let o = Env::empty();
-    // Profil `while`, config `for`: ikisi birden.
+    // Profil `while`, config `for`: both at once.
     let dir = project("merge", &config("p", "for"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [while]\n}\n")]);
     assert_eq!(both_targets(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);

@@ -34,12 +34,12 @@ pub trait ProgramIo {
     fn open(&mut self, path: &[u8], flags: u64, mode: u64) -> i64;
     fn close(&mut self, fd: u64) -> i64;
     fn lseek(&mut self, fd: u64, off: i64, whence: u64) -> i64;
-    /// (saniye, nanosaniye); bilinmeyen saat `None` → `-EINVAL`.
+    /// (seconds, nanoseconds); an unknown clock gives `None` → `-EINVAL`.
     fn clock_gettime(&mut self, clock: u64) -> Option<(u64, u64)>;
     fn getrandom(&mut self, buf: &mut [u8]) -> i64;
 }
 
-// ---- Linux sabitleri (x86-64) ----
+// ---- Linux constants (x86-64) ----
 const EBADF: i64 = 9;
 const EINVAL: i64 = 22;
 const ENOMEM: i64 = 12;
