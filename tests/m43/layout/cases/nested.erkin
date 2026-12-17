@@ -1,28 +1,28 @@
 @metal
 
-// İç içe yapı. Ic { x: u8, y: u16 }: x@0, y@2, boyut 4, hiza 2.
-// Dis { a: u8, ic: Ic, b: u8 }: a@0, ic hiza 2 → @2 (ic.x@2, ic.y@4), b@6, boyut 7 → hiza 2'ye 8.
-struct Ic { x: u8, y: u16 }
-struct Dis { a: u8, ic: Ic, b: u8 }
+// Nested struct. Inner { x: u8, y: u16 }: x@0, y@2, size 4, alignment 2.
+// Outer { a: u8, inner: Inner, b: u8 }: a@0, inner alignment 2 → @2 (inner.x@2, inner.y@4), b@6, size 7 → 8 at alignment 2.
+struct Inner { x: u8, y: u16 }
+struct Outer { a: u8, inner: Inner, b: u8 }
 
 fn main() {
-    let h: Dis
+    let h: Outer
     h.a = 1
-    h.ic.x = 2
-    h.ic.y = 0x0304
+    h.inner.x = 2
+    h.inner.y = 0x0304
     h.b = 5
     let a: word = &h
     if load8(a + 0) != 1 { return 1 }
-    if load8(a + 1) != 0 { return 2 }             // dolgu
-    if load8(a + 2) != 2 { return 3 }             // ic.x
-    if load16(a + 4) != 0x0304 { return 4 }       // ic.y = 2 + 2
+    if load8(a + 1) != 0 { return 2 }             // padding
+    if load8(a + 2) != 2 { return 3 }             // inner.x
+    if load16(a + 4) != 0x0304 { return 4 }       // inner.y = 2 + 2
     if load8(a + 6) != 5 { return 5 }             // b
-    let d: [Dis; 2]
-    let p: *Dis = &d
+    let d: [Outer; 2]
+    let p: *Outer = &d
     let q: word = p + 1
     let b: word = &d
-    if q - b != 8 { return 6 }                    // boyut 8
-    d[1].ic.y = 0xBEEF
-    if load16(b + 8 + 4) != 0xBEEF { return 7 }   // ikinci eleman @8, ic.y +4
+    if q - b != 8 { return 6 }                    // size 8
+    d[1].inner.y = 0xBEEF
+    if load16(b + 8 + 4) != 0xBEEF { return 7 }   // second element @8, inner.y +4
     return 0
 }

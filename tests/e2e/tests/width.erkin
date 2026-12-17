@@ -4,8 +4,8 @@
 
 static b[8]
 
-// store64 ile sıfırlanan 8 bayta yalnız en düşük bayt 0xFF yazılır:
-// load64 255 verir (load*/store* little-endian, sıfırla genişletir).
+// Only the lowest byte, 0xFF, is written into the 8 bytes zeroed by store64:
+// load64 gives 255 (load*/store* are little-endian and zero-extend).
 fn main() {
     store64(b, 0)
     store8(b, 0xFF)

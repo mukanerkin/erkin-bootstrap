@@ -1,6 +1,6 @@
 @sys
 
-// `@sys` dosyasında türsüz parametre: teşhis bu dosyada, `x`'in konumunda (4:16).
-pub fn uc_ekle(x) -> u64 {
+// An untyped parameter in a `@sys` file: the diagnostic is in this file, at `x`'s position (4:18).
+pub fn add_three(x) -> u64 {
     return x + 3
 }

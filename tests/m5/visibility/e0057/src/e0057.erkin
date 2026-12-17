@@ -1,7 +1,7 @@
 @metal
 use e0057
 
-// Dosya kendini `use` ediyor: E0057, 2:5.
+// The file `use`s itself: E0057, 2:5.
 fn main() {
     return 0
 }

@@ -1,6 +1,6 @@
 @sys
 
-// Türlü static de türün kurallarına uyar: u8 255 + 1 → 0.
+// A typed static follows its type's rules too: u8 255 + 1 → 0.
 static b: u8
 
 fn main() -> u64 {

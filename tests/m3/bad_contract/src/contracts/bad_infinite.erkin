@@ -1,7 +1,7 @@
 @metal
 
 contract bad_infinite {
-    keywords [sonsuz]
+    keywords [forever]
     lower(form) {
         label top
         goto top

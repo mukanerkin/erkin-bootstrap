@@ -1,8 +1,8 @@
 @sys
 
-// `Nokta` `nokta` dosyasında `pub` ama bu dosya onu `use` etmiyor: E0045, tür adının konumu 5:12.
+// `Point` is `pub` in the `point` file, but this file does not `use` it: E0045, at the type name's position 5:12.
 fn main() -> u64 {
-    let n: Nokta
+    let n: Point
     n.x = 1
     return n.x
 }

@@ -1,19 +1,19 @@
 @metal
 
-// u64, i64 ve word'e dokunulmaz: çekirdeğin 64 bitlik sarması aynen geçerlidir.
-// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// u64, i64 and word are untouched: the core's 64-bit wrapping applies as is.
+// Returns: 0 = all correct; n = check n failed.
 fn main() {
     let u: u64 = 0xFFFFFFFFFFFFFFFF
     let a: u64 = u + 1         // 2^64 → 0
     if a != 0 { return 1 }
     let s: i64 = 9223372036854775807
-    let b: i64 = s + 1         // 0x8000000000000000 (i64 en küçüğü)
+    let b: i64 = s + 1         // 0x8000000000000000 (the smallest i64)
     if b as u64 != 0x8000000000000000 { return 2 }
     let w: word = 0
     let c: word = w - 1        // 2^64 − 1
     if c as u64 != 0xFFFFFFFFFFFFFFFF { return 3 }
     let x: u64 = 0xFFFFFFFF
-    let d: u64 = x + 1         // 32 bitte kesilmez: 0x100000000
+    let d: u64 = x + 1         // not cut at 32 bits: 0x100000000
     if d != 0x100000000 { return 4 }
     let e: i64 = -s            // −(2^63 − 1) = 0x8000000000000001
     if e as u64 != 0x8000000000000001 { return 5 }

@@ -1,22 +1,22 @@
 @sys
 use digest, base16
 
-// M5 bitiş ölçütü 2: `tests/m43/sha256` üç dosyaya bölündü. Aynı üç özet satırını basar:
+// M5 exit criterion 2: `tests/m43/sha256` split into three files. Prints the same three digest lines:
 //   "abc"  → ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 //   ""     → e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-//   56 bayt → 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+//   56 bytes → 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
 
-// Özeti hesaplar ve yazar; bu dosyaya özel.
-fn bas(m: *u8, n: u64) -> u64 {
+// Computes and writes the digest; private to this file.
+fn print_digest(m: *u8, n: u64) -> u64 {
     let st: [u32; 8]
-    ozet(m, n, &st)
-    yaz(&st)
+    sha256(m, n, &st)
+    write_hex(&st)
     return 0
 }
 
 fn main() -> u64 {
-    bas("abc", 3)
-    bas("", 0)
-    bas("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56)
+    print_digest("abc", 3)
+    print_digest("", 0)
+    print_digest("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56)
     return 0
 }

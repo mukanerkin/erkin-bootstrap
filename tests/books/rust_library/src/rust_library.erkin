@@ -1,42 +1,49 @@
-// rust_library — Rust kitabı Kısım 7 mini-projesi (`metin_araclari` kütüphane crate'i) Erkin
-// sürümü. Kütüphane `src/metin_araclari/` dizininde, dizinli `use` ile (`lib.rs`'teki
-// `pub mod sayim; pub mod donusum;` karşılığı); bu dosya kitaptaki ince `main.rs`'tir.
+// rust_library — an Erkin port of the Part 7 mini-project of the Rust book (the `metin_araclari`
+// library crate). The library lives in `src/text_tools/` and is reached with a directory `use`
+// (the counterpart of `pub mod sayim; pub mod donusum;` in `lib.rs`); this file is the book's thin
+// `main.rs`.
 //
-// Uyarlama:
-// - Metin kitaptaki gibi "merhaba rust dünyası"dır; ek örnekler için `metin:<değer>` argümanı
-//   onun yerine geçer (başvuru tarafında aynı kütüphaneyle derlenen kabuk, bkz. examples/SOURCE.md).
-// - `String` dönüşleri yığındaki tamponlara yazılır; çok uzun metin (> 4000 bayt) adıyla reddedilir.
-// - `Cargo.toml` meta verisi, belge testleri (`cargo test` doc-test) ve `cargo doc` karşılığı yok.
+// The input text, the `metin:` argument name and the printed labels are reference data from the
+// (Turkish) book; they are kept verbatim.
+//
+// Adaptation:
+// - The text is "merhaba rust dünyası" as in the book; for extra examples the `metin:<value>`
+//   argument replaces it (on the reference side a harness built against the same library, see
+//   examples/SOURCE.md).
+// - `String` returns are written to stack buffers; a text that is too long (> 4000 bytes) is
+//   rejected by name.
+// - There is no counterpart of the `Cargo.toml` metadata, doc tests (`cargo test` doc-test) or
+//   `cargo doc`.
 @sys
 use io, args, text, text_tools/count, text_tools/conversion
 
 fn main() -> u64 {
-    let metin: *u8 = "merhaba rust dünyası"
+    let input: *u8 = "merhaba rust dünyası"
     if arg_has("metin") {
-        metin = arg("metin")
+        input = arg("metin")
     }
-    if str_len(metin) > 4000 {
-        eprint("rust_kutuphane: metin 4000 bayttan uzun\n")
+    if str_len(input) > 4000 {
+        eprint("rust_library: the text is longer than 4000 bytes\n")
         return 2
     }
-    let tampon: [u8; 8008]
+    let buf: [u8; 8008]
 
     print("Metin   : ")
-    print(metin)
+    print(input)
     newline()
     print("Kelime  : ")
-    print_u64(sayim_kelime(metin))
+    print_u64(count_words(input))
     newline()
     print("Karakter: ")
-    print_u64(sayim_karakter(metin))
+    print_u64(count_chars(input))
     newline()
     print("Başlık  : ")
-    donusum_baslik_yap(metin, &tampon)
-    print(&tampon)
+    conversion_title_case(input, &buf)
+    print(&buf)
     newline()
     print("Ters    : ")
-    donusum_ters_cevir(metin, &tampon)
-    print(&tampon)
+    conversion_reverse(input, &buf)
+    print(&buf)
     newline()
     return 0
 }

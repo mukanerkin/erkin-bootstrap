@@ -1,7 +1,7 @@
 @metal
 
-// Zincir `a.b[3].c`. C { t: u8, c: u32 }: c@4, boyut 8, hiza 4.
-// A { z: u16, b: [C; 4] }: b hiza 4 → @4; b[3] @ 4 + 3 × 8 = 28; b[3].c @ 28 + 4 = 32; boyut 36.
+// Chain `a.b[3].c`. C { t: u8, c: u32 }: c@4, size 8, alignment 4.
+// A { z: u16, b: [C; 4] }: b alignment 4 → @4; b[3] @ 4 + 3 × 8 = 28; b[3].c @ 28 + 4 = 32; size 36.
 struct C { t: u8, c: u32 }
 struct A { z: u16, b: [C; 4] }
 
@@ -14,7 +14,7 @@ fn main() {
     if load8(w + 28) != 0x5F { return 2 }
     if a.b[3].c != 0xABCD1234 { return 3 }
     let p: *A = &a
-    if p.b[3].c != 0xABCD1234 { return 4 }        // işaretçiyle aynı zincir
+    if p.b[3].c != 0xABCD1234 { return 4 }        // the same chain through a pointer
     p.b[0].c = 77
     if load32(w + 8) != 77 { return 5 }           // b[0].c @ 4 + 4
     let i: u64 = 2

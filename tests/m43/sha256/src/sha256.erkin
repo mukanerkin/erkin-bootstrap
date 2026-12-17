@@ -1,17 +1,17 @@
 @sys
 
-// SHA-256 (FIPS 180-4), türlü Erkin ile. M4-3 bitiş ölçütü: üç girdinin özetini
-// onaltılık olarak stdout'a yazar, her biri ayrı satırda:
+// SHA-256 (FIPS 180-4) in typed Erkin. M4-3 exit criterion: writes the digests of three inputs
+// in hex to stdout, each on its own line:
 //   "abc"  → ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 //   ""     → e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-//   56 baytlık "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" (doldurma
-//   ikinci bloğa taşar) → 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
-// Bütün `u32` aritmetiği `types` kontratının `& 0xFFFFFFFF` sarmasına dayanır.
+//   the 56-byte "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" (the padding
+//   spills into a second block) → 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+// All `u32` arithmetic relies on the `types` contract's `& 0xFFFFFFFF` wrapping.
 
-// §4.2.2: ilk 64 asalın küp köklerinin kesir kısmının ilk 32 biti.
+// §4.2.2: the first 32 bits of the fractional parts of the cube roots of the first 64 primes.
 static K: [u32; 64]
 
-fn k_doldur() -> u64 {
+fn fill_k() -> u64 {
     K[0] = 0x428a2f98
     K[1] = 0x71374491
     K[2] = 0xb5c0fbcf
@@ -79,15 +79,15 @@ fn k_doldur() -> u64 {
     return 0
 }
 
-// §4.1.2 ROTR^n(x) = (x >> n) | (x << (32 − n)); 0 < n < 32. `u32 <<` sonucu maskelenir.
+// §4.1.2 ROTR^n(x) = (x >> n) | (x << (32 − n)); 0 < n < 32. The `u32 <<` result is masked.
 fn rotr(x: u32, n: u32) -> u32 {
     return (x >> n) | (x << (32 - n))
 }
 
-// §6.2.2: tek bir 64 baytlık bloğu (`blk`, büyük sonlu) `st` durumuna işler.
-fn blok(blk: *u8, st: *u32) -> u64 {
+// §6.2.2: processes a single 64-byte block (`blk`, big-endian) into the state `st`.
+fn block(blk: *u8, st: *u32) -> u64 {
     let w: [u32; 64]
-    // 1. Mesaj çizelgesi: ilk 16 sözcük bloktan büyük sonlu okunur.
+    // 1. Message schedule: the first 16 words are read big-endian from the block.
     for t in 0..16 {
         let j: u64 = t * 4
         w[t] = ((blk[j] as u32) << 24) | ((blk[j + 1] as u32) << 16) | ((blk[j + 2] as u32) << 8) | (blk[j + 3] as u32)
@@ -100,7 +100,7 @@ fn blok(blk: *u8, st: *u32) -> u64 {
         let s1: u32 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10)
         w[t] = s1 + w[t - 7] + s0 + w[t - 16]
     }
-    // 2. Çalışma değişkenleri.
+    // 2. Working variables.
     let a: u32 = st[0]
     let b: u32 = st[1]
     let c: u32 = st[2]
@@ -109,7 +109,7 @@ fn blok(blk: *u8, st: *u32) -> u64 {
     let f: u32 = st[5]
     let g: u32 = st[6]
     let h: u32 = st[7]
-    // 3. 64 tur: T1 = h + Σ1(e) + Ch(e,f,g) + K_t + W_t; T2 = Σ0(a) + Maj(a,b,c).
+    // 3. 64 rounds: T1 = h + Σ1(e) + Ch(e,f,g) + K_t + W_t; T2 = Σ0(a) + Maj(a,b,c).
     for t in 0..64 {
         let b1: u32 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
         let ch: u32 = (e & f) ^ (~e & g)
@@ -126,7 +126,7 @@ fn blok(blk: *u8, st: *u32) -> u64 {
         b = a
         a = t1 + t2
     }
-    // 4. Ara özet: H_i = H_i + çalışma değişkeni.
+    // 4. Intermediate hash: H_i = H_i + working variable.
     st[0] = st[0] + a
     st[1] = st[1] + b
     st[2] = st[2] + c
@@ -138,9 +138,9 @@ fn blok(blk: *u8, st: *u32) -> u64 {
     return 0
 }
 
-// `m`'deki `n` baytın özetini hesaplar ve onaltılık + satır sonu olarak stdout'a yazar.
-fn ozet(m: *u8, n: u64) -> u64 {
-    // §5.3.3 başlangıç değeri: ilk 8 asalın karekökünün kesir kısmının ilk 32 biti.
+// Computes the digest of the `n` bytes at `m` and writes it to stdout as hex + a line end.
+fn digest(m: *u8, n: u64) -> u64 {
+    // §5.3.3 initial value: the first 32 bits of the fractional parts of the square roots of the first 8 primes.
     let st: [u32; 8]
     st[0] = 0x6a09e667
     st[1] = 0xbb67ae85
@@ -150,58 +150,58 @@ fn ozet(m: *u8, n: u64) -> u64 {
     st[5] = 0x9b05688c
     st[6] = 0x1f83d9ab
     st[7] = 0x5be0cd19
-    // Tam bloklar doğrudan girdiden işlenir (`m + i`: `*u8` aritmetiği, bayt adımı).
+    // Full blocks are processed straight from the input (`m + i`: `*u8` arithmetic, byte steps).
     let i: u64 = 0
     while i + 64 <= n {
-        blok(m + i, &st)
+        block(m + i, &st)
         i = i + 64
     }
-    // §5.1.1 doldurma: kalan r bayt, 0x80, sıfırlar, son 8 baytta büyük sonlu bit uzunluğu.
-    // `son` her çağrıda sıfırlı gelir (değersiz dizi yereli).
-    let son: [u8; 128]
+    // §5.1.1 padding: the remaining r bytes, 0x80, zeros, the big-endian bit length in the last 8 bytes.
+    // `tail` arrives zeroed on every call (an array local without a value).
+    let tail: [u8; 128]
     let r: u64 = n - i
     let k: u64 = 0
     while k < r {
-        son[k] = m[i + k]
+        tail[k] = m[i + k]
         k = k + 1
     }
-    son[r] = 0x80
+    tail[r] = 0x80
     let top: u64 = 64
     if r >= 56 {
         top = 128
     }
     let bit: u64 = n * 8
     for q in 0..8 {
-        son[top - 1 - q] = (bit >> (8 * q)) as u8
+        tail[top - 1 - q] = (bit >> (8 * q)) as u8
     }
-    // `&son` `*[u8; 128]`'dir, örtük olarak `*u8`'e iner; `sp + 64` 64 bayt ilerler.
-    let sp: *u8 = &son
-    blok(sp, &st)
+    // `&tail` is `*[u8; 128]`, it decays implicitly to `*u8`; `sp + 64` advances 64 bytes.
+    let sp: *u8 = &tail
+    block(sp, &st)
     if top == 128 {
-        blok(sp + 64, &st)
+        block(sp + 64, &st)
     }
-    // Onaltılık yazım: her sözcük büyük sonlu, 8 hane; 0–9 → '0'+v (48), 10–15 → 'a'+v−10 (87).
-    let yazi: [u8; 65]
+    // Hex output: each word big-endian, 8 digits; 0–9 → '0'+v (48), 10–15 → 'a'+v−10 (87).
+    let text: [u8; 65]
     for s in 0..8 {
         let v: u32 = st[s]
         for z in 0..8 {
-            let hane: u32 = (v >> (28 - 4 * z)) & 15
-            if hane < 10 {
-                yazi[s * 8 + z] = (hane + 48) as u8
+            let nibble: u32 = (v >> (28 - 4 * z)) & 15
+            if nibble < 10 {
+                text[s * 8 + z] = (nibble + 48) as u8
             } else {
-                yazi[s * 8 + z] = (hane + 87) as u8
+                text[s * 8 + z] = (nibble + 87) as u8
             }
         }
     }
-    yazi[64] = 10
-    syscall(1, 1, &yazi, 65)
+    text[64] = 10
+    syscall(1, 1, &text, 65)
     return 0
 }
 
 fn main() -> u64 {
-    k_doldur()
-    ozet("abc", 3)
-    ozet("", 0)
-    ozet("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56)
+    fill_k()
+    digest("abc", 3)
+    digest("", 0)
+    digest("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56)
     return 0
 }

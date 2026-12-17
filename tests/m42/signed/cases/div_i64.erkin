@@ -1,23 +1,23 @@
 @metal
 
-// i64 `/ %` → `sdiv`/`srem` (64 bitte de işaretli). Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// i64 `/ %` → `sdiv`/`srem` (signed at 64 bits too). Returns: 0 = all correct; n = check n failed.
 fn main() {
     let a: i64 = -7
-    let iki: i64 = 2
-    let eksi2: i64 = -2
+    let two: i64 = 2
+    let minus2: i64 = -2
     let y: i64 = 7
-    let q1 = a / iki           // −7 / 2 → −3 (udiv olsa (2^64 − 7) / 2 = 0x7FFFFFFFFFFFFFFC)
+    let q1 = a / two           // −7 / 2 → −3 (with udiv (2^64 − 7) / 2 = 0x7FFFFFFFFFFFFFFC)
     if q1 != -3 { return 1 }
     if q1 as u64 != 0xFFFFFFFFFFFFFFFD { return 2 }
-    let r1 = a % iki           // → −1
+    let r1 = a % two           // → −1
     if r1 != -1 { return 3 }
-    let q2 = y / eksi2         // → −3
+    let q2 = y / minus2         // → −3
     if q2 != -3 { return 4 }
-    let r2 = y % eksi2         // → 1
+    let r2 = y % minus2         // → 1
     if r2 != 1 { return 5 }
-    let q3 = a / eksi2         // → 3
+    let q3 = a / minus2         // → 3
     if q3 != 3 { return 6 }
-    let r3 = a % eksi2         // → −1
+    let r3 = a % minus2         // → −1
     if r3 != -1 { return 7 }
     return 0
 }

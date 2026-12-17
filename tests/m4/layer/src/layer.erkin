@@ -1,6 +1,6 @@
 @sys
 
-// Config `app` (2) der; dosya `@sys` (1) olduğu için kanca 1 görmeli.
+// The config says `app` (2); since the file is `@sys` (1), the hook must see 1.
 fn main() {
-    return katman()
+    return current_layer()
 }

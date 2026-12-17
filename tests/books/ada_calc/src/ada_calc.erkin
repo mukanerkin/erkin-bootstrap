@@ -1,36 +1,40 @@
-// ada_calc — Ada kitabı Kısım 5 mini-projesi `hesap` (`main.adb`) Erkin sürümü.
-// `hesap <sayi1> <islem> <sayi2>`: dört işlem; sıfıra bölme ve taşma, geçersiz işlem ve geçersiz
-// sayı ayrı mesajlarla bildirilir. Her durumda çıkış 0 (başvuru gibi).
+// ada_calc — an Erkin port of `hesap` (`main.adb`), the Part 5 mini-project of the Ada book.
+// `hesap <sayi1> <islem> <sayi2>`: the four operations; division by zero and overflow, an invalid
+// operation and an invalid number are reported with separate messages. The exit code is always 0
+// (like the reference).
 //
-// Uyarlama:
-// - İstisnalar yok: `Constraint_Error` ve `Gecersiz_Islem_Hatasi` sonuç kodudur. İç işleyici
-//   (hesaplama) ile dış işleyici (`declare` bölümündeki `Integer'Value` ve `Argument (2) (1)`)
-//   ayrımı korunur: sayı okuma hatası dış mesajı + kullanımı, hesap hatası iç mesajı yazar.
-// - `Integer` GNAT'ta 32 bit: sonuç [-2^31, 2^31 - 1] dışına çıkarsa taşma (`Constraint_Error`).
-//   Bölme sıfıra doğru keser (Ada `/`).
-// - `Integer'Value` (`ada_value`) burada yazıldı, GNAT'ın kabul ettiği biçimle: baştaki/sondaki
-//   boşluklar, bir `+`/`-` işareti, rakamlar arasında tek `_`, üs (`E`/`e`, isteğe bağlı `+`;
-//   tamsayıda `-` yok) ve tabanlı literal (`16#FF#`, `2#1010#E2`; `#` yerine `:` de olur, taban
-//   2..16). `lib/text`'teki `dec_to_i64` bunları kabul etmez.
-// - `Integer'Image` negatif olmayan sayının başına boşluk koyar (`image_yaz`).
-// - Argümanlar doğrudan `argv`'den okunur (Ada `Argument_Count` her argümanı sayar; `args`
-//   modülü `ad:değer`'i ayırırdı).
+// The printed texts are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation:
+// - No exceptions: `Constraint_Error` and `Gecersiz_Islem_Hatasi` (the book's invalid-operation
+//   exception) are result codes. The split between the inner handler (the calculation) and the
+//   outer handler (`Integer'Value` and `Argument (2) (1)` in the `declare` part) is kept: a number
+//   parsing error prints the outer message + usage, a calculation error the inner message.
+// - `Integer` is 32 bits in GNAT: a result outside [-2^31, 2^31 - 1] overflows (`Constraint_Error`).
+//   Division truncates toward zero (Ada `/`).
+// - `Integer'Value` (`ada_value`) is written here, in the form GNAT accepts: leading/trailing
+//   spaces, one `+`/`-` sign, single `_` between digits, an exponent (`E`/`e`, optional `+`; no
+//   `-` for integers) and based literals (`16#FF#`, `2#1010#E2`; `:` works instead of `#`, base
+//   2..16). `dec_to_i64` in `lib/text` does not accept these.
+// - `Integer'Image` puts a space before a non-negative number (`write_image`).
+// - Arguments are read straight from `argv` (Ada's `Argument_Count` counts every argument; the
+//   `args` module would split `name:value`).
 @sys
 use io, text
 
-// `hesapla`'nın sonucu (Ada'daki iki istisna ve başarı).
-enum Sonuc { Tamam, ConstraintError, GecersizIslem }
+// The result of `calculate` (the two exceptions in Ada, and success).
+enum Outcome { Ok, ConstraintError, InvalidOp }
 
-// 2^31: magnitüd sınırı (negatifte tam bu, pozitifte bir eksiği).
-const SINIR = 2147483648
+// 2^31: the magnitude limit (exactly this when negative, one less when positive).
+const LIMIT = 2147483648
 
-fn kullanim() -> u64 {
+fn usage() -> u64 {
     print("Kullanim: hesap <sayi1> <islem> <sayi2>\n")
     print("  islem: + - * /\n")
     return 0
 }
 
-fn rakam_degeri(c: u8) -> u64 {
+fn digit_value(c: u8) -> u64 {
     if c >= '0' && c <= '9' {
         return (c - '0') as u64
     }
@@ -43,37 +47,37 @@ fn rakam_degeri(c: u8) -> u64 {
     return 99
 }
 
-// Doygun çarpma: sonuç SINIR'ı aşarsa SINIR + 1.
-fn carp_doygun(a: u64, b: u64) -> u64 {
+// Saturating multiplication: LIMIT + 1 if the result exceeds LIMIT.
+fn mul_saturating(a: u64, b: u64) -> u64 {
     if a == 0 || b == 0 {
         return 0
     }
-    if a > (SINIR + 1) / b {
-        return SINIR + 1
+    if a > (LIMIT + 1) / b {
+        return LIMIT + 1
     }
     let v: u64 = a * b
-    if v > SINIR {
-        return SINIR + 1
+    if v > LIMIT {
+        return LIMIT + 1
     }
     return v
 }
 
-// `s[*i..]`'den `taban`'da bir sayı dizisi okur: rakam {[_] rakam}. Değer (doygun) `out`'a,
-// `*i` ilerler. Geçerliyse 1.
-fn rakamlar(s: *u8, i: *u64, taban: u64, out: *u64) -> u64 {
-    if rakam_degeri(s[i[0]]) >= taban {
+// Reads a digit sequence in base `base` from `s[*i..]`: digit {[_] digit}. The (saturated) value goes
+// to `out`, `*i` advances. 1 if valid.
+fn digits(s: *u8, i: *u64, base: u64, out: *u64) -> u64 {
+    if digit_value(s[i[0]]) >= base {
         return 0
     }
     let v: u64 = 0
     while 1 {
-        let d: u64 = rakam_degeri(s[i[0]])
-        if d < taban {
-            v = carp_doygun(v, taban)
+        let d: u64 = digit_value(s[i[0]])
+        if d < base {
+            v = mul_saturating(v, base)
             v = v + d
-            if v > SINIR {
-                v = SINIR + 1
+            if v > LIMIT {
+                v = LIMIT + 1
             }
-        } else if s[i[0]] != '_' || rakam_degeri(s[i[0] + 1]) >= taban {
+        } else if s[i[0]] != '_' || digit_value(s[i[0] + 1]) >= base {
             break
         }
         i[0] = i[0] + 1
@@ -82,73 +86,73 @@ fn rakamlar(s: *u8, i: *u64, taban: u64, out: *u64) -> u64 {
     return 1
 }
 
-// Integer'Value: geçerli ve aralıktaysa değeri `out`'a yazar, 1 döner; yoksa 0 (Constraint_Error).
+// Integer'Value: if valid and in range, writes the value to `out` and returns 1; otherwise 0 (Constraint_Error).
 fn ada_value(s: *u8, out: *i64) -> u64 {
     let n: u64 = str_len(s)
-    let son: u64 = n
-    while son > 0 && s[son - 1] == ' ' {
-        son = son - 1
+    let end: u64 = n
+    while end > 0 && s[end - 1] == ' ' {
+        end = end - 1
     }
     let i: u64 = 0
-    while i < son && s[i] == ' ' {
+    while i < end && s[i] == ' ' {
         i = i + 1
     }
-    if i == son {
+    if i == end {
         return 0
     }
-    // Sondaki boşluklar rakam, `_`, ayraç ya da `E` değildir: okuma onlarda durur, sonra
-    // `j`'nin tam `uzunluk`'ta olduğu denetlenir.
+    // Trailing spaces are not digits, `_`, a separator or `E`: reading stops at them, then
+    // `j` is checked to be exactly `length`.
     let t: *u8 = s + i
-    let uzunluk: u64 = son - i
+    let length: u64 = end - i
     let j: u64 = 0
-    let negatif: u64 = 0
+    let negative: u64 = 0
     if t[0] == '+' || t[0] == '-' {
-        negatif = t[0] == '-'
+        negative = t[0] == '-'
         j = 1
     }
-    let mantis: u64 = 0
-    if rakamlar(t, &j, 10, &mantis) == 0 {
+    let mantissa: u64 = 0
+    if digits(t, &j, 10, &mantissa) == 0 {
         return 0
     }
-    let taban: u64 = 10
+    let base: u64 = 10
     if t[j] == '#' || t[j] == ':' {
-        let ayrac: u8 = t[j]
-        if mantis < 2 || mantis > 16 {
+        let sep: u8 = t[j]
+        if mantissa < 2 || mantissa > 16 {
             return 0
         }
-        taban = mantis
+        base = mantissa
         j = j + 1
-        if rakamlar(t, &j, taban, &mantis) == 0 {
+        if digits(t, &j, base, &mantissa) == 0 {
             return 0
         }
-        if t[j] != ayrac {
+        if t[j] != sep {
             return 0
         }
         j = j + 1
     }
-    let us: u64 = 0
+    let exponent: u64 = 0
     if t[j] == 'E' || t[j] == 'e' {
         j = j + 1
         if t[j] == '+' {
             j = j + 1
         }
-        if rakamlar(t, &j, 10, &us) == 0 {
+        if digits(t, &j, 10, &exponent) == 0 {
             return 0
         }
     }
-    if j != uzunluk {
+    if j != length {
         return 0
     }
-    let v: u64 = mantis
+    let v: u64 = mantissa
     let k: u64 = 0
-    while k < us && v != 0 && v <= SINIR {
-        v = carp_doygun(v, taban)
+    while k < exponent && v != 0 && v <= LIMIT {
+        v = mul_saturating(v, base)
         k = k + 1
     }
-    if v > SINIR || (v == SINIR && negatif == 0) {
+    if v > LIMIT || (v == LIMIT && negative == 0) {
         return 0
     }
-    if negatif {
+    if negative {
         out[0] = 0 - (v as i64)
     } else {
         out[0] = v as i64
@@ -156,34 +160,34 @@ fn ada_value(s: *u8, out: *i64) -> u64 {
     return 1
 }
 
-// 32 bit Integer aralığında mı?
-fn integer_mi(v: i64) -> u64 {
+// Within the 32-bit Integer range?
+fn is_integer(v: i64) -> u64 {
     return v >= -2147483648 && v <= 2147483647
 }
 
-fn hesapla(a: i64, islem: u8, b: i64, out: *i64) -> u64 {
+fn calculate(a: i64, op: u8, b: i64, out: *i64) -> u64 {
     let v: i64 = 0
-    match islem {
+    match op {
         '+' => { v = a + b }
         '-' => { v = a - b }
         '*' => { v = a * b }
         '/' => {
             if b == 0 {
-                return Sonuc.ConstraintError
+                return Outcome.ConstraintError
             }
             v = a / b
         }
-        _ => { return Sonuc.GecersizIslem }
+        _ => { return Outcome.InvalidOp }
     }
-    if integer_mi(v) == 0 {
-        return Sonuc.ConstraintError
+    if is_integer(v) == 0 {
+        return Outcome.ConstraintError
     }
     out[0] = v
-    return Sonuc.Tamam
+    return Outcome.Ok
 }
 
 // Integer'Image
-fn image_yaz(v: i64) -> u64 {
+fn write_image(v: i64) -> u64 {
     if v >= 0 {
         print(" ")
     }
@@ -192,26 +196,26 @@ fn image_yaz(v: i64) -> u64 {
 
 fn main() -> u64 {
     if argc() != 4 {
-        kullanim()
+        usage()
         return 0
     }
-    // declare bölümü: hata dış işleyiciye gider.
+    // The declare part: an error goes to the outer handler.
     let a: i64 = 0
     let b: i64 = 0
     let s2: *u8 = argv(2)
     if ada_value(argv(1), &a) == 0 || s2[0] == 0 || ada_value(argv(3), &b) == 0 {
         print("Hata: gecersiz sayi girdisi.\n")
-        kullanim()
+        usage()
         return 0
     }
-    let islem: u8 = s2[0]
-    let sonuc: i64 = 0
-    match hesapla(a, islem, b, &sonuc) {
-        Sonuc.ConstraintError => {
+    let op: u8 = s2[0]
+    let result: i64 = 0
+    match calculate(a, op, b, &result) {
+        Outcome.ConstraintError => {
             print("Hata: sifira bolme ya da sayisal tasma.\n")
             return 0
         }
-        Sonuc.GecersizIslem => {
+        Outcome.InvalidOp => {
             print("Hata: '")
             print_n(s2, 1)
             print("' gecerli bir islem degil.\n")
@@ -224,7 +228,7 @@ fn main() -> u64 {
     print(" ")
     print(argv(3))
     print(" = ")
-    image_yaz(sonuc)
+    write_image(result)
     newline()
     return 0
 }

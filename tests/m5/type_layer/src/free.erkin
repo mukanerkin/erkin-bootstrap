@@ -1,6 +1,6 @@
 @metal
 
-// `@metal`: türsüz parametre ve dönüş kabul edilir.
-pub fn ikile(x) {
+// `@metal`: untyped parameters and returns are accepted.
+pub fn double(x) {
     return x * 2
 }

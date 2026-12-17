@@ -1,6 +1,6 @@
 @metal
 
-// `pub main`: E0062, adın konumu 4:8.
+// `pub main`: E0062, at the name's position 4:8.
 pub fn main() {
     return 0
 }

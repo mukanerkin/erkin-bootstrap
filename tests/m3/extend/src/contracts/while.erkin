@@ -1,12 +1,12 @@
 @metal
 
 contract while extends while {
-    // Gövdenin başına `sayac = sayac + 1` ekler, sonra alttakine bırakır.
+    // Prepends `counter = counter + 1` to the body, then hands over to the base.
     lower(form) {
         let cond = meta.list_get(form, 0)
         let body = meta.list_get(form, 1)
         let nb = meta.block()
-        meta.block_push(nb, meta.assign("sayac", meta.binary("+", meta.name("sayac"), meta.int(1))))
+        meta.block_push(nb, meta.assign("counter", meta.binary("+", meta.name("counter"), meta.int(1))))
         meta.block_push(nb, body)
         let f = meta.list()
         meta.list_push(f, cond)

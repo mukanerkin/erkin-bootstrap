@@ -1,12 +1,12 @@
 @sys
 
-// Bilerek hatalı (B0): sıfıra böler.
-// vm: E0068 (`bol` fonksiyonunda, 7. satır); makine kodu: SIGFPE (136).
+// Deliberately broken (B0): divides by zero.
+// vm: E0068 (in function `divide`, line 7); machine code: SIGFPE (136).
 
-fn bol(a, b) {
+fn divide(a, b) {
     return udiv(a, b)
 }
 
 fn main() {
-    return bol(10, argc() - 1)
+    return divide(10, argc() - 1)
 }

@@ -2,16 +2,16 @@
 
 @metal
 
-// İleri goto bir bloğu atlar; geri goto üç kez döner; sonuç sayaç.
+// A forward goto skips a block; a backward goto loops three times; the result is the counter.
 fn main() {
     let n = 0
-    goto basla
+    goto start
     n = 100
-    label basla
-    label tekrar
+    label start
+    label again
     n = n + 1
     if n < 3 {
-        goto tekrar
+        goto again
     }
     return n
 }

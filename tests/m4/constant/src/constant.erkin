@@ -1,6 +1,6 @@
 @metal
 
-sabit X = 42
+constant X = 42
 
 fn main() {
     return X

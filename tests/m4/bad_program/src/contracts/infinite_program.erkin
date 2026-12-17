@@ -1,6 +1,6 @@
 @metal
 
-// Program kancası hiç bitmez: adım sınırı (E0042) durdurmalı.
+// The program hook never ends: the step limit (E0042) must stop it.
 contract infinite_program {
     program(p) {
         label top

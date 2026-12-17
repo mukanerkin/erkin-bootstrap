@@ -1,4 +1,4 @@
-//! AST'den çekirdek IR'a indirme: ad çözümleme, etiketler ve katman denetimi.
+//! Lowering from the AST to the core IR: name resolution, labels and the layer check.
 
 use crate::config::{Config, Layer};
 use crate::ir::*;
@@ -7,18 +7,18 @@ use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::span::Span;
 use std::collections::HashMap;
 
-/// Kullanıcı tarafından hiçbir biçimde (fonksiyon, static, değişken) tanımlanamayan yerleşikler.
+/// Built-ins that the user cannot define in any form (function, static, variable).
 pub const BUILTINS: [&str; 19] = [
     "syscall", "len", "load8", "load16", "load32", "load64", "store8", "store16", "store32", "store64",
     "udiv", "urem", "sdiv", "srem", "sar", "slt", "sle", "argc", "argv",
 ];
 
-/// `raw ... clobbers [..]` içinde izin verilen yazmaçlar (`rsp`/`rbp` çerçeve için dışarıda).
+/// Registers allowed in `raw ... clobbers [..]` (`rsp`/`rbp` are left out for the frame).
 const CLOBBERABLE: [&str; 14] = [
     "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
 
-/// Modül düzeyinde bilinen adlar: fonksiyonlar ve static'ler.
+/// Names known at module level: functions and statics.
 struct Globals<'a> {
     funcs: HashMap<&'a str, (FuncId, usize)>,
     statics: HashMap<&'a str, StaticId>,
@@ -30,21 +30,21 @@ impl Globals<'_> {
     }
 }
 
-/// Kancalardan sonra kalan çekirdek dışı biçimler gezinme sırasında, ilk rastlanan
-/// kendi konumuyla reddedilir (E0052–E0054, `/` `%` için E0006).
+/// Non-core forms left over after the hooks are rejected during traversal, the first one
+/// met at its own location (E0052–E0054, E0006 for `/` `%`).
 pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     check_layers(prog, cfg)?;
     if let Some(d) = prog.decls.first() {
         return Err(diag::decl_without_program(&d.keyword, &d.contract, d.span));
     }
 
-    // Tek ad alanı: yerleşikler, static'ler ve fonksiyonlar. Önce hepsini topla;
-    // çağrılar ve static okumaları ileriye de bakabilir.
+    // A single namespace: built-ins, statics and functions. Collect them all first;
+    // calls and static reads may also look ahead.
     let mut g = Globals { funcs: HashMap::new(), statics: HashMap::new() };
     let mut statics = Vec::new();
     for s in &prog.statics {
         no_type(&s.ty)?;
-        // Birleştirme `const` boyutlarını çözer; çözülmemiş ad kaldıysa sessizce 0 sayılmaz.
+        // Merging resolves `const` sizes; an unresolved name left over is not silently counted as 0.
         if let Some((n, at)) = &s.size_const {
             return Err(diag::size_needs_const(n, *at));
         }
@@ -52,7 +52,7 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
         if size == 0 {
             return Err(diag::static_size_zero(&s.name, s.span));
         }
-        // İlk değer: her öğe bir bayt, öğe sayısı boyutu aşamaz (IR'a aktarma Görev 3'te).
+        // Initial value: each item is one byte, the item count cannot exceed the size (handed to the IR in task 3).
         if let Some(init) = &s.init {
             if let Some(&(v, at)) = init.iter().find(|(v, _)| *v > 255) {
                 return Err(diag::static_init_byte(&s.name, v, at));
@@ -66,7 +66,7 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
             return Err(diag::duplicate_name(&s.name, s.span));
         }
         g.statics.insert(&s.name, statics.len());
-        // Baytlar yukarıda 0..=255 ve ≤ N diye denetlendi; kalan baytları arka uç sıfırlar.
+        // The bytes were checked above to be 0..=255 and ≤ N; the back end zeroes the remaining bytes.
         let init = s.init.as_ref().map(|v| v.iter().map(|&(b, _)| b as u8).collect());
         statics.push(Static { name: s.name.clone(), size, init });
     }
@@ -91,21 +91,21 @@ pub fn lower(prog: &Program, cfg: &Config) -> Result<Module, Diagnostic> {
     Ok(Module { functions, strings, statics, main, uses_args })
 }
 
-/// Bir kontratın IR'ı: kancalar ve yardımcılar tek modülde.
+/// A contract's IR: hooks and helpers in a single module.
 #[derive(Debug, Clone)]
 pub struct ContractIr {
     pub module: Module,
     pub parse_hook: Option<FuncId>,
     pub lower_hook: Option<FuncId>,
-    /// `program(p)` kancası; yazılmamışsa alttakinden kalıtılır.
+    /// The `program(p)` hook; inherited from the underlying contract if not written.
     pub program_hook: Option<FuncId>,
 }
 
-/// Kontrat dosyasını IR'a indirir. `base`: `extends` ile alttaki kontratın IR'ı.
+/// Lowers a contract file to IR. `base`: the IR of the underlying contract from `extends`.
 ///
-/// Alttakinin fonksiyonları modülün **başına** `base$<ad>` adıyla kopyalanır; böylece
-/// `FuncId`'leri ve dize kimlikleri değişmeden kalır ve kalıtılan kancalar aynı kimlikle
-/// kullanılabilir.
+/// The underlying contract's functions are copied to the **start** of the module under the name
+/// `base$<name>`; this way `FuncId`s and string ids stay unchanged and inherited hooks can be
+/// used with the same id.
 pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<ContractIr, Diagnostic> {
     let c = &file.contract;
     let (mut functions, mut strings) = match base {
@@ -152,7 +152,7 @@ pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<
     let parse_hook = id_of("parse").filter(|_| c.parse_hook.is_some()).or(cc.base_parse);
     let lower_hook = id_of("lower").filter(|_| c.lower_hook.is_some()).or(cc.base_lower);
     let program_hook = id_of("program").filter(|_| c.program_hook.is_some()).or(cc.base_program);
-    // Zincirde ikisinden biri yeterli: `program` kancası kelimesiz bir kontratı da taşıyabilir.
+    // One of the two is enough in the chain: a `program` hook can also carry a contract without words.
     if lower_hook.is_none() && program_hook.is_none() {
         return Err(diag::contract_no_hooks(&c.name, c.span));
     }
@@ -164,7 +164,7 @@ pub fn lower_contract(file: &ContractFile, base: Option<&ContractIr>) -> Result<
     })
 }
 
-/// Kontrat indirilirken `base.` çağrılarının hedefleri.
+/// The targets of `base.` calls while a contract is lowered.
 struct ContractCx<'a> {
     name: &'a str,
     has_base: bool,
@@ -173,7 +173,7 @@ struct ContractCx<'a> {
     base_program: Option<FuncId>,
 }
 
-/// Tür işaretini anlamlandıran kontrat yoksa (işaret kaldıysa) E0052.
+/// E0052 if no contract gives meaning to a type annotation (the annotation is left over).
 fn no_type(ty: &Option<TypeExpr>) -> Result<(), Diagnostic> {
     match ty {
         Some(t) => Err(diag::type_without_contract(t.span())),
@@ -181,18 +181,18 @@ fn no_type(ty: &Option<TypeExpr>) -> Result<(), Diagnostic> {
     }
 }
 
-/// `Field`/`Index`/`Cast`/`AddrOfPlace` için E0053; ötekiler için `None`.
+/// E0053 for `Field`/`Index`/`Cast`/`AddrOfPlace`; `None` for the others.
 fn foreign_form(e: &Expr) -> Option<Diagnostic> {
     match e {
-        Expr::Field { span, .. } => Some(diag::form_without_contract("`.` alan erişimi", *span)),
-        Expr::Index { span, .. } => Some(diag::form_without_contract("`[]` indeks", *span)),
-        Expr::Cast { span, .. } => Some(diag::form_without_contract("`as` dönüşümü", *span)),
+        Expr::Field { span, .. } => Some(diag::form_without_contract("`.` field access", *span)),
+        Expr::Index { span, .. } => Some(diag::form_without_contract("`[]` index", *span)),
+        Expr::Cast { span, .. } => Some(diag::form_without_contract("`as` conversion", *span)),
         Expr::AddrOfPlace { span, .. } => Some(diag::addr_place_without_contract(*span)),
         _ => None,
     }
 }
 
-/// `cfg.layer ≥ kaynaktaki en yüksek @katman` kuralı.
+/// The rule `cfg.layer ≥ the highest @layer in the source`.
 fn check_layers(prog: &Program, cfg: &Config) -> Result<(), Diagnostic> {
     let mut highest: Option<(Layer, Span)> = None;
     for (name, span) in &prog.layers {
@@ -208,24 +208,24 @@ fn check_layers(prog: &Program, cfg: &Config) -> Result<(), Diagnostic> {
 }
 
 struct FnCx<'a> {
-    /// `Some` → kontrat dosyası indiriliyor (`meta.`/`base.` serbest).
+    /// `Some` → a contract file is being lowered (`meta.`/`base.` allowed).
     contract: Option<&'a ContractCx<'a>>,
     g: &'a Globals<'a>,
     strings: &'a mut Vec<Vec<u8>>,
     uses_args: &'a mut bool,
     params: HashMap<String, u32>,
     locals: HashMap<String, u32>,
-    /// `let ad[N]` tamponları: ad → en düşük adresli yuva (adın değeri `AddrLocal`).
+    /// `let name[N]` buffers: name → the lowest-addressed slot (the name's value is `AddrLocal`).
     bufs: HashMap<String, u32>,
-    /// Ayrılan yerel yuva sayısı; tamponlar birden çok yuva alır.
+    /// The number of local slots allocated; buffers take several slots.
     slots: u32,
-    /// Kullanıcı etiketleri (ayrı ad alanı, fonksiyon kapsamlı).
+    /// User labels (a separate namespace, function scoped).
     labels: HashMap<String, LabelId>,
     next_label: LabelId,
     body: Vec<Inst>,
-    /// `body` ile aynı uzunlukta: her komutun konumu.
+    /// Same length as `body`: the location of each instruction.
     spans: Vec<Span>,
-    /// Şu an indirilen ifadenin/deyimin konumu; `emit` bunu yazar.
+    /// The location of the expression/statement being lowered right now; `emit` writes it.
     at: Span,
 }
 
@@ -261,13 +261,13 @@ fn lower_fn(
         spans: Vec::new(),
         at: f.span,
     };
-    // İleri `goto` için önce gövdedeki bütün etiketler toplanır.
+    // For forward `goto`s all labels in the body are collected first.
     cx.collect_labels(&f.body)?;
     for stmt in &f.body {
         cx.stmt(stmt)?;
     }
     if cx.body.last() != Some(&Inst::Return) {
-        // Örtük `return 0` fonksiyonun konumunu taşır.
+        // The implicit `return 0` carries the function's location.
         cx.at = f.span;
         cx.emit(Inst::PushInt(0));
         cx.emit(Inst::Return);
@@ -282,8 +282,8 @@ fn lower_fn(
     })
 }
 
-/// Çekirdek işleci; `/` ve `%` çekirdekte anlamsızdır (`None`): anlamlarını
-/// (işaretli/işaretsiz) bir tür kontratı verir.
+/// A core operator; `/` and `%` are meaningless in the core (`None`): a type contract gives
+/// them meaning (signed/unsigned).
 fn binop(op: ast::BinOp) -> Option<BinOp> {
     use ast::BinOp as A;
     Some(match op {
@@ -302,7 +302,7 @@ fn binop(op: ast::BinOp) -> Option<BinOp> {
         A::Le => BinOp::Ule,
         A::Gt => BinOp::Ugt,
         A::Ge => BinOp::Uge,
-        A::LogAnd | A::LogOr => unreachable!("`&&`/`||` tek komuta inmez; `FnCx::expr` kısa devreyle indirir"),
+        A::LogAnd | A::LogOr => unreachable!("`&&`/`||` do not lower to a single instruction; `FnCx::expr` lowers them with short-circuiting"),
     })
 }
 
@@ -329,7 +329,7 @@ fn named_binop(name: &str) -> Option<BinOp> {
     }
 }
 
-/// Deyimin konumu (`Stmt::Expr` ifadeninkini taşır).
+/// The location of a statement (`Stmt::Expr` carries its expression's).
 fn stmt_span(s: &Stmt) -> Span {
     match s {
         Stmt::Let { span, .. }
@@ -361,13 +361,13 @@ fn expr_span(e: &Expr) -> Span {
 }
 
 impl FnCx<'_> {
-    /// Komutu şu anki konumla birlikte gövdeye ekler.
+    /// Appends an instruction to the body together with the current location.
     fn emit(&mut self, i: Inst) {
         self.body.push(i);
         self.spans.push(self.at);
     }
 
-    /// Yeni yerel ad (`let`, `let ad[N]`): yerleşik, global, parametre ya da yerel olamaz.
+    /// A new local name (`let`, `let name[N]`): it cannot be a built-in, a global, a parameter or a local.
     fn fresh(&self, name: &str, span: Span) -> Result<(), Diagnostic> {
         if self.g.defined(name) || self.params.contains_key(name) || self.locals.contains_key(name) || self.bufs.contains_key(name) {
             return Err(diag::duplicate_name(name, span));
@@ -405,7 +405,7 @@ impl FnCx<'_> {
         stmts.iter().try_for_each(|s| self.stmt(s))
     }
 
-    /// Deyimi indirir; ürettiği komutlar (alt ifadelerinkiler hariç) deyimin konumunu taşır.
+    /// Lowers a statement; the instructions it produces (except those of subexpressions) carry the statement's location.
     fn stmt(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(&mut self.at, stmt_span(s));
         let r = self.stmt_inner(s);
@@ -418,9 +418,9 @@ impl FnCx<'_> {
             Stmt::Let { name, ty, value, span } => {
                 no_type(ty)?;
                 self.fresh(name, *span)?;
-                // `ty` yoksa ayrıştırıcı değeri zorunlu kılar; yine de sessizce geçilmez.
-                let value = value.as_ref().ok_or_else(|| diag::expected("`=`", "satır sonu", *span))?;
-                // Değer önce indirilir: `let x = x` yeni `x`'i görmemeli.
+                // Without `ty` the parser makes the value mandatory; still, it is not silently skipped.
+                let value = value.as_ref().ok_or_else(|| diag::expected("`=`", "end of line", *span))?;
+                // The value is lowered first: `let x = x` must not see the new `x`.
                 self.expr(value)?;
                 let slot = self.slots;
                 self.slots += 1;
@@ -432,9 +432,9 @@ impl FnCx<'_> {
                     return Err(diag::size_needs_const(n, *at));
                 }
                 self.fresh(name, *span)?;
-                // ⌈N/8⌉ ardışık yuva; yuvalar yığında aşağı doğru dizildiği için en
-                // düşük adres son yuvadır. Bildirim noktasında hepsi sıfırlanır (döngüde
-                // her geçişte yeniden).
+                // ⌈N/8⌉ consecutive slots; since slots are laid out downwards on the stack, the
+                // lowest address is the last slot. All are zeroed at the point of declaration (again
+                // on every pass in a loop).
                 let k = size.div_ceil(8) as u32;
                 for j in self.slots..self.slots + k {
                     self.emit(Inst::PushInt(0));
@@ -444,8 +444,8 @@ impl FnCx<'_> {
                 self.slots += k;
             }
             Stmt::Set { place, span, .. } => {
-                // Yer ayrıştırıcıda hep `Field`/`Index`'tir; başka bir şey de adıyla reddedilir.
-                return Err(foreign_form(place).unwrap_or_else(|| diag::expected("alan ya da indeks", "ifade", *span)));
+                // In the parser the place is always a `Field`/`Index`; anything else is also rejected by name.
+                return Err(foreign_form(place).unwrap_or_else(|| diag::expected("a field or an index", "an expression", *span)));
             }
             Stmt::Assign { name, value, span } => {
                 if self.g.statics.contains_key(name.as_str()) || self.bufs.contains_key(name) {
@@ -465,7 +465,7 @@ impl FnCx<'_> {
                 self.emit(Inst::Return);
             }
             Stmt::Expr(e) => {
-                // `store*` değer üretmez: ifade deyimi olarak serbest, `Drop` almaz.
+                // `store*` produces no value: free as an expression statement, gets no `Drop`.
                 if let Expr::Call { name, args, span } = e {
                     if let Some(w) = width_of(name).filter(|_| name.starts_with("store")) {
                         return self.store(w, args, *span);
@@ -517,7 +517,7 @@ impl FnCx<'_> {
                 }
                 self.emit(Inst::Raw(out));
             }
-            // Döngü kontratı (`meta.bind_jumps`) bağlamadıysa döngü dışındadır.
+            // If a loop contract (`meta.bind_jumps`) did not bind it, it is outside a loop.
             Stmt::Break(span) => return Err(diag::jump_outside_loop("break", *span)),
             Stmt::Continue(span) => return Err(diag::jump_outside_loop("continue", *span)),
         }
@@ -534,15 +534,15 @@ impl FnCx<'_> {
         Ok(())
     }
 
-    /// Kısa devrenin ortak sonu: `1; Jump E; F: 0; E:`. Her iki yoldan da
-    /// `E`'ye yığında tam bir değerle (0 ya da 1) varılır.
+    /// The shared end of short-circuiting: `1; Jump E; F: 0; E:`. Both paths reach
+    /// `E` with exactly one value (0 or 1) on the stack.
     fn bool_tail(&mut self, lf: LabelId, le: LabelId) {
         for i in [Inst::PushInt(1), Inst::Jump(le), Inst::Label(lf), Inst::PushInt(0), Inst::Label(le)] {
             self.emit(i);
         }
     }
 
-    /// İfadeyi indirir; ürettiği komutlar (alt ifadelerinkiler hariç) ifadenin konumunu taşır.
+    /// Lowers an expression; the instructions it produces (except those of subexpressions) carry the expression's location.
     fn expr(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(&mut self.at, expr_span(e));
         let r = self.expr_inner(e);
@@ -612,7 +612,7 @@ impl FnCx<'_> {
                 None => return Err(diag::outside_contract(&format!("{ns}."), *span)),
             },
             Expr::Field { .. } | Expr::Index { .. } | Expr::Cast { .. } | Expr::AddrOfPlace { .. } => {
-                return Err(foreign_form(e).expect("dört biçim de E0053"));
+                return Err(foreign_form(e).expect("all four forms are E0053"));
             }
             Expr::AddrOf(name, span) => {
                 if self.g.statics.contains_key(name.as_str()) || self.bufs.contains_key(name) {
@@ -637,7 +637,7 @@ impl FnCx<'_> {
         args.iter().try_for_each(|a| self.expr(a))
     }
 
-    /// Kontrat dosyasında `meta.x(..)` ve `base.x(..)`.
+    /// `meta.x(..)` and `base.x(..)` in a contract file.
     fn qual_call(&mut self, cc: &ContractCx, ns: &str, name: &str, args: &[Expr], span: Span) -> Result<(), Diagnostic> {
         let full = format!("{ns}.{name}");
         if ns == "meta" {
@@ -672,7 +672,7 @@ impl FnCx<'_> {
                 if args.is_empty() {
                     return Err(diag::arity("syscall", 1, 0, span));
                 }
-                // İlk argüman sistem çağrısı numarasıdır; geri kalanı en fazla 6.
+                // The first argument is the system call number; the rest are at most 6.
                 let k = args.len() - 1;
                 if k > 6 {
                     return Err(diag::too_many_syscall_args(k, span));
@@ -696,7 +696,7 @@ impl FnCx<'_> {
                 self.args(name, 1, args, span)?;
                 self.emit(Inst::Load(width_of(name).unwrap()));
             }
-            // Ifade konumunda `store*`: değer üretmez.
+            // `store*` in expression position: produces no value.
             _ if name.starts_with("store") && width_of(name).is_some() => {
                 return Err(diag::no_value(name, span));
             }
@@ -713,7 +713,7 @@ impl FnCx<'_> {
         Ok(())
     }
 
-    /// Aynı içerikli dizeler tek `StrId` paylaşır.
+    /// Strings with the same contents share one `StrId`.
     fn intern(&mut self, bytes: &[u8]) -> StrId {
         if let Some(i) = self.strings.iter().position(|s| s == bytes) {
             return i;
@@ -737,11 +737,11 @@ mod tests {
     }
 
     #[test]
-    fn merhaba_ir() {
-        let src = "@metal\n\nfn main() {\n    let msg = \"merhaba, dünya\\n\"\n    syscall(1, 1, msg, len(\"merhaba, dünya\\n\"))\n    return 0\n}\n";
+    fn hello_ir() {
+        let src = "@metal\n\nfn main() {\n    let msg = \"héllo, wórld!\\n\"\n    syscall(1, 1, msg, len(\"héllo, wórld!\\n\"))\n    return 0\n}\n";
         let m = lower_src(src).unwrap();
         assert_eq!(m.main, 0);
-        assert_eq!(m.strings, vec!["merhaba, dünya\n".as_bytes().to_vec()]);
+        assert_eq!(m.strings, vec!["héllo, wórld!\n".as_bytes().to_vec()]);
         let f = &m.functions[0];
         assert_eq!((f.params, f.locals), (0, 1));
         assert_eq!(
@@ -766,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn toplama_ir() {
+    fn addition_ir() {
         assert_eq!(
             body_of("fn main() { return 1 + 2 }"),
             vec![Inst::PushInt(1), Inst::PushInt(2), Inst::Bin(BinOp::Add), Inst::Return]
@@ -774,13 +774,13 @@ mod tests {
     }
 
     #[test]
-    fn tekli_islecler() {
+    fn unary_operators() {
         assert_eq!(body_of("fn main() { return -1 }"), vec![Inst::PushInt(1), Inst::Neg, Inst::Return]);
         assert_eq!(body_of("fn main() { return ~1 }"), vec![Inst::PushInt(1), Inst::Not, Inst::Return]);
     }
 
     #[test]
-    fn kucuktur_isaretsiz() {
+    fn less_than_is_unsigned() {
         let b = body_of("fn main() { let a = 1
  let b = 2
  return a < b }");
@@ -792,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn slt_yerlesik() {
+    fn slt_builtin() {
         let b = body_of("fn main() { return slt(1, 2) }");
         assert_eq!(b, vec![Inst::PushInt(1), Inst::PushInt(2), Inst::Bin(BinOp::Slt), Inst::Return]);
         for (name, ir) in [
@@ -805,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn islem_sirasi_soldan_saga() {
+    fn evaluation_order_left_to_right() {
         let b = body_of("fn main() { return 1 - 2 - 3 }");
         assert_eq!(
             b,
@@ -817,7 +817,7 @@ mod tests {
     }
 
     #[test]
-    fn yerlesik_arguman_sayisi() {
+    fn builtin_argument_count() {
         for src in [
             "fn main() { load8() }", "fn main() { load8(1, 2) }", "fn main() { store8(1) }",
             "fn main() { udiv(1) }", "fn main() { argc(1) }", "fn main() { argv() }",
@@ -827,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    fn yuk_ve_depo() {
+    fn load_and_store() {
         assert_eq!(
             body_of("fn main() { return load16(8) }"),
             vec![Inst::PushInt(8), Inst::Load(Width::W16), Inst::Return]
@@ -852,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn ve_indirmesi() {
+    fn and_lowering() {
         let m = lower_src("fn f(a, b) { return a && b }\nfn main() { return f(1, 2) }").unwrap();
         let f = &m.functions[0];
         assert_eq!(
@@ -866,11 +866,11 @@ mod tests {
                 Inst::Return,
             ]
         );
-        assert_eq!(f.labels, 2, "`&&` iki etiket ayırmalı");
+        assert_eq!(f.labels, 2, "`&&` must allocate two labels");
     }
 
     #[test]
-    fn veya_indirmesi() {
+    fn or_lowering() {
         let m = lower_src("fn f(a, b) { return a || b }\nfn main() { return f(1, 2) }").unwrap();
         let f = &m.functions[0];
         assert_eq!(
@@ -885,21 +885,21 @@ mod tests {
                 Inst::Return,
             ]
         );
-        assert_eq!(f.labels, 3, "`||` üç etiket ayırmalı");
+        assert_eq!(f.labels, 3, "`||` must allocate three labels");
     }
 
     #[test]
-    fn mantiksal_etiketler_kullanici_etiketinden_sonra() {
-        // Kullanıcı etiketi önce toplanır (0); `&&` etiketleri sayaçtan devam eder.
-        let m = lower_src("fn main() {\nlabel son\n return 1 && 2\n}").unwrap();
+    fn logical_labels_come_after_user_labels() {
+        // The user label is collected first (0); the `&&` labels continue the counter.
+        let m = lower_src("fn main() {\nlabel end\n return 1 && 2\n}").unwrap();
         let f = &m.functions[0];
         assert_eq!(f.labels, 3);
         assert_eq!(f.body[0], Inst::Label(0));
-        assert!(f.body.contains(&Inst::JumpIfZero(1)) && f.body.contains(&Inst::Jump(2)), "etiketler 1 ve 2 olmalı: {:?}", f.body);
+        assert!(f.body.contains(&Inst::JumpIfZero(1)) && f.body.contains(&Inst::Jump(2)), "the labels must be 1 and 2: {:?}", f.body);
     }
 
     #[test]
-    fn if_else_yok_ir() {
+    fn if_without_else_ir() {
         let b = body_of("fn main() { if 1 { return 2 } }");
         assert_eq!(
             b,
@@ -913,13 +913,13 @@ mod tests {
     }
 
     #[test]
-    fn else_if_zinciri() {
+    fn else_if_chain() {
         let m = lower_src("fn main() { if 0 { } else if 1 { } else { } }").unwrap();
         assert_eq!(m.functions[0].labels, 4);
     }
 
     #[test]
-    fn ileri_goto() {
+    fn forward_goto() {
         let b = body_of("fn main() {
  goto son
  label son
@@ -929,7 +929,7 @@ mod tests {
     }
 
     #[test]
-    fn geri_goto_ve_if_icinden_atlama() {
+    fn backward_goto_and_jump_out_of_if() {
         let m = lower_src("fn main() {
  label a
  if 1 { goto a }
@@ -940,14 +940,14 @@ mod tests {
     }
 
     #[test]
-    fn tanimsiz_etiket() {
+    fn undefined_label() {
         assert_eq!(code_of("fn main() {
  goto yok
 }"), "E0035");
     }
 
     #[test]
-    fn etiket_fonksiyon_kapsamli() {
+    fn label_is_function_scoped() {
         assert_eq!(code_of("fn f() {
  label a
 }
@@ -963,7 +963,7 @@ fn main() {
     }
 
     #[test]
-    fn yinelenen_etiket() {
+    fn repeated_label() {
         assert_eq!(code_of("fn main() {
  label a
  label a
@@ -971,7 +971,7 @@ fn main() {
     }
 
     #[test]
-    fn etiket_ad_alani_ayri() {
+    fn label_namespace_is_separate() {
         assert!(lower_src("fn main() {
  let a = 1
  label a
@@ -980,39 +980,39 @@ fn main() {
     }
 
     #[test]
-    fn break_dongu_disinda_e0073() {
-        // Kontratsız `break`/`continue` kancalardan sonra kalır: E0073, konum kelimenin yeri.
+    fn break_outside_loop_e0073() {
+        // A `break`/`continue` without a contract is left over after the hooks: E0073, located at the word.
         let e = lower_src("fn main() {\n if 1 {\n  break\n }\n return 0\n}").unwrap_err();
         assert_eq!((e.code, e.span), ("E0073", Some(Span::new(3, 3))), "break E0073: {}", e.message);
-        assert!(e.message.contains("while"), "ipucu `while`'ı anmalı: {}", e.message);
+        assert!(e.message.contains("while"), "the hint must name `while`: {}", e.message);
         let e = lower_src("fn main() {\n continue\n}").unwrap_err();
         assert_eq!((e.code, e.span), ("E0073", Some(Span::new(2, 2))), "continue E0073: {}", e.message);
-        assert!(e.message.contains("continue"), "mesaj kelimeyi anmalı: {}", e.message);
+        assert!(e.message.contains("continue"), "the message must name the word: {}", e.message);
     }
 
     #[test]
-    fn ilk_deger_sinir() {
+    fn initial_value_bounds() {
         let m = lower_src("static t[4] = [1, 2, 255]\nfn main() { return 0 }").unwrap();
-        assert_eq!((m.statics[0].name.as_str(), m.statics[0].size), ("t", 4), "geçerli ilk değer kabul edilmeli");
+        assert_eq!((m.statics[0].name.as_str(), m.statics[0].size), ("t", 4), "a valid initial value must be accepted");
         let e = lower_src("static t[4] = [1, 256]\nfn main() { return 0 }").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 19))), "256 bayta sığmaz, konum öğe olmalı");
+        assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 19))), "256 does not fit in a byte, located at the item");
         let e = lower_src("static t[4] = [1, 2, 3, 4, 5]\nfn main() { return 0 }").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 28))), "5 öğe N=4'ü aşar, konum fazla öğe olmalı");
-        assert!(lower_src("static t[4] = [1, 2, 3, 4]\nfn main() { return 0 }").is_ok(), "tam N öğe geçerli");
+        assert_eq!((e.code, e.span), ("E0064", Some(Span::new(1, 28))), "5 items exceed N=4, located at the extra item");
+        assert!(lower_src("static t[4] = [1, 2, 3, 4]\nfn main() { return 0 }").is_ok(), "exactly N items is valid");
     }
 
     #[test]
-    fn ilk_deger_ir_ye_aktarilir() {
+    fn initial_value_reaches_the_ir() {
         let m = lower_src("static t[4] = [5, 6, 7]\nfn main() { return 0 }").unwrap();
         assert_eq!(
             m.statics,
             vec![Static { name: "t".into(), size: 4, init: Some(vec![5, 6, 7]) }],
-            "ilk değer sessizce düşmemeli; eksik bayt sıfırını arka uç doldurur"
+            "the initial value must not be silently dropped; the back end fills the missing bytes with zero"
         );
     }
 
     #[test]
-    fn static_okuma_adres() {
+    fn static_read_is_an_address() {
         let m = lower_src("static b[8]
 fn main() { return b }").unwrap();
         assert_eq!(m.statics, vec![Static { name: "b".into(), size: 8, init: None }]);
@@ -1020,25 +1020,25 @@ fn main() { return b }").unwrap();
     }
 
     #[test]
-    fn static_atama_reddedilir() {
+    fn static_assignment_is_rejected() {
         assert_eq!(code_of("static b[8]
 fn main() { b = 1 }"), "E0036");
     }
 
     #[test]
-    fn static_adresi_alinamaz() {
+    fn static_address_cannot_be_taken() {
         assert_eq!(code_of("static b[8]
 fn main() { return &b }"), "E0036");
     }
 
     #[test]
-    fn static_sifir_boyut() {
+    fn static_zero_size() {
         assert_eq!(code_of("static b[0]
 fn main() { }"), "E0039");
     }
 
     #[test]
-    fn static_yerelle_golgelenmez() {
+    fn static_is_not_shadowed_by_a_local() {
         assert_eq!(code_of("static b[8]
 fn main() { let b = 1 }"), "E0008");
         assert_eq!(code_of("static b[8]
@@ -1052,7 +1052,7 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn store_ifade_icinde() {
+    fn store_inside_an_expression() {
         assert_eq!(code_of("static b[8]
 fn main() { let x = store8(b, 1) }"), "E0034");
         assert_eq!(code_of("static b[8]
@@ -1060,7 +1060,7 @@ fn main() { return store8(b, 1) + 1 }"), "E0034");
     }
 
     #[test]
-    fn store_deyim_drop_yok() {
+    fn store_statement_has_no_drop() {
         let b = body_of("static b[8]
 fn main() { store8(b, 1) }");
         assert_eq!(
@@ -1070,14 +1070,14 @@ fn main() { store8(b, 1) }");
     }
 
     #[test]
-    fn adres_alma_yerel_ve_parametre() {
+    fn address_of_local_and_parameter() {
         let b = body_of("fn main() { let x = 1
  return &x }");
         assert_eq!(&b[2..], &[Inst::AddrLocal(0), Inst::Return]);
         let m = lower_src("fn f(p) { return &p }
 fn main() { }").unwrap();
         assert_eq!(m.functions[0].body, vec![Inst::AddrParam(0), Inst::Return]);
-        assert_eq!(code_of("fn main() { return &yok }"), "E0007");
+        assert_eq!(code_of("fn main() { return &missing }"), "E0007");
     }
 
     #[test]
@@ -1090,25 +1090,25 @@ fn main() { }").unwrap();
     }
 
     #[test]
-    fn raw_indirilir() {
+    fn raw_is_lowered() {
         let b = body_of("fn main() { raw [0x90, 0xC3] clobbers [rax, r15] }");
         assert_eq!(b[0], Inst::Raw(vec![0x90, 0xC3]));
     }
 
     #[test]
-    fn raw_rsp_reddedilir() {
+    fn raw_rsp_is_rejected() {
         assert_eq!(code_of("fn main() { raw [0x90] clobbers [rsp] }"), "E0038");
         assert_eq!(code_of("fn main() { raw [0x90] clobbers [rbp] }"), "E0038");
         assert_eq!(code_of("fn main() { raw [0x90] clobbers [xyz] }"), "E0038");
     }
 
     #[test]
-    fn raw_bayt_araligi() {
+    fn raw_byte_range() {
         assert_eq!(code_of("fn main() { raw [256] clobbers [] }"), "E0037");
     }
 
     #[test]
-    fn yerlesik_adi_static_olamaz() {
+    fn builtin_name_cannot_be_a_static() {
         assert_eq!(code_of("static load8[1]
 fn main() { }"), "E0008");
         assert_eq!(code_of("fn main() { let argc = 1 }"), "E0008");
@@ -1117,13 +1117,13 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn tanimsiz_ad() {
+    fn undefined_name() {
         assert_eq!(code_of("fn main() { return x }"), "E0007");
         assert_eq!(code_of("fn main() { x = 1 }"), "E0007");
     }
 
     #[test]
-    fn tanimsiz_fonksiyon() {
+    fn undefined_function() {
         assert_eq!(code_of("fn main() { return g(1) }"), "E0007");
     }
 
@@ -1133,34 +1133,34 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn yinelenen_let() {
+    fn repeated_let() {
         assert_eq!(code_of("fn main() {\n let x = 1\n let x = 2\n}"), "E0008");
     }
 
     #[test]
-    fn parametreyle_ayni_adli_let() {
+    fn let_with_the_same_name_as_a_parameter() {
         assert_eq!(code_of("fn f(a) {\n let a = 1\n}\nfn main() { }"), "E0008");
     }
 
     #[test]
-    fn yinelenen_fonksiyon_ve_parametre() {
+    fn repeated_function_and_parameter() {
         assert_eq!(code_of("fn f() { }\nfn f() { }\nfn main() { }"), "E0008");
         assert_eq!(code_of("fn f(a, a) { }\nfn main() { }"), "E0008");
     }
 
     #[test]
-    fn yerlesik_fonksiyon_olarak_tanimlanamaz() {
+    fn builtin_cannot_be_defined_as_a_function() {
         assert_eq!(code_of("fn syscall() { }\nfn main() { }"), "E0008");
         assert_eq!(code_of("fn len(a) { }\nfn main() { }"), "E0008");
     }
 
     #[test]
-    fn main_yok() {
+    fn missing_main() {
         assert_eq!(code_of("fn f() { }"), "E0010");
     }
 
     #[test]
-    fn katman_dusuk() {
+    fn layer_too_low() {
         let p = parse("@sys\nfn main() { }").unwrap();
         let e = lower(&p, &Config::default()).unwrap_err();
         assert_eq!(e.code, "E0011");
@@ -1168,60 +1168,60 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn katman_yeterli_ve_bilinmeyen() {
+    fn layer_sufficient_and_unknown() {
         let p = parse("@sys\nfn main() { }").unwrap();
         let cfg = Config { layer: Layer::App, ..Config::default() };
-        assert!(lower(&p, &cfg).is_ok(), "config app iken @sys kabul edilmeli");
+        assert!(lower(&p, &cfg).is_ok(), "@sys must be accepted when the config is app");
         assert_eq!(code_of("@kernel\nfn main() { }"), "E0012");
     }
 
     #[test]
-    fn syscall_yedi_arguman() {
+    fn syscall_seven_arguments() {
         assert_eq!(code_of("fn main() { syscall(1, 1, 2, 3, 4, 5, 6, 7) }"), "E0014");
-        // nr + 6 argüman serbest.
+        // nr + 6 arguments are allowed.
         assert!(lower_src("fn main() { syscall(1, 1, 2, 3, 4, 5, 6) }").is_ok());
     }
 
     #[test]
-    fn syscall_nr_zorunlu() {
+    fn syscall_nr_is_required() {
         assert_eq!(code_of("fn main() { syscall() }"), "E0009");
     }
 
     #[test]
-    fn ortuk_return_sifir() {
+    fn implicit_return_zero() {
         let m = lower_src("fn main() { }").unwrap();
         assert_eq!(m.functions[0].body, vec![Inst::PushInt(0), Inst::Return]);
     }
 
     #[test]
-    fn acik_return_sona_ek_almaz() {
+    fn explicit_return_gets_no_trailer() {
         let m = lower_src("fn main() { return 5 }").unwrap();
         assert_eq!(m.functions[0].body, vec![Inst::PushInt(5), Inst::Return]);
     }
 
     #[test]
-    fn ayni_dize_tek_kayit() {
+    fn same_string_one_entry() {
         let m = lower_src("fn main() {\n let a = \"a\"\n let b = \"a\"\n}").unwrap();
-        assert_eq!(m.strings.len(), 1, "aynı içerikli dizeler tek kayıt olmalı");
+        assert_eq!(m.strings.len(), 1, "strings with the same contents must be one entry");
         assert_eq!(&m.functions[0].body[..4], &[Inst::PushStr(0), Inst::StoreLocal(0), Inst::PushStr(0), Inst::StoreLocal(1)]);
     }
 
     #[test]
-    fn len_yalniz_dize_sabiti() {
+    fn len_only_string_literal() {
         assert_eq!(code_of("fn main() { let s = \"a\"\n len(s) }"), "E0013");
         assert_eq!(code_of("fn main() { len(1) }"), "E0013");
         assert_eq!(code_of("fn main() { len() }"), "E0009");
     }
 
     #[test]
-    fn len_bayt_sayar_ve_dize_eklemez() {
-        let m = lower_src("fn main() { return len(\"ü\") }").unwrap();
+    fn len_counts_bytes_and_adds_no_string() {
+        let m = lower_src("fn main() { return len(\"é\") }").unwrap();
         assert_eq!(m.functions[0].body, vec![Inst::PushInt(2), Inst::Return]);
-        assert!(m.strings.is_empty(), "len dize havuzuna girmemeli");
+        assert!(m.strings.is_empty(), "len must not enter the string pool");
     }
 
     #[test]
-    fn parametre_ve_cagri() {
+    fn parameter_and_call() {
         let m = lower_src("fn f(a, b) { return b }\nfn main() { return f(3, 7) }").unwrap();
         assert_eq!(m.functions[0].params, 2);
         assert_eq!(m.functions[0].body, vec![Inst::LoadParam(1), Inst::Return]);
@@ -1229,11 +1229,11 @@ fn main() { }"), "E0008");
             m.functions[1].body,
             vec![Inst::PushInt(3), Inst::PushInt(7), Inst::Call { func: 0, args: 2 }, Inst::Return]
         );
-        assert_eq!(m.main, 1, "main ikinci fonksiyon");
+        assert_eq!(m.main, 1, "main is the second function");
     }
 
     #[test]
-    fn atama_yerel_ve_parametre() {
+    fn assignment_to_local_and_parameter() {
         let m = lower_src("fn f(a) {\n let x = 5\n x = 9\n a = x\n return a\n}\nfn main() { }").unwrap();
         assert_eq!(
             m.functions[0].body,
@@ -1248,12 +1248,12 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn let_kendi_degerinde_gorunmez() {
+    fn let_is_not_visible_in_its_own_value() {
         assert_eq!(code_of("fn main() { let x = x }"), "E0007");
     }
 
     #[test]
-    fn deyim_cagrisi_sonucu_atar() {
+    fn call_statement_drops_the_result() {
         let m = lower_src("fn g() { return 1 }\nfn main() { g() }").unwrap();
         assert_eq!(
             m.functions[1].body,
@@ -1261,7 +1261,7 @@ fn main() { }"), "E0008");
         );
     }
 
-    // ---- Görev 4: kontrat indirme ----
+    // ---- Task 4: contract lowering ----
 
     use erkin_syntax::parser::{parse_contract, NoForms};
 
@@ -1270,7 +1270,7 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn meta_cagrisi_ir() {
+    fn meta_call_ir() {
         let c = contract_ir("contract t { lower(f) { return meta.int(5) } }", None).unwrap();
         let id = c.lower_hook.unwrap();
         assert_eq!(
@@ -1280,15 +1280,15 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn kontratta_mantiksal_indirme() {
+    fn logical_lowering_in_a_contract() {
         let c = contract_ir("contract t { lower(f) { return f && 1 || 0 } }", None).unwrap();
         let f = &c.module.functions[c.lower_hook.unwrap()];
         assert_eq!(f.labels, 5, "bir `&&` (2) ve bir `||` (3) etiketi");
-        assert!(!f.body.iter().any(|i| matches!(i, Inst::Bin(_))), "mantıksal işleç Bin'e inmemeli: {:?}", f.body);
+        assert!(!f.body.iter().any(|i| matches!(i, Inst::Bin(_))), "a logical operator must not lower to Bin: {:?}", f.body);
     }
 
     #[test]
-    fn bilinmeyen_meta() {
+    fn unknown_meta() {
         let e = contract_ir("contract t { lower(f) { return meta.yok() } }", None).unwrap_err();
         assert_eq!(e.code, "E0007");
     }
@@ -1300,51 +1300,51 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn base_lower_cagrisi() {
+    fn base_lower_call() {
         let base = contract_ir("contract w { lower(f) { return f } }", None).unwrap();
         let c = contract_ir("contract w extends w { lower(f) { return base.lower(f) } }", Some(&base)).unwrap();
-        let bid = c.module.functions.iter().position(|f| f.name == "base$lower").expect("base$lower modülde olmalı");
+        let bid = c.module.functions.iter().position(|f| f.name == "base$lower").expect("base$lower must be in the module");
         let own = &c.module.functions[c.lower_hook.unwrap()];
-        assert!(own.body.contains(&Inst::Call { func: bid, args: 1 }), "base.lower çağrısı base$lower'a gitmeli");
+        assert!(own.body.contains(&Inst::Call { func: bid, args: 1 }), "the base.lower call must go to base$lower");
     }
 
     #[test]
-    fn base_yoksa_e0047() {
+    fn missing_base_is_e0047() {
         let e = contract_ir("contract w { lower(f) { return base.lower(f) } }", None).unwrap_err();
         assert_eq!(e.code, "E0047");
         let base = contract_ir("contract w { lower(f) { return f } }", None).unwrap();
         let e = contract_ir("contract w extends w { lower(f) { return base.parse(f) } }", Some(&base)).unwrap_err();
-        assert_eq!(e.code, "E0047", "alttaki parse yazmamış");
+        assert_eq!(e.code, "E0047", "the underlying contract did not write parse");
     }
 
     #[test]
-    fn kanca_kalitilir() {
+    fn hook_is_inherited() {
         let base = contract_ir("contract w { parse(c) { return c } lower(f) { return f } }", None).unwrap();
         let c = contract_ir("contract w extends w { lower(f) { return 1 } }", Some(&base)).unwrap();
-        assert!(c.parse_hook.is_some(), "parse alttakinden gelmeli");
+        assert!(c.parse_hook.is_some(), "parse must come from the underlying contract");
         let lower_only = contract_ir("contract w extends w { }", Some(&base)).unwrap();
         assert!(lower_only.lower_hook.is_some());
     }
 
     #[test]
-    fn lower_hic_yok_e0045() {
+    fn no_lower_at_all_e0045() {
         let e = contract_ir("contract w { keywords [w] }", None).unwrap_err();
         assert_eq!(e.code, "E0045");
     }
 
-    // ---- M4 Görev 3: program kancası ----
+    // ---- M4 task 3: the program hook ----
 
     #[test]
-    fn program_kancasi_ir() {
+    fn program_hook_ir() {
         let c = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
-        let id = c.program_hook.expect("program kancası IR'da olmalı");
-        assert!(c.lower_hook.is_none(), "lower yazılmadı");
+        let id = c.program_hook.expect("the program hook must be in the IR");
+        assert!(c.lower_hook.is_none(), "lower was not written");
         assert_eq!(c.module.functions[id].name, "program");
         assert_eq!(c.module.functions[id].params, 1);
     }
 
     #[test]
-    fn program_kancasi_kalitimi() {
+    fn program_hook_inheritance() {
         let base = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
         let c = contract_ir("contract t extends t { lower(f) { return f } }", Some(&base)).unwrap();
         let id = c.program_hook.expect("program alttakinden gelmeli");
@@ -1353,48 +1353,48 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn base_program_cagrisi() {
+    fn base_program_call() {
         let base = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
         let c = contract_ir("contract t extends t { program(p) { return base.program(p) } }", Some(&base)).unwrap();
-        let bid = c.module.functions.iter().position(|f| f.name == "base$program").expect("base$program modülde olmalı");
+        let bid = c.module.functions.iter().position(|f| f.name == "base$program").expect("base$program must be in the module");
         let own = &c.module.functions[c.program_hook.unwrap()];
-        assert_eq!(own.name, "program", "kendi program kancası alttakini gölgelemeli");
-        assert!(own.body.contains(&Inst::Call { func: bid, args: 1 }), "base.program çağrısı base$program'a gitmeli");
+        assert_eq!(own.name, "program", "its own program hook must shadow the underlying one");
+        assert!(own.body.contains(&Inst::Call { func: bid, args: 1 }), "the base.program call must go to base$program");
     }
 
     #[test]
-    fn base_program_yok_e0047() {
+    fn missing_base_program_is_e0047() {
         let e = contract_ir("contract t { program(p) { return base.program(p) } }", None).unwrap_err();
-        assert_eq!(e.code, "E0047", "alttaki kontrat yok");
+        assert_eq!(e.code, "E0047", "there is no underlying contract");
         let base = contract_ir("contract t { lower(f) { return f } }", None).unwrap();
         let e = contract_ir("contract t extends t { program(p) { return base.program(p) } }", Some(&base)).unwrap_err();
-        assert_eq!(e.code, "E0047", "alttaki program yazmamış");
+        assert_eq!(e.code, "E0047", "the underlying contract did not write program");
     }
 
     #[test]
-    fn ne_lower_ne_program_e0045() {
+    fn neither_lower_nor_program_e0045() {
         let e = contract_ir("contract t { keywords [t] parse(c) { return c } }", None).unwrap_err();
         assert_eq!(e.code, "E0045");
-        assert!(e.message.contains("lower") && e.message.contains("program"), "mesaj iki kancayı da anmalı: {}", e.message);
+        assert!(e.message.contains("lower") && e.message.contains("program"), "the message must name both hooks: {}", e.message);
         let base = contract_ir("contract t { program(p) { return 0 } }", None).unwrap();
-        assert!(contract_ir("contract t extends t { }", Some(&base)).is_ok(), "kalıtılan program yeterli");
+        assert!(contract_ir("contract t extends t { }", Some(&base)).is_ok(), "an inherited program is enough");
     }
 
     #[test]
-    fn uygulama_kodunda_meta_hala_e0040() {
-        // Uygulama yolu (`lower`) kontrat çağrılarını indirmez.
+    fn meta_in_application_code_is_still_e0040() {
+        // The application path (`lower`) does not lower contract calls.
         assert!(parse("fn main() { return meta.int(1) }").is_err());
     }
 
 
-    // ---- M4 Görev 1: çekirdek dışı kalanlar ve tampon ----
+    // ---- M4 task 1: non-core leftovers and buffers ----
 
-    fn hata(src: &str) -> Diagnostic {
+    fn err_of(src: &str) -> Diagnostic {
         lower_src(src).unwrap_err()
     }
 
     #[test]
-    fn tur_isareti_e0052() {
+    fn type_annotation_e0052() {
         for (src, line, col) in [
             ("fn main() {\n let x: u32 = 1\n}", 2, 9),
             ("fn f(a: u32) { }\nfn main() { }", 1, 9),
@@ -1402,53 +1402,53 @@ fn main() { }"), "E0008");
             ("static s: u32\nfn main() { }", 1, 11),
             ("fn main() {\n let h: Header\n}", 2, 9),
         ] {
-            let e = hata(src);
+            let e = err_of(src);
             assert_eq!((e.code, e.span), ("E0052", Some(Span::new(line, col))), "{src}");
-            assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
+            assert!(e.message.contains("types"), "the hint must name `types`: {}", e.message);
         }
     }
 
     #[test]
-    fn alan_indeks_as_e0053() {
-        for (src, tur, col) in [
-            ("fn main() { return h.n }", "`.` alan erişimi", 20),
-            ("fn main() { return x[1] }", "`[]` indeks", 20),
-            ("fn main() { return 1 as u8 }", "`as` dönüşümü", 20),
-            ("fn main() { h.n = 1 }", "`.` alan erişimi", 13),
-            ("fn main() { x[0] = 1 }", "`[]` indeks", 13),
+    fn field_index_as_e0053() {
+        for (src, form, col) in [
+            ("fn main() { return h.n }", "`.` field access", 20),
+            ("fn main() { return x[1] }", "`[]` index", 20),
+            ("fn main() { return 1 as u8 }", "`as` conversion", 20),
+            ("fn main() { h.n = 1 }", "`.` field access", 13),
+            ("fn main() { x[0] = 1 }", "`[]` index", 13),
         ] {
-            let e = hata(src);
+            let e = err_of(src);
             assert_eq!(e.code, "E0053", "{src}");
-            assert!(e.message.contains(tur), "mesaj `{tur}` içermeli: {}", e.message);
-            assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
+            assert!(e.message.contains(form), "the message must contain `{form}`: {}", e.message);
+            assert!(e.message.contains("types"), "the hint must name `types`: {}", e.message);
             assert_eq!(e.span.map(|s| s.col), Some(col), "{src}");
         }
     }
 
     #[test]
-    fn bolme_e0006_ipuclu() {
+    fn division_e0006_with_hint() {
         for (src, op) in [("fn main() { return 4 / 2 }", '/'), ("fn main() { return 4 % 2 }", '%')] {
-            let e = hata(src);
+            let e = err_of(src);
             assert_eq!(e.code, "E0006");
-            assert!(e.message.contains(op) && e.message.contains("types"), "mesaj işleci ve `types`'ı anmalı: {}", e.message);
+            assert!(e.message.contains(op) && e.message.contains("types"), "the message must name the operator and `types`: {}", e.message);
         }
     }
 
     #[test]
-    fn bildirim_e0054() {
+    fn declaration_e0054() {
         let mut p = parse("fn main() { }").unwrap();
         let at = Span::new(3, 1);
         p.decls.push(ast::Decl { keyword: "struct".into(), contract: "types".into(), form: ast::Form::Int(0, at), public: false, span: at });
         let e = lower(&p, &Config::default()).unwrap_err();
         assert_eq!((e.code, e.span), ("E0054", Some(at)));
-        assert!(e.message.contains("struct") && e.message.contains("types"), "kelime ve kontrat anılmalı: {}", e.message);
+        assert!(e.message.contains("struct") && e.message.contains("types"), "the word and the contract must be named: {}", e.message);
     }
 
     #[test]
-    fn tampon_indirme() {
+    fn buffer_lowering() {
         let m = lower_src("fn main() {\n let a = 1\n let b[12]\n return b\n}").unwrap();
         let f = &m.functions[0];
-        assert_eq!(f.locals, 3, "a için 1, b[12] için ⌈12/8⌉ = 2 yuva");
+        assert_eq!(f.locals, 3, "1 slot for a, ⌈12/8⌉ = 2 for b[12]");
         assert_eq!(
             f.body,
             vec![
@@ -1457,9 +1457,9 @@ fn main() { }"), "E0008");
                 Inst::PushInt(0), Inst::StoreLocal(2),
                 Inst::AddrLocal(2), Inst::Return,
             ],
-            "tampon sıfırlanmalı; adı en düşük adres (son yuva) olmalı"
+            "the buffer must be zeroed; its name must be the lowest address (the last slot)"
         );
-        // Tampondan sonra gelen let yeni yuva alır.
+        // A let after the buffer gets a new slot.
         let m = lower_src("fn main() {\n let b[8]\n let c = 2\n return c\n}").unwrap();
         assert_eq!(m.functions[0].locals, 2);
         assert_eq!(m.functions[0].body[2..4], [Inst::PushInt(2), Inst::StoreLocal(1)]);
@@ -1467,49 +1467,49 @@ fn main() { }"), "E0008");
     }
 
     #[test]
-    fn tampon_atanamaz() {
+    fn buffer_cannot_be_assigned() {
         assert_eq!(code_of("fn main() {\n let b[8]\n b = 1\n}"), "E0036");
         assert_eq!(code_of("fn main() {\n let b[8]\n return &b\n}"), "E0036");
     }
 
     #[test]
-    fn addr_alan_indeks_e0053() {
+    fn addr_field_index_e0053() {
         for (src, col) in [("fn main() { return &h.n }", 20), ("fn main() { return &x[1] }", 20)] {
-            let e = hata(src);
+            let e = err_of(src);
             assert_eq!(e.code, "E0053", "{src}");
-            assert!(e.message.contains("`&` alan/indeks adresi"), "mesaj biçimi anmalı: {}", e.message);
-            assert!(e.message.contains("types"), "ipucu `types` anmalı: {}", e.message);
-            assert_eq!(e.span.map(|s| s.col), Some(col), "konum `&` olmalı: {src}");
+            assert!(e.message.contains("`&` field/index address"), "the message must name the form: {}", e.message);
+            assert!(e.message.contains("types"), "the hint must name `types`: {}", e.message);
+            assert_eq!(e.span.map(|s| s.col), Some(col), "located at `&`: {src}");
         }
     }
 
-    // ---- B0: IR konumları ----
+    // ---- B0: IR locations ----
 
     #[test]
-    fn spans_body_ile_ayni_uzunlukta() {
-        let src = "fn topla(a, b) {\n    if a < b && b != 0 {\n        return udiv(a, b)\n    }\n    let t[16]\n    store8(t, 1)\n    return load8(t) || a\n}\nfn main() {\n    syscall(1, 1, \"x\", 1)\n    return topla(1, 2)\n}\n";
+    fn spans_same_length_as_body() {
+        let src = "fn sum(a, b) {\n    if a < b && b != 0 {\n        return udiv(a, b)\n    }\n    let t[16]\n    store8(t, 1)\n    return load8(t) || a\n}\nfn main() {\n    syscall(1, 1, \"x\", 1)\n    return sum(1, 2)\n}\n";
         let m = lower_src(src).unwrap();
         for f in &m.functions {
-            assert_eq!(f.spans.len(), f.body.len(), "`{}` fonksiyonunda her komutun bir konumu olmalı", f.name);
+            assert_eq!(f.spans.len(), f.body.len(), "every instruction in `{}` must have a location", f.name);
         }
         let c = contract_ir("contract t {\n  lower(f) {\n    return meta.int(5)\n  }\n}\n", None).unwrap();
         for f in &c.module.functions {
-            assert_eq!(f.spans.len(), f.body.len(), "kontrat IR'ında da `{}` konum taşımalı", f.name);
+            assert_eq!(f.spans.len(), f.body.len(), "`{}` must carry locations in a contract IR too", f.name);
         }
     }
 
     #[test]
-    fn spans_dogru_satiri_gosterir() {
-        // 3. satırdaki `return load8(0)`: PushInt(0), Load(W8), Return — üçü de satır 3.
+    fn spans_point_at_the_right_line() {
+        // `return load8(0)` on line 3: PushInt(0), Load(W8), Return — all three on line 3.
         let src = "fn main() {\n    let x = 1\n    return load8(0)\n}\n";
         let f = &lower_src(src).unwrap().functions[0];
-        assert_eq!(f.body[2..], [Inst::PushInt(0), Inst::Load(Width::W8), Inst::Return], "beklenen IR");
+        assert_eq!(f.body[2..], [Inst::PushInt(0), Inst::Load(Width::W8), Inst::Return], "expected IR");
         for (i, s) in f.spans.iter().enumerate().skip(2) {
-            assert_eq!(s.line, 3, "{}. komut ({:?}) satır 3'ü göstermeli", i, f.body[i]);
+            assert_eq!(s.line, 3, "instruction {} ({:?}) must point at line 3", i, f.body[i]);
         }
-        assert_eq!(f.spans[0].line, 2, "`let x = 1` satır 2");
-        assert_eq!(f.spans[1].line, 2, "StoreLocal satır 2");
-        // `load8` komutu çağrının sütununu (5. değil, `load8`'in başladığı yeri) taşır.
-        assert_eq!(f.spans[3].col, 12, "Load, `load8(` çağrısının konumunu taşımalı");
+        assert_eq!(f.spans[0].line, 2, "`let x = 1` is line 2");
+        assert_eq!(f.spans[1].line, 2, "StoreLocal is line 2");
+        // The `load8` instruction carries the call's column (where `load8` starts, not column 5).
+        assert_eq!(f.spans[3].col, 12, "Load must carry the location of the `load8(` call");
     }
 }

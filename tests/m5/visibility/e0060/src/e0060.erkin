@@ -1,7 +1,7 @@
 @metal
 use a, b
 
-// `ayni` iki dosyada `pub`: E0060, iki konum: b.erkin 2:5 ve a.erkin 1:5.
+// `same` is `pub` in two files: E0060, two positions: b.erkin 2:5 and a.erkin 1:5.
 fn main() {
-    return ayni()
+    return same()
 }

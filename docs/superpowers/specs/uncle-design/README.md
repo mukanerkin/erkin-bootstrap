@@ -1,23 +1,23 @@
-# Erkin ve uncle — tasarım belgesi
+# Erkin and uncle — design document
 
-Tarih: 2026-12-11 · Durum: **kullanıcı tarafından onaylandı** (2026-12-11)
+Date: 2026-12-11 · Status: **approved by the user** (2026-12-11)
 
-> **Bu belgede iki tür cümle var.** "Kullanıcı kararı" diye işaretlenenler
-> kullanıcının söyledikleridir ve yalnız o değiştirir. "Mühendis önerisi" diye
-> işaretlenenler bu belgeyi yazanın kararıdır; gerekçesiyle birlikte yazılmıştır
-> ve itiraza açıktır.
+> **This document contains two kinds of sentences.** Those marked "user decision"
+> are what the user said, and only the user changes them. Those marked
+> "engineer's proposal" are decisions of the person who wrote this document; they
+> are written together with their rationale and are open to objection.
 
 ---
 
-## Bölüm dizini
+## Section index
 
-Belge bölümlere ayrıldı; içerik ve § numaraları onaylı tek-dosya hâliyle aynıdır.
-Bir oturum yalnız işinin gerektirdiği bölümü okur.
+The document is split into sections; the content and § numbers are the same as in
+the approved single-file version. A session reads only the section its work needs.
 
-| Dosya | Kapsam |
+| File | Scope |
 |---|---|
-| [00-genel.md](00-genel.md) | §1 Niyet · §2 Hedefler · §3 Kısıtlar |
-| [04-kontrat-modeli.md](04-kontrat-modeli.md) | §4 Kontrat modeli (yaklaşım, kancalar, parser, meta-VM, profil/config, katmanlar, hedef) |
-| [05-cekirdek-dil.md](05-cekirdek-dil.md) | §5 Çekirdek dil (yapılar, başlangıç, ulaşılamayan kod) |
-| [06-uncle.md](06-uncle.md) | §6 uncle araç zinciri · §7 Depo yapısı |
-| [08-yol-haritasi.md](08-yol-haritasi.md) | §8 Yol haritası · §9 Test stratejisi · §10 Kurucuya bırakılanlar |
+| [00-overview.md](00-overview.md) | §1 Intent · §2 Goals · §3 Constraints |
+| [04-contract-model.md](04-contract-model.md) | §4 Contract model (approach, hooks, parser, meta-VM, profile/config, layers, target) |
+| [05-core-language.md](05-core-language.md) | §5 Core language (constructs, start-up, unreachable code) |
+| [06-uncle.md](06-uncle.md) | §6 The uncle toolchain · §7 Repository layout |
+| [08-roadmap.md](08-roadmap.md) | §8 Roadmap · §9 Test strategy · §10 Left to the founder |

@@ -1,20 +1,20 @@
 @metal
 
-// `@metal` dosyası: türsüz parametre serbest. `sayac` ve `yardimci` bu dosyaya özel; aynı
-// adlar `hesap.erkin` ve giriş dosyasında da var, çakışmazlar.
+// A `@metal` file: untyped parameters are allowed. `counter` and `helper` are private to this file;
+// the same names exist in `calc.erkin` and the entry file too, and they do not clash.
 
-pub struct Nokta {
+pub struct Point {
     x: u64,
     y: u64
 }
 
-static sayac: u64 = 20
+static counter: u64 = 20
 
-fn yardimci(x) {
+fn helper(x) {
     return x + 1
 }
 
-// yardimci(20) = 21
-pub fn nokta_deger() -> u64 {
-    return yardimci(sayac)
+// helper(20) = 21
+pub fn point_value() -> u64 {
+    return helper(counter)
 }

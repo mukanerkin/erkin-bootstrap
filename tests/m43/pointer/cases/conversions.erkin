@@ -1,8 +1,8 @@
 @sys
 
-// Örtük: literal 0 → her işaretçi; `*[T; N] → *T`; her işaretçi → word.
-// `as`: işaretçi ↔ işaretçi, işaretçi ↔ tamsayı/word (@sys serbest).
-fn al(p: *u8) -> u8 {
+// Implicit: literal 0 → any pointer; `*[T; N] → *T`; any pointer → word.
+// `as`: pointer ↔ pointer, pointer ↔ integer/word (allowed in @sys).
+fn first_byte(p: *u8) -> u8 {
     return p[0]
 }
 
@@ -17,15 +17,15 @@ fn main() -> u64 {
     let pa: *[u8; 4] = &a
     let p: *u8 = pa                               // *[u8; 4] → *u8
     if p[1] != 0x22 { return 2 }
-    if al(pa) != 0x11 { return 3 }               // argümanda da örtük
-    let w: word = p                               // işaretçi → word
+    if first_byte(pa) != 0x11 { return 3 }               // implicit in an argument too
+    let w: word = p                               // pointer → word
     if load8(w + 2) != 0x33 { return 4 }
-    let q: *u32 = p as *u32                       // işaretçi ↔ işaretçi
-    if q[0] != 0x44332211 { return 5 }            // küçük sonlu
-    let n: u64 = p as u64                         // işaretçi → tamsayı
-    let r: *u8 = (n + 3) as *u8                   // tamsayı → işaretçi
+    let q: *u32 = p as *u32                       // pointer ↔ pointer
+    if q[0] != 0x44332211 { return 5 }            // little-endian
+    let n: u64 = p as u64                         // pointer → integer
+    let r: *u8 = (n + 3) as *u8                   // integer → pointer
     if r[0] != 0x44 { return 6 }
-    let s: *u16 = (w + 2) as *u16                 // word → işaretçi (@sys'te `as` ile)
+    let s: *u16 = (w + 2) as *u16                 // word → pointer (with `as` in @sys)
     if s[0] != 0x4433 { return 7 }
     return 0
 }

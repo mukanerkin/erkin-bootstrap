@@ -1,7 +1,7 @@
 @sys
 
-// 32 bitlik karıştırma: SHA-256 turuna benzer döndürme, xor ve başa saran toplama.
-// Temel projelerin en büyüğü; `types` kancasının adım sayısı bunun üstünde ölçülür.
+// 32-bit mixing: rotation, xor and wrapping addition, similar to a SHA-256 round.
+// The largest of the basic projects; the step count of the `types` hook is measured on it.
 
 fn rotr(x: u32, n: u32) -> u32 {
     return (x >> n) | (x << (32 - n))
@@ -23,8 +23,8 @@ fn maj(a: u32, b: u32, c: u32) -> u32 {
     return (a & b) ^ (a & c) ^ (b & c)
 }
 
-// İşaretli kısım: -7 / 2 = -3, -7 % 2 = -1; i8 başa sarar.
-fn isaretli() -> i64 {
+// Signed part: -7 / 2 = -3, -7 % 2 = -1; i8 wraps around.
+fn signed_part() -> i64 {
     let a: i32 = -7
     let q: i32 = a / 2
     let r: i32 = a % 2
@@ -56,8 +56,8 @@ fn main() -> u64 {
         b = a
         a = t1 + t2
     }
-    let s: i64 = isaretli()
-    // -3 + -1 + -128 = -132; 132 & 255 sınamada ayrıca denetlenir.
+    let s: i64 = signed_part()
+    // -3 + -1 + -128 = -132; 132 & 255 is checked separately in the test.
     let k: u8 = (s as u8) ^ ((a >> 24) as u8)
     return k
 }

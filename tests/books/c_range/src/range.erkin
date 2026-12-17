@@ -1,25 +1,25 @@
-// aralik — C kitabı Kısım 9 `aralik.h` + `aralik.c`'nin Erkin sürümü: taşma güvenli aralık
-// yardımcıları. C `int` → `i32` (`types` kontratı i32 işlemlerini 32 bitte sarar, karşılaştırma
-// ve bölme işaretli), `bool` → 1/0.
+// range — an Erkin port of `aralik.h` + `aralik.c` from Part 9 of the C book: overflow-safe range
+// helpers. C `int` → `i32` (the `types` contract wraps i32 operations at 32 bits; comparison and
+// division are signed), `bool` → 1/0.
 @sys
 
-// Bir değeri [alt, ust] aralığına kenetler (clamp).
-pub fn kenetle(deger: i32, alt: i32, ust: i32) -> i32 {
-    if deger < alt {
-        return alt
+// Clamps a value into the range [lo, hi].
+pub fn clamp(value: i32, lo: i32, hi: i32) -> i32 {
+    if value < lo {
+        return lo
     }
-    if deger > ust {
-        return ust
+    if value > hi {
+        return hi
     }
-    return deger
+    return value
 }
 
-// `deger`, [alt, ust] kapalı aralığında mı?
-pub fn iceride_mi(deger: i32, alt: i32, ust: i32) -> u64 {
-    return deger >= alt && deger <= ust
+// Is `value` in the closed range [lo, hi]?
+pub fn is_inside(value: i32, lo: i32, hi: i32) -> u64 {
+    return value >= lo && value <= hi
 }
 
-// İki i32'nin ortalaması, taşmadan: (a + b) / 2 taşabilir; a + (b - a) / 2 taşmaz.
-pub fn guvenli_orta(a: i32, b: i32) -> i32 {
+// The average of two i32s without overflow: (a + b) / 2 can overflow; a + (b - a) / 2 cannot.
+pub fn safe_mid(a: i32, b: i32) -> i32 {
     return a + (b - a) / 2
 }

@@ -1,9 +1,9 @@
 @metal
 
-// `p[i]`: `*T` indeksi, `a[i]` ile aynı adres. `*u16` adımı 2.
+// `p[i]`: `*T` index, the same address as `a[i]`. The `*u16` step is 2.
 fn main() {
     let a: [u16; 6]
-    let p: *u16 = &a                              // `*[u16; 6]` → `*u16` örtük
+    let p: *u16 = &a                              // `*[u16; 6]` → `*u16` implicitly
     a[4] = 0x4444
     if p[4] != 0x4444 { return 1 }
     p[2] = 0x2222

@@ -1,33 +1,33 @@
 @metal
 
-// u16 sarma: sonuçlar `& 0xFFFF` ile kanonik kalır. Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// u16 wrapping: results stay canonical through `& 0xFFFF`. Returns: 0 = all correct; n = check n failed.
 fn main() {
-    let ust: u16 = 65535
-    let alt: u16 = 0
-    let bir: u16 = 1
-    let a: u16 = ust + 1       // 65536 → & 0xFFFF = 0
+    let hi: u16 = 65535
+    let lo: u16 = 0
+    let one: u16 = 1
+    let a: u16 = hi + 1       // 65536 → & 0xFFFF = 0
     if a as u64 != 0 { return 1 }
-    let b: u16 = alt - 1       // 2^64 − 1 → & 0xFFFF = 65535
+    let b: u16 = lo - 1       // 2^64 − 1 → & 0xFFFF = 65535
     if b as u64 != 65535 { return 2 }
-    let c: u16 = ust * 2       // 131070 = 0x1FFFE → & 0xFFFF = 65534
+    let c: u16 = hi * 2       // 131070 = 0x1FFFE → & 0xFFFF = 65534
     if c as u64 != 65534 { return 3 }
-    let iki8: u16 = 256
-    let d: u16 = iki8 * iki8   // 65536 → & 0xFFFF = 0
+    let two8: u16 = 256
+    let d: u16 = two8 * two8   // 65536 → & 0xFFFF = 0
     if d as u64 != 0 { return 4 }
-    let e: u16 = -bir          // −1 → & 0xFFFF = 65535
+    let e: u16 = -one          // −1 → & 0xFFFF = 65535
     if e as u64 != 65535 { return 5 }
-    let f: u16 = -ust          // −65535 = 0x…FFFF0001 → & 0xFFFF = 1
+    let f: u16 = -hi          // −65535 = 0x…FFFF0001 → & 0xFFFF = 1
     if f as u64 != 1 { return 6 }
-    let g: u16 = ~alt          // ~0 → & 0xFFFF = 65535
+    let g: u16 = ~lo          // ~0 → & 0xFFFF = 65535
     if g as u64 != 65535 { return 7 }
-    let h: u16 = ~ust          // ~0xFFFF = 0x…FFFF0000 → & 0xFFFF = 0
+    let h: u16 = ~hi          // ~0xFFFF = 0x…FFFF0000 → & 0xFFFF = 0
     if h as u64 != 0 { return 8 }
     let k: u16 = 0x8001
     let m: u16 = k << 1        // 0x10002 → & 0xFFFF = 2
     if m as u64 != 2 { return 9 }
-    let n: u16 = bir << 15     // 0x8000 = 32768, sığar
+    let n: u16 = one << 15     // 0x8000 = 32768, fits
     if n as u64 != 32768 { return 10 }
-    let p: u16 = ust << 8      // 0xFFFF00 → & 0xFFFF = 0xFF00 = 65280
+    let p: u16 = hi << 8      // 0xFFFF00 → & 0xFFFF = 0xFF00 = 65280
     if p as u64 != 65280 { return 11 }
     return 0
 }

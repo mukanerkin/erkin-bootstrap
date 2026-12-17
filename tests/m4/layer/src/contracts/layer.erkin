@@ -1,15 +1,15 @@
 @metal
 
-// `katman()` çağrısını dosyanın katman numarasıyla değiştirir (0 @metal … 3 @script).
+// Replaces a `current_layer()` call with the file's layer number (0 @metal … 3 @script).
 contract layer {
     program(p) {
-        gez(p)
+        walk(p)
         return 0
     }
 
-    fn gez(h) {
+    fn walk(h) {
         if meta.is(h, "call") {
-            if meta.name_eq(h, "katman") {
+            if meta.name_eq(h, "current_layer") {
                 meta.replace(h, meta.int(meta.layer()))
                 return 0
             }
@@ -18,7 +18,7 @@ contract layer {
         let i = 0
         label top
         if i < n {
-            gez(meta.child(h, i))
+            walk(meta.child(h, i))
             i = i + 1
             goto top
         }

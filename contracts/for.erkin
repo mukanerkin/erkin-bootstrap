@@ -1,8 +1,8 @@
 @metal
 
-// `for i in a..b { <gövde> }` — a dahil, b hariç. `b` döngü başında bir kez
-// değerlendirilir ve üretilmiş bir değişkende tutulur. Gövdede kalan `break` bitişe,
-// `continue` sayacı artıran deyime gider (sayaç artar, koşula dönülür).
+// `for i in a..b { <body> }` — a included, b excluded. `b` is evaluated once at the start of
+// the loop and kept in a generated variable. A `break` left in the body goes to the end, a
+// `continue` to the statement that increments the counter (the counter grows, then the condition).
 contract for {
     keywords [for]
 
@@ -32,7 +32,7 @@ contract for {
         let next = meta.new_label()
         meta.bind_jumps(body, done, next)
         let b = meta.block()
-        // Aynı fonksiyonda ikinci `for i`: ad zaten bildirilmiş, atama üret.
+        // A second `for i` in the same function: the name is already declared, emit an assignment.
         if meta.declared(i) {
             meta.block_push(b, meta.assign(i, from))
         } else {

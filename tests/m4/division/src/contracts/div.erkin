@@ -1,9 +1,9 @@
 @metal
 
-// `a / b` → `udiv(a, b)`, `a % b` → `urem(a, b)`. Ağacı alttan üste gezer.
+// `a / b` → `udiv(a, b)`, `a % b` → `urem(a, b)`. Walks the tree bottom-up.
 contract div {
-    // Bağlam yığında 16 baytlık bir tamponda durur:
-    // [0] işleç → fonksiyon adı tablosu, [8] yapılan değişiklik sayısı.
+    // The context lives in a 16-byte buffer on the stack:
+    // [0] operator → function name table, [8] number of changes made.
     program(p) {
         let t[16]
         let m = meta.map()
@@ -15,7 +15,7 @@ contract div {
         return load64(t + 8)
     }
 
-    // Önce çocuklar, sonra düğümün kendisi: iç içe bölmeler de çevrilir.
+    // Children first, then the node itself: nested divisions are lowered too.
     fn walk(h, t) {
         let n = meta.child_count(h)
         let i = 0
@@ -25,7 +25,7 @@ contract div {
             i = i + 1
             goto top
         }
-        // `replace`'ten sonra `h` yeni düğümü (call) gösterir; bu yüzden her çeviri döner.
+        // After `replace`, `h` points at the new node (call); so every rewrite returns.
         if meta.is(h, "binary") {
             if meta.op_eq(h, "/") {
                 return to_call(h, t, "/")

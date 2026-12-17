@@ -1,11 +1,11 @@
 @metal
 
-// `while <koşul> { <gövde> }` — varsayılan biçim (parse yazılmaz): form = [koşul, gövde].
+// `while <cond> { <body> }` — the default form (no parse is written): form = [cond, body].
 contract while {
     keywords [while]
 
-    // top: koşulu değerlendir; sıfırsa bitişe atla; gövde; başa dön. Gövdede kalan
-    // `break` bitişe, `continue` başa gider (iç döngüler kendi deyimlerini önceden almıştır).
+    // top: evaluate the condition; if zero, jump to the end; body; back to the top. A `break` left
+    // in the body goes to the end, a `continue` to the top (inner loops have already taken theirs).
     lower(form) {
         let cond = meta.list_get(form, 0)
         let body = meta.list_get(form, 1)

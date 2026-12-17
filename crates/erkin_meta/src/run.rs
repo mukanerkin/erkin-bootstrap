@@ -1,20 +1,20 @@
-//! Meta-VM'in program kipi (B0, `target = vm`): Erkin programını makine kodu yerine
-//! yorumlar.
+//! The Meta-VM's program mode (B0, `target = vm`): interprets an Erkin program instead of
+//! machine code.
 //!
-//! Komut anlamları kontrat kipiyle ve x86-64 kod üreticisiyle aynıdır (ikili işlemler
-//! `vm::arith`'i paylaşır). Farklar:
-//! - Bellek tek doğrusal dizi değil, **ayrı bölgelerdir**: rodata (dizeler, salt okunur),
-//!   veri (`static`'ler; ilk değerler kopyalı), argümanlar (`argv` dizisi + NUL'lu dizeler),
-//!   çerçeveler ve her `mmap` için ayrı bir bölge. Her erişim tek bir canlı bölgenin içinde
-//!   kalmalıdır; değilse E0067. Dönen çerçevenin belleği, `munmap` edilen bölge geçersizleşir.
-//!   0 ve `GUARD` altı hiçbir bölgeye düşmez.
-//! - Sistem çağrıları `ProgramIo` üstünden taklit edilir (tasarım §4 tablosu); başkası E0066.
-//! - Çerçeve belleği 8 MiB'ı aşarsa E0069; adım sınırı yoktur (makine kodu gibi).
-//! - Sıfıra bölme ve `sdiv(MIN, -1)` E0068 (makine kodunda SIGFPE).
-//! - Teşhis konumu hatalı komutun `Function.spans` konumudur; fonksiyon adı iç önek gizlenmiş.
+//! Instruction semantics are the same as in contract mode and in the x86-64 code generator (binary
+//! operations share `vm::arith`). The differences:
+//! - Memory is not a single linear array but **separate regions**: rodata (strings, read-only),
+//!   data (`static`s; initial values copied), arguments (the `argv` array + NUL-terminated strings),
+//!   frames, and a separate region for every `mmap`. Every access must stay inside a single live
+//!   region; otherwise E0067. The memory of a returned frame and of a `munmap`ed region becomes invalid.
+//!   0 and addresses below `GUARD` fall into no region.
+//! - System calls are emulated through `ProgramIo` (design §4 table); any other is E0066.
+//! - If frame memory exceeds 8 MiB, E0069; there is no step limit (like machine code).
+//! - Division by zero and `sdiv(MIN, -1)` are E0068 (SIGFPE in machine code).
+//! - The diagnostic location is the faulting instruction's `Function.spans` entry; the function name has its internal prefix hidden.
 //!
-//! Çerçeve düzeni kod üreticiyle aynıdır: yerel `j` → `fp - 8(j+1)`, parametre `i` →
-//! `fp + 16 + 8(n-1-i)`; çerçeveler bölgede yukarı doğru dizilir, her biri 16'ya hizalı.
+//! The frame layout is the same as the code generator's: local `j` → `fp - 8(j+1)`, parameter `i` →
+//! `fp + 16 + 8(n-1-i)`; frames are laid out upward in their region, each aligned to 16.
 
 use crate::host::user_name;
 use crate::vm::{arith, width_bytes, ArithError, GUARD};
@@ -26,11 +26,11 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Programın dış dünyası. Dönüşler Linux gibidir: hata `-errno`.
+/// The program's outside world. Returns are like Linux: an error is `-errno`.
 pub trait ProgramIo {
     fn read(&mut self, fd: u64, buf: &mut [u8]) -> i64;
     fn write(&mut self, fd: u64, data: &[u8]) -> i64;
-    /// Bayraklar VM'de önceden denetlenir.
+    /// Flags are checked beforehand in the VM.
     fn open(&mut self, path: &[u8], flags: u64, mode: u64) -> i64;
     fn close(&mut self, fd: u64) -> i64;
     fn lseek(&mut self, fd: u64, off: i64, whence: u64) -> i64;
@@ -52,20 +52,20 @@ const O_APPEND: u64 = 0x400;
 const PROT_RW: u64 = 3;
 const MAP_PRIVATE_ANON: u64 = 0x22;
 
-// ---- Bölge adresleri (tasarım §6: kurucuya bırakıldı) ----
-// Bölgeler birbirinden çok uzaktır: bir bölgenin sonundan taşan adres komşu bölgeye düşmez.
+// ---- Region addresses (design §6: left to the implementer) ----
+// Regions are very far apart: an address that overflows the end of one region does not land in a neighbour.
 const RODATA_BASE: u64 = 0x1000;
 const DATA_BASE: u64 = 1 << 32;
 const ARGS_BASE: u64 = 1 << 36;
 const STACK_BASE: u64 = 1 << 40;
 const MMAP_BASE: u64 = 1 << 44;
-/// Çerçeve belleği sınırı: makine kodundaki varsayılan 8 MiB yığın.
+/// Frame memory limit: the default 8 MiB stack of machine code.
 const STACK_LIMIT: usize = 8 << 20;
-/// Bütün `mmap` bölgelerinin toplam sınırı; aşılırsa `-ENOMEM` (makine belleğini korur).
+/// The total limit of all `mmap` regions; exceeding it gives `-ENOMEM` (protects the machine's memory).
 const MMAP_LIMIT: u64 = 1 << 30;
 const PAGE: u64 = 4096;
 
-/// Geçersiz erişim: yazma mı, kaç bayt, hangi adres.
+/// An invalid access: whether it is a write, how many bytes, which address.
 struct Fault {
     write: bool,
     len: u64,
@@ -85,16 +85,16 @@ struct Mem {
     rodata: Vec<u8>,
     data: Vec<u8>,
     args: Vec<u8>,
-    /// Canlı çerçeveler; dönüşte kısaltılır.
+    /// Live frames; truncated on return.
     stack: Vec<u8>,
-    /// Başlangıç adresi → bölge.
+    /// Start address → region.
     maps: BTreeMap<u64, Vec<u8>>,
     next_map: u64,
     mapped: u64,
 }
 
 impl Mem {
-    /// `addr`'yi içeren bölge ve onun başlangıç adresi.
+    /// The region containing `addr` and its start address.
     fn area(&self, addr: u64) -> Option<(Area, u64, usize)> {
         let in_ = |base: u64, len: usize| addr >= base && addr - base < len as u64;
         if in_(STACK_BASE, self.stack.len()) {
@@ -123,7 +123,7 @@ impl Mem {
         }
     }
 
-    /// Yazılabilir bölgenin baytları; rodata yazılamaz.
+    /// The bytes of a writable region; rodata cannot be written.
     fn bytes_mut(&mut self, a: Area) -> Option<&mut [u8]> {
         match a {
             Area::Rodata => None,
@@ -134,7 +134,7 @@ impl Mem {
         }
     }
 
-    /// `[addr, addr+len)` tek bir bölgedeyse bölge ve bölge içi ofset.
+    /// If `[addr, addr+len)` is inside a single region, that region and the offset within it.
     fn locate(&self, addr: u64, len: u64) -> Option<(Area, usize)> {
         let (a, base, n) = self.area(addr)?;
         let off = addr - base;
@@ -172,7 +172,7 @@ impl Mem {
         Ok(())
     }
 
-    /// `addr`'den başlayan yazılabilir bölgede kalan bayt sayısı (yoksa 0).
+    /// The number of bytes left in the writable region starting at `addr` (0 if none).
     fn writable_room(&self, addr: u64) -> u64 {
         match self.area(addr) {
             Some((Area::Rodata, ..)) | None => 0,
@@ -180,7 +180,7 @@ impl Mem {
         }
     }
 
-    /// NUL ile biten dize (NUL hariç); bölge sonuna kadar NUL yoksa ilk geçersiz bayt hatadır.
+    /// A NUL-terminated string (without the NUL); if there is no NUL before the region ends, the first invalid byte is the error.
     fn cstr(&self, addr: u64) -> Result<Vec<u8>, Fault> {
         let Some((a, base, n)) = self.area(addr) else {
             return Err(Fault { write: false, len: 1, addr });
@@ -201,23 +201,23 @@ struct Frame {
     func: FuncId,
     pc: usize,
     fp: u64,
-    /// Çerçeve açılmadan önceki çerçeve belleği boyu; dönüşte buraya kısaltılır.
+    /// The frame memory size before the frame was opened; truncated back to it on return.
     base: usize,
 }
 
-/// Sistem çağrısının sonucu.
+/// The result of a system call.
 enum Flow {
     Value(u64),
     Exit(i32),
 }
 
-/// Modülü program kipinde koşturur. `Ok(çıkış kodu, 0..=255)` ya da VM teşhisi (E0065–E0069,
-/// konumlu). `args[0]` program adıdır (`argv(0)`).
+/// Runs the module in program mode. `Ok(exit code, 0..=255)` or a VM diagnostic (E0065–E0069,
+/// located). `args[0]` is the program name (`argv(0)`).
 pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) -> Result<i32, Diagnostic> {
     let funcs: &[Function] = &module.functions;
     let loc = |f: FuncId, idx: usize| -> (&str, Option<Span>) { (user_name(&funcs[f].name), funcs[f].spans.get(idx).copied()) };
 
-    // Yükleme: `raw` hiç çalışmasa da reddedilir (E0065); `meta` lower'da üretilmez.
+    // Loading: `raw` is rejected even if it never runs (E0065); `meta` is never produced by lower.
     for (fi, f) in funcs.iter().enumerate() {
         for (idx, i) in f.body.iter().enumerate() {
             match i {
@@ -225,13 +225,13 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
                     let (name, span) = loc(fi, idx);
                     return Err(diag::vm_raw(name, span));
                 }
-                Inst::Meta { .. } => panic!("iç hata: program kodunda `meta` komutu (`{}`); lower bunu üretmez", f.name),
+                Inst::Meta { .. } => panic!("internal error: a `meta` instruction in program code (`{}`); lower never produces it", f.name),
                 _ => {}
             }
         }
     }
 
-    // Rodata: her dize NUL ile biter (kod üretici gibi).
+    // Rodata: every string ends with NUL (like the code generator).
     let mut rodata = Vec::new();
     let mut str_addrs = Vec::new();
     for s in &module.strings {
@@ -239,7 +239,7 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
         rodata.extend_from_slice(s);
         rodata.push(0);
     }
-    // Veri: static'ler 8'e yuvarlanmış boyutla art arda; ilk değerler başa kopyalı.
+    // Data: statics one after another with sizes rounded up to 8; initial values copied to the start.
     let mut data = Vec::new();
     let mut static_addrs = Vec::new();
     for st in &module.statics {
@@ -250,7 +250,7 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
             data[at..at + init.len()].copy_from_slice(init);
         }
     }
-    // Argümanlar: `argv` dizisi (argc + 1 gösterici, sonuncusu 0) ve ardından NUL'lu dizeler.
+    // Arguments: the `argv` array (argc + 1 pointers, the last one 0) followed by NUL-terminated strings.
     let table = 8 * (args.len() + 1);
     let mut argmem = vec![0u8; table];
     for (i, a) in args.iter().enumerate() {
@@ -274,15 +274,15 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
         })
         .collect();
     let mut mem = Mem { rodata, data, args: argmem, stack: Vec::new(), maps: BTreeMap::new(), next_map: MMAP_BASE, mapped: 0 };
-    debug_assert!(GUARD <= RODATA_BASE, "bölgeler GUARD'ın üstünde başlamalı");
+    debug_assert!(GUARD <= RODATA_BASE, "regions must start above GUARD");
 
     let mut stack: Vec<u64> = Vec::new();
     let mut frames: Vec<Frame> = Vec::new();
-    // Çerçeve açar: yerel + 16 bayt (kaydedilmiş rbp/dönüş yeri) + parametreler.
-    // `Err(())`: çerçeve belleği 8 MiB'ı aşar.
+    // Opens a frame: locals + 16 bytes (saved rbp/return address) + parameters.
+    // `Err(())`: frame memory exceeds 8 MiB.
     let enter = |mem: &mut Mem, frames: &mut Vec<Frame>, f: FuncId, args: &[u64]| -> Result<(), ()> {
-        let def = funcs.get(f).unwrap_or_else(|| panic!("iç hata: tanımsız fonksiyon {f}"));
-        assert_eq!(args.len(), def.params as usize, "iç hata: `{}` argüman sayısı", def.name);
+        let def = funcs.get(f).unwrap_or_else(|| panic!("internal error: undefined function {f}"));
+        assert_eq!(args.len(), def.params as usize, "internal error: argument count of `{}`", def.name);
         let base = mem.stack.len();
         let start = align(base, 16);
         let (locals, params) = (def.locals as usize, def.params as usize);
@@ -302,13 +302,13 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
     if enter(&mut mem, &mut frames, module.main, &[]).is_err() {
         return Err(diag::vm_stack_overflow(user_name(&funcs[module.main].name), user_name(&funcs[module.main].name), None));
     }
-    let pop = |stack: &mut Vec<u64>| stack.pop().expect("iç hata: değer yığını boş (bozuk IR)");
+    let pop = |stack: &mut Vec<u64>| stack.pop().expect("internal error: the value stack is empty (broken IR)");
 
     loop {
-        let fr = frames.last_mut().expect("çerçeve yığını boş olamaz");
+        let fr = frames.last_mut().expect("the frame stack cannot be empty");
         let (fid, idx) = (fr.func, fr.pc);
         let def = &funcs[fid];
-        // Gövde Return ile bitmediyse kod üreticideki güvenlik ağı: 0 döndür.
+        // If the body did not end with Return, the code generator's safety net: return 0.
         let implicit = idx >= def.body.len();
         let inst = if implicit { &Inst::Return } else { &def.body[idx] };
         fr.pc += 1;
@@ -337,7 +337,7 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
             Inst::AddrStatic(s) => stack.push(static_addrs[*s]),
             Inst::Call { func, args } => {
                 let n = *args as usize;
-                assert!(stack.len() >= n, "iç hata: değer yığını boş (bozuk IR)");
+                assert!(stack.len() >= n, "internal error: the value stack is empty (broken IR)");
                 let call_args = stack.split_off(stack.len() - n);
                 if enter(&mut mem, &mut frames, *func, &call_args).is_err() {
                     let (name, span) = loc(fid, idx);
@@ -350,10 +350,10 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
             }
             Inst::Return => {
                 let v = if implicit { 0 } else { pop(&mut stack) };
-                let fr = frames.pop().expect("çerçeve var");
+                let fr = frames.pop().expect("a frame exists");
                 mem.stack.truncate(fr.base);
                 if frames.is_empty() {
-                    // `_start`: `exit(main())`; çekirdek düşük 8 biti alır.
+                    // `_start`: `exit(main())`; the kernel takes the low 8 bits.
                     return Ok((v & 0xff) as i32);
                 }
                 stack.push(v);
@@ -397,12 +397,12 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
                 };
                 if take {
                     let to = labels[fid].get(*l as usize).copied().flatten();
-                    frames.last_mut().expect("çerçeve var").pc = to.unwrap_or_else(|| panic!("iç hata: tanımsız etiket {l} (bozuk IR)"));
+                    frames.last_mut().expect("a frame exists").pc = to.unwrap_or_else(|| panic!("internal error: undefined label {l} (broken IR)"));
                 }
             }
             Inst::Argc => stack.push(args.len() as u64),
             Inst::Argv => {
-                // `[rsp + 8 + 8i]`: argv dizisi argc + 1 öğedir; ötesi geçersiz okuma.
+                // `[rsp + 8 + 8i]`: the argv array has argc + 1 entries; beyond it is an invalid read.
                 let i = pop(&mut stack);
                 let addr = ARGS_BASE.wrapping_add(i.wrapping_mul(8));
                 if i > args.len() as u64 {
@@ -412,10 +412,10 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
             }
             Inst::Syscall { args: k } => {
                 let k = *k as usize;
-                assert!(stack.len() > k, "iç hata: değer yığını boş (bozuk IR)");
+                assert!(stack.len() > k, "internal error: the value stack is empty (broken IR)");
                 let vals = stack.split_off(stack.len() - k);
                 let nr = pop(&mut stack);
-                // Verilmeyen argüman yazmacı VM'de 0'dır.
+                // An argument register that was not given is 0 in the VM.
                 let mut a = [0u64; 6];
                 a[..k].copy_from_slice(&vals);
                 let (name, span) = loc(fid, idx);
@@ -424,12 +424,12 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
                     Flow::Exit(code) => return Ok(code),
                 }
             }
-            Inst::Raw(_) | Inst::Meta { .. } => unreachable!("yükleme bu komutları reddeder"),
+            Inst::Raw(_) | Inst::Meta { .. } => unreachable!("loading rejects these instructions"),
         }
     }
 }
 
-/// Tasarım §4 tablosundaki sistem çağrıları.
+/// The system calls in the design §4 table.
 fn syscall(mem: &mut Mem, io: &mut dyn ProgramIo, nr: u64, a: [u64; 6], func: &str, span: Option<Span>) -> Result<Flow, Diagnostic> {
     let fault = |f: Fault| diag::vm_bad_access(f.write, f.len, f.addr, func, span);
     let v = |r: i64| Ok(Flow::Value(r as u64));
@@ -439,8 +439,8 @@ fn syscall(mem: &mut Mem, io: &mut dyn ProgramIo, nr: u64, a: [u64; 6], func: &s
             if n == 0 {
                 return v(io.read(fd, &mut []));
             }
-            // Yalnız gerçekten aktarılan baytlar denetlenir (Linux da girdi kadar yazar);
-            // tampona sığmayan bir bayt fazlası istenir ki taşma görülsün.
+            // Only the bytes actually transferred are checked (Linux too writes only as much as the input);
+            // one byte more than fits in the buffer is requested so that an overflow is seen.
             let room = mem.writable_room(buf);
             if room == 0 {
                 return Err(fault(Fault { write: true, len: n, addr: buf }));
@@ -469,7 +469,7 @@ fn syscall(mem: &mut Mem, io: &mut dyn ProgramIo, nr: u64, a: [u64; 6], func: &s
         8 => v(io.lseek(a[0], a[1] as i64, a[2])),
         9 => {
             let (len, prot, flags, fd, off) = (a[1], a[2], a[3], a[4], a[5]);
-            // Adres ipucu (a[0]) `MAP_FIXED` olmadan bağlayıcı değildir; yok sayılır.
+            // The address hint (a[0]) is not binding without `MAP_FIXED`; it is ignored.
             if prot != PROT_RW || flags != MAP_PRIVATE_ANON || fd != u64::MAX || off != 0 {
                 return Err(diag::vm_mmap_form(prot, flags, fd, off, func, span));
             }
@@ -484,7 +484,7 @@ fn syscall(mem: &mut Mem, io: &mut dyn ProgramIo, nr: u64, a: [u64; 6], func: &s
                 return v(-ENOMEM);
             }
             let addr = mem.next_map;
-            // Bölgeler arasında bir sayfa boşluk: taşan adres komşu bölgeye düşmez.
+            // A one-page gap between regions: an overflowing address does not land in a neighbour.
             mem.next_map += size + PAGE;
             mem.mapped += size;
             mem.maps.insert(addr, vec![0u8; size as usize]);
@@ -498,7 +498,7 @@ fn syscall(mem: &mut Mem, io: &mut dyn ProgramIo, nr: u64, a: [u64; 6], func: &s
             let Some(end) = len.checked_add(PAGE - 1).and_then(|x| addr.checked_add(x / PAGE * PAGE)) else {
                 return v(-EINVAL);
             };
-            // Linux'ta eşlenmemiş aralığı kaldırmak hata değildir (0 döner).
+            // On Linux unmapping an unmapped range is not an error (returns 0).
             let hit: Vec<(u64, u64)> =
                 mem.maps.iter().filter(|(&s, r)| s < end && s + r.len() as u64 > addr).map(|(&s, r)| (s, r.len() as u64)).collect();
             if hit.iter().any(|&(s, n)| s < addr || s + n > end) {
@@ -533,15 +533,15 @@ fn syscall(mem: &mut Mem, io: &mut dyn ProgramIo, nr: u64, a: [u64; 6], func: &s
     }
 }
 
-/// Gerçek G/Ç (std ile): stdin/stdout/stderr, dosyalar (fd 3'ten), saat, `/dev/urandom`.
+/// Real I/O (through std): stdin/stdout/stderr, files (from fd 3), the clock, `/dev/urandom`.
 pub struct RealIo {
-    /// `Some`: stdin bu baytlardır (testte `girdi`); `None`: gerçek stdin.
+    /// `Some`: stdin is these bytes (the `stdin` header in tests); `None`: the real stdin.
     stdin: Option<Vec<u8>>,
     stdin_pos: usize,
-    /// `Some`: stdout belleğe birikir.
+    /// `Some`: stdout accumulates in memory.
     captured: Option<Vec<u8>>,
     files: HashMap<u64, File>,
-    /// Kapatılmış 0/1/2.
+    /// Closed 0/1/2.
     closed_std: [bool; 3],
     start: Instant,
 }
@@ -552,7 +552,7 @@ fn errno(e: std::io::Error) -> i64 {
 }
 
 impl RealIo {
-    /// `stdin` `None`: gerçek stdin; `capture_stdout`: stdout belleğe (`take_stdout`).
+    /// `stdin` `None`: the real stdin; `capture_stdout`: stdout to memory (`take_stdout`).
     pub fn new(stdin: Option<Vec<u8>>, capture_stdout: bool) -> RealIo {
         RealIo {
             stdin,
@@ -564,7 +564,7 @@ impl RealIo {
         }
     }
 
-    /// Capture kipinde biriken stdout (alınınca boşalır).
+    /// The stdout accumulated in capture mode (emptied when taken).
     pub fn take_stdout(&mut self) -> Vec<u8> {
         self.captured.as_mut().map(std::mem::take).unwrap_or_default()
     }
@@ -622,11 +622,11 @@ impl ProgramIo for RealIo {
             2 => o.read(true).write(true),
             _ => return -EINVAL,
         };
-        // O_CREAT/O_TRUNC/O_APPEND çekirdeğe olduğu gibi geçer (VM bayrakları önceden denetledi).
+        // O_CREAT/O_TRUNC/O_APPEND pass to the kernel as they are (the VM checked the flags beforehand).
         o.custom_flags((flags & (O_CREAT | O_TRUNC | O_APPEND)) as i32).mode(mode as u32);
         match o.open(std::ffi::OsStr::from_bytes(path)) {
             Ok(f) => {
-                let fd = (3..).find(|n| !self.files.contains_key(n)).expect("boş fd var");
+                let fd = (3..).find(|n| !self.files.contains_key(n)).expect("a free fd exists");
                 self.files.insert(fd, f);
                 fd as i64
             }
@@ -662,7 +662,7 @@ impl ProgramIo for RealIo {
         let d = match clock {
             // CLOCK_REALTIME
             0 => SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default(),
-            // CLOCK_MONOTONIC: başlangıcı keyfi; yalnız artması gerekir.
+            // CLOCK_MONOTONIC: its start is arbitrary; it only has to increase.
             1 => self.start.elapsed(),
             _ => return None,
         };
@@ -685,20 +685,20 @@ mod tests {
     use erkin_syntax::parser::parse;
     use std::collections::HashMap;
 
-    /// Bellekte G/Ç: stdin, stdout/stderr ve adla bulunan dosyalar.
+    /// In-memory I/O: stdin, stdout/stderr and files found by name.
     #[derive(Default)]
-    struct SahteIo {
+    struct FakeIo {
         stdin: Vec<u8>,
         stdin_pos: usize,
         stdout: Vec<u8>,
         stderr: Vec<u8>,
         files: HashMap<Vec<u8>, Vec<u8>>,
-        /// fd → (yol, konum)
+        /// fd → (path, position)
         open: HashMap<u64, (Vec<u8>, usize)>,
         opened_flags: Vec<u64>,
     }
 
-    impl ProgramIo for SahteIo {
+    impl ProgramIo for FakeIo {
         fn read(&mut self, fd: u64, buf: &mut [u8]) -> i64 {
             if fd == 0 {
                 let n = buf.len().min(self.stdin.len() - self.stdin_pos);
@@ -770,65 +770,65 @@ mod tests {
         }
     }
 
-    fn modul(src: &str) -> Module {
+    fn module_of(src: &str) -> Module {
         lower(&parse(src).unwrap(), &Config::default()).unwrap()
     }
 
-    fn kos_io(src: &str, args: &[&str], io: &mut SahteIo) -> Result<i32, Diagnostic> {
+    fn run_io(src: &str, args: &[&str], io: &mut FakeIo) -> Result<i32, Diagnostic> {
         let args: Vec<Vec<u8>> = args.iter().map(|a| a.as_bytes().to_vec()).collect();
-        run_program(&modul(src), &args, io)
+        run_program(&module_of(src), &args, io)
     }
 
-    fn kos(src: &str) -> Result<i32, Diagnostic> {
-        kos_io(src, &["p"], &mut SahteIo::default())
+    fn run(src: &str) -> Result<i32, Diagnostic> {
+        run_io(src, &["p"], &mut FakeIo::default())
     }
 
-    fn hata(src: &str) -> Diagnostic {
-        kos(src).expect_err("teşhis bekleniyordu")
-    }
-
-    #[test]
-    fn vm_merhaba_stdout() {
-        let mut io = SahteIo::default();
-        let r = kos_io("fn main() {\n    syscall(1, 1, \"merhaba\\n\", 8)\n    return 0\n}\n", &["p"], &mut io);
-        assert_eq!(r, Ok(0), "çıkış 0 olmalı");
-        assert_eq!(io.stdout, b"merhaba\n", "stdout `merhaba\\n` olmalı");
-        assert!(io.stderr.is_empty(), "stderr boş kalmalı");
+    fn err_of(src: &str) -> Diagnostic {
+        run(src).expect_err("a diagnostic was expected")
     }
 
     #[test]
-    fn vm_cikis_kodu_ve_exit() {
-        assert_eq!(kos("fn main() { return 7 }"), Ok(7), "main'in dönüşü çıkış kodudur");
-        let mut io = SahteIo::default();
-        let r = kos_io("fn main() {\n    syscall(60, 3)\n    syscall(1, 1, \"x\", 1)\n    return 9\n}\n", &["p"], &mut io);
-        assert_eq!(r, Ok(3), "exit(3) programı bitirir");
-        assert!(io.stdout.is_empty(), "exit'ten sonra hiçbir şey koşmamalı");
-        assert_eq!(kos("fn main() { syscall(231, 5)\n return 1 }"), Ok(5), "exit_group da bitirir");
-        assert_eq!(kos("fn main() { return 300 }"), Ok(44), "çıkış kodu düşük 8 bit: 300 & 0xff = 44");
-        assert_eq!(kos("fn main() { syscall(60, 256 + 2)\n return 0 }"), Ok(2), "exit kodu da düşük 8 bit");
-        assert_eq!(kos("fn main() { return 0 - 1 }"), Ok(255), "-1 → 255");
+    fn vm_hello_stdout() {
+        let mut io = FakeIo::default();
+        let r = run_io("fn main() {\n    syscall(1, 1, \"goodbye\\n\", 8)\n    return 0\n}\n", &["p"], &mut io);
+        assert_eq!(r, Ok(0), "the exit code must be 0");
+        assert_eq!(io.stdout, b"goodbye\n", "stdout must be `goodbye\\n`");
+        assert!(io.stderr.is_empty(), "stderr must stay empty");
+    }
+
+    #[test]
+    fn vm_exit_code_and_exit() {
+        assert_eq!(run("fn main() { return 7 }"), Ok(7), "main's return value is the exit code");
+        let mut io = FakeIo::default();
+        let r = run_io("fn main() {\n    syscall(60, 3)\n    syscall(1, 1, \"x\", 1)\n    return 9\n}\n", &["p"], &mut io);
+        assert_eq!(r, Ok(3), "exit(3) ends the program");
+        assert!(io.stdout.is_empty(), "nothing must run after exit");
+        assert_eq!(run("fn main() { syscall(231, 5)\n return 1 }"), Ok(5), "exit_group ends it too");
+        assert_eq!(run("fn main() { return 300 }"), Ok(44), "the exit code is the low 8 bits: 300 & 0xff = 44");
+        assert_eq!(run("fn main() { syscall(60, 256 + 2)\n return 0 }"), Ok(2), "the exit code is the low 8 bits too");
+        assert_eq!(run("fn main() { return 0 - 1 }"), Ok(255), "-1 → 255");
     }
 
     #[test]
     fn vm_argv() {
         let src = "fn main() {\n    if argc() != 2 {\n        return 1\n    }\n    if load8(argv(0)) != 112 {\n        return 2\n    }\n    if load8(argv(1) + 3) != 0 {\n        return 3\n    }\n    if argv(2) != 0 {\n        return 4\n    }\n    return load8(argv(1) + 2)\n}\n";
-        assert_eq!(kos_io(src, &["p", "abc"], &mut SahteIo::default()), Ok(99), "argv(1)[2] = 'c' = 99; dizeler NUL'lu; argv(argc) = 0");
-        assert_eq!(kos_io("fn main() { return argc() }", &["p", "a", "b"], &mut SahteIo::default()), Ok(3), "argc program adını sayar");
-        let e = kos_io("fn main() {\n    return argv(5)\n}\n", &["p"], &mut SahteIo::default()).unwrap_err();
-        assert_eq!(e.code, "E0067", "argv dizisinin dışı geçersiz okuma: {}", e.message);
+        assert_eq!(run_io(src, &["p", "abc"], &mut FakeIo::default()), Ok(99), "argv(1)[2] = 'c' = 99; strings are NUL-terminated; argv(argc) = 0");
+        assert_eq!(run_io("fn main() { return argc() }", &["p", "a", "b"], &mut FakeIo::default()), Ok(3), "argc counts the program name");
+        let e = run_io("fn main() {\n    return argv(5)\n}\n", &["p"], &mut FakeIo::default()).unwrap_err();
+        assert_eq!(e.code, "E0067", "beyond the argv array is an invalid read: {}", e.message);
     }
 
     #[test]
-    fn vm_ilk_degerli_static() {
+    fn vm_static_with_initial_value() {
         let src = "static t[4] = [5, 6, 7, 8]\nstatic z[16]\nfn main() {\n    if load64(z + 8) != 0 {\n        return 1\n    }\n    store8(z, 9)\n    return load8(t + 3) + load8(z)\n}\n";
-        assert_eq!(kos(src), Ok(17), "ilk değer kopyalı (8), ilk değersiz static sıfır ve yazılabilir (9)");
+        assert_eq!(run(src), Ok(17), "the initial value is copied (8), a static without one is zero and writable (9)");
     }
 
     #[test]
-    fn vm_aritmetik_makine_koduyla_ayni() {
-        // Beklenenler spec'teki anlamlardan: işaretsiz karşılaştırma, kaydırma 64'e göre maskeli,
-        // `sar` işaretli, `sdiv` sıfıra doğru keser, `load` sıfırla genişletir, `&&`/`||` kısa devre.
-        let durumlar = [
+    fn vm_arithmetic_matches_machine_code() {
+        // Expected values come from the semantics in the spec: unsigned comparison, shifts masked by 64,
+        // `sar` is signed, `sdiv` truncates toward zero, `load` zero-extends, `&&`/`||` short-circuit.
+        let cases = [
             ("fn main() { return 0 - 1 > 5 }", 1),
             ("fn main() { return slt(0 - 1, 5) }", 1),
             ("fn main() { return 1 << 65 }", 2),
@@ -842,194 +842,194 @@ mod tests {
             ("fn main() { return -(5) + 8 }", 3),
             ("fn main() { return ~0 == 0 - 1 }", 1),
         ];
-        for (src, beklenen) in durumlar {
-            assert_eq!(kos(src), Ok(beklenen), "{src}");
+        for (src, expected) in cases {
+            assert_eq!(run(src), Ok(expected), "{src}");
         }
     }
 
     #[test]
-    fn vm_cagri_ve_yereller() {
-        let src = "fn topla(a, b, c) {\n    let t = a * 100 + b * 10 + c\n    return t\n}\nfn artir(p) {\n    store64(p, load64(p) + 1)\n    return 0\n}\nfn main() {\n    let x = 4\n    artir(&x)\n    if topla(1, 2, 3) != 123 {\n        return 1\n    }\n    return x\n}\n";
-        assert_eq!(kos(src), Ok(5), "parametre sırası ve yerel adresi doğru olmalı");
+    fn vm_calls_and_locals() {
+        let src = "fn sum(a, b, c) {\n    let t = a * 100 + b * 10 + c\n    return t\n}\nfn bump(p) {\n    store64(p, load64(p) + 1)\n    return 0\n}\nfn main() {\n    let x = 4\n    bump(&x)\n    if sum(1, 2, 3) != 123 {\n        return 1\n    }\n    return x\n}\n";
+        assert_eq!(run(src), Ok(5), "parameter order and local addresses must be right");
     }
 
     #[test]
-    fn vm_sinir_disi_okuma_e0067() {
-        let src = "fn oku() {\n    let x = 1\n    return load64(16 + 72057594037927936)\n}\nfn main() {\n    return oku()\n}\n";
-        let e = hata(src);
+    fn vm_out_of_bounds_read_e0067() {
+        let src = "fn peek() {\n    let x = 1\n    return load64(16 + 72057594037927936)\n}\nfn main() {\n    return peek()\n}\n";
+        let e = err_of(src);
         assert_eq!(e.code, "E0067", "{}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(3), "konum hatalı `load64` satırı olmalı");
-        assert!(e.message.contains("8 bayt okuma"), "genişlik ve yön mesajda: {}", e.message);
-        assert!(e.message.contains("0x100000000000010"), "adres mesajda: {}", e.message);
-        assert!(e.message.contains("(`oku` fonksiyonunda)"), "fonksiyon adı mesajda: {}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(3), "the location must be the faulting `load64` line");
+        assert!(e.message.contains("8-byte read"), "width and direction in the message: {}", e.message);
+        assert!(e.message.contains("0x100000000000010"), "address in the message: {}", e.message);
+        assert!(e.message.contains("(in function `peek`)"), "function name in the message: {}", e.message);
         for src in ["fn main() { return load8(0) }", "fn main() { return load8(15) }"] {
-            assert_eq!(hata(src).code, "E0067", "0 ve GUARD altı her zaman geçersiz: {src}");
+            assert_eq!(err_of(src).code, "E0067", "0 and below GUARD are always invalid: {src}");
         }
     }
 
     #[test]
-    fn vm_dize_yazma_e0067() {
-        // Dizeler rodata'dadır (makine kodunda `R`); yazma geçersiz.
-        let e = hata("fn main() {\n    let s = \"abc\"\n    store8(s, 65)\n    return 0\n}\n");
+    fn vm_string_write_e0067() {
+        // Strings are in rodata (`R` in machine code); writing is invalid.
+        let e = err_of("fn main() {\n    let s = \"abc\"\n    store8(s, 65)\n    return 0\n}\n");
         assert_eq!(e.code, "E0067", "{}", e.message);
-        assert!(e.message.contains("1 bayt yazma"), "{}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(3), "store satırı");
-        assert_eq!(kos("fn main() {\n    let s = \"abc\"\n    return load8(s + 3)\n}\n"), Ok(0), "dize sonundaki NUL okunur");
+        assert!(e.message.contains("1-byte write"), "{}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(3), "the store line");
+        assert_eq!(run("fn main() {\n    let s = \"abc\"\n    return load8(s + 3)\n}\n"), Ok(0), "the NUL at the end of a string is readable");
     }
 
     #[test]
-    fn vm_donen_cerceve_gecersiz() {
-        let src = "fn adres() {\n    let x = 5\n    return &x\n}\nfn main() {\n    let p = adres()\n    return load64(p)\n}\n";
-        let e = hata(src);
-        assert_eq!(e.code, "E0067", "dönen çerçeveden okuma: {}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(7), "okuma satırı");
+    fn vm_returned_frame_invalid() {
+        let src = "fn escape() {\n    let x = 5\n    return &x\n}\nfn main() {\n    let p = escape()\n    return load64(p)\n}\n";
+        let e = err_of(src);
+        assert_eq!(e.code, "E0067", "a read from a returned frame: {}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(7), "the read line");
         assert!(e.message.contains("`main`"), "{}", e.message);
     }
 
     #[test]
-    fn vm_sifira_bolme_e0068() {
-        let e = hata("fn bol(a) {\n    let z = 0\n    return udiv(a, z)\n}\nfn main() { return bol(1) }\n");
+    fn vm_division_by_zero_e0068() {
+        let e = err_of("fn divide(a) {\n    let z = 0\n    return udiv(a, z)\n}\nfn main() { return divide(1) }\n");
         assert_eq!(e.code, "E0068", "{}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(3), "bölme satırı");
-        assert!(e.message.contains("`bol`"), "{}", e.message);
-        let e = hata("fn main() {\n    return sdiv(1 << 63, 0 - 1)\n}\n");
-        assert_eq!(e.code, "E0068", "sdiv(MIN, -1) taşması: {}", e.message);
-        assert_eq!(hata("fn main() { return srem(5, 0) }").code, "E0068", "kalan da sıfıra bölmedir");
+        assert_eq!(e.span.map(|s| s.line), Some(3), "the division line");
+        assert!(e.message.contains("`divide`"), "{}", e.message);
+        let e = err_of("fn main() {\n    return sdiv(1 << 63, 0 - 1)\n}\n");
+        assert_eq!(e.code, "E0068", "sdiv(MIN, -1) overflow: {}", e.message);
+        assert_eq!(err_of("fn main() { return srem(5, 0) }").code, "E0068", "remainder is a division by zero too");
     }
 
     #[test]
-    fn vm_yigin_tasti_e0069() {
-        let e = hata("fn f(n) {\n    return f(n + 1)\n}\nfn main() {\n    return f(0)\n}\n");
+    fn vm_stack_overflow_e0069() {
+        let e = err_of("fn f(n) {\n    return f(n + 1)\n}\nfn main() {\n    return f(0)\n}\n");
         assert_eq!(e.code, "E0069", "{}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(2), "taşan çağrının satırı");
-        assert!(e.message.contains("`f` fonksiyonunda"), "{}", e.message);
-        // Derin ama sınırlı özyineleme (10000 çerçeve ≈ 320 KiB) taşmaz.
+        assert_eq!(e.span.map(|s| s.line), Some(2), "the line of the overflowing call");
+        assert!(e.message.contains("in function `f`"), "{}", e.message);
+        // Deep but bounded recursion (10000 frames ≈ 320 KiB) does not overflow.
         let src = "fn f(n) {\n    if n == 0 {\n        return 0\n    }\n    return f(n - 1) + 1\n}\nfn main() {\n    return f(10000) == 10000\n}\n";
-        assert_eq!(kos(src), Ok(1), "8 MiB altında özyineleme serbest");
+        assert_eq!(run(src), Ok(1), "recursion under 8 MiB is free");
     }
 
     #[test]
-    fn vm_buyuk_yerel_tampon_e0069() {
-        // 9 MiB'lık tek tampon çerçeveyi 8 MiB'ın üstüne çıkarır.
-        let e = hata("fn buyuk() {\n    let b[9437184]\n    return 0\n}\nfn main() {\n    return buyuk()\n}\n");
+    fn vm_large_local_buffer_e0069() {
+        // A single 9 MiB buffer takes the frame above 8 MiB.
+        let e = err_of("fn big() {\n    let b[9437184]\n    return 0\n}\nfn main() {\n    return big()\n}\n");
         assert_eq!(e.code, "E0069", "{}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(6), "çağrı satırı");
-        assert!(e.message.contains("`buyuk`") && e.message.contains("`main` fonksiyonunda"), "{}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(6), "the call line");
+        assert!(e.message.contains("`big`") && e.message.contains("in function `main`"), "{}", e.message);
     }
 
     #[test]
-    fn vm_raw_e0065_yuklemede() {
-        let mut io = SahteIo::default();
-        let src = "fn kullanilmaz() {\n    raw [0x90] clobbers []\n    return 0\n}\nfn main() {\n    syscall(1, 1, \"x\", 1)\n    return 0\n}\n";
-        let e = kos_io(src, &["p"], &mut io).unwrap_err();
+    fn vm_raw_e0065_at_load() {
+        let mut io = FakeIo::default();
+        let src = "fn unused() {\n    raw [0x90] clobbers []\n    return 0\n}\nfn main() {\n    syscall(1, 1, \"x\", 1)\n    return 0\n}\n";
+        let e = run_io(src, &["p"], &mut io).unwrap_err();
         assert_eq!(e.code, "E0065", "{}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(2), "konum `raw` deyimi");
-        assert!(e.message.contains("`kullanilmaz`"), "{}", e.message);
-        assert!(io.stdout.is_empty(), "E0065 yüklemede: program hiç koşmamalı");
+        assert_eq!(e.span.map(|s| s.line), Some(2), "the location is the `raw` statement");
+        assert!(e.message.contains("`unused`"), "{}", e.message);
+        assert!(io.stdout.is_empty(), "E0065 at load: the program must not run at all");
     }
 
     #[test]
-    fn vm_bilinmeyen_syscall_e0066() {
-        let e = hata("fn main() {\n    return syscall(39)\n}\n");
+    fn vm_unknown_syscall_e0066() {
+        let e = err_of("fn main() {\n    return syscall(39)\n}\n");
         assert_eq!(e.code, "E0066", "{}", e.message);
-        assert!(e.message.contains("39") && e.message.contains("getpid"), "numara ve ad mesajda: {}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(2), "çağrı satırı");
+        assert!(e.message.contains("39") && e.message.contains("getpid"), "number and name in the message: {}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(2), "the call line");
     }
 
     #[test]
     fn vm_open_read_close() {
-        let mut io = SahteIo::default();
-        io.files.insert(b"veri.txt".to_vec(), b"abcdef".to_vec());
-        let src = "fn main() {\n    let fd = syscall(2, \"veri.txt\", 0, 0)\n    if fd != 3 {\n        return 100\n    }\n    let b[8]\n    let n = syscall(0, fd, b, 8)\n    syscall(1, 1, b, n)\n    if syscall(3, fd) != 0 {\n        return 101\n    }\n    if syscall(0, fd, b, 8) != 0 - 9 {\n        return 102\n    }\n    return n\n}\n";
-        assert_eq!(kos_io(src, &["p"], &mut io), Ok(6), "6 bayt okunmalı");
-        assert_eq!(io.stdout, b"abcdef", "dosya içeriği stdout'a");
-        assert_eq!(io.opened_flags, vec![0], "bayraklar G/Ç'ye olduğu gibi geçer");
+        let mut io = FakeIo::default();
+        io.files.insert(b"data.txt".to_vec(), b"abcdef".to_vec());
+        let src = "fn main() {\n    let fd = syscall(2, \"data.txt\", 0, 0)\n    if fd != 3 {\n        return 100\n    }\n    let b[8]\n    let n = syscall(0, fd, b, 8)\n    syscall(1, 1, b, n)\n    if syscall(3, fd) != 0 {\n        return 101\n    }\n    if syscall(0, fd, b, 8) != 0 - 9 {\n        return 102\n    }\n    return n\n}\n";
+        assert_eq!(run_io(src, &["p"], &mut io), Ok(6), "6 bytes must be read");
+        assert_eq!(io.stdout, b"abcdef", "the file content goes to stdout");
+        assert_eq!(io.opened_flags, vec![0], "flags pass to the I/O as they are");
 
-        // Yazma, lseek ve O_CREAT|O_WRONLY|O_TRUNC.
-        let mut io = SahteIo::default();
-        let src = "fn main() {\n    let fd = syscall(2, \"cikti\", 577, 420)\n    syscall(1, fd, \"merhaba\", 7)\n    syscall(8, fd, 0, 0)\n    syscall(1, fd, \"M\", 1)\n    return syscall(8, fd, 0, 2)\n}\n";
-        assert_eq!(kos_io(src, &["p"], &mut io), Ok(7), "lseek(SEEK_END) dosya boyunu verir");
-        assert_eq!(io.files[&b"cikti".to_vec()], b"Merhaba", "yazılan ve üstüne yazılan baytlar");
+        // Write, lseek and O_CREAT|O_WRONLY|O_TRUNC.
+        let mut io = FakeIo::default();
+        let src = "fn main() {\n    let fd = syscall(2, \"output\", 577, 420)\n    syscall(1, fd, \"goodbye\", 7)\n    syscall(8, fd, 0, 0)\n    syscall(1, fd, \"G\", 1)\n    return syscall(8, fd, 0, 2)\n}\n";
+        assert_eq!(run_io(src, &["p"], &mut io), Ok(7), "lseek(SEEK_END) gives the file size");
+        assert_eq!(io.files[&b"output".to_vec()], b"Goodbye", "the written and overwritten bytes");
         assert_eq!(io.opened_flags, vec![577], "0x241 = O_WRONLY|O_CREAT|O_TRUNC");
-        assert_eq!(kos("fn main() { return syscall(2, \"yok\", 0, 0) == 0 - 2 }"), Ok(1), "-ENOENT programa döner");
+        assert_eq!(run("fn main() { return syscall(2, \"missing\", 0, 0) == 0 - 2 }"), Ok(1), "-ENOENT is returned to the program");
     }
 
     #[test]
-    fn vm_stdin_okuma() {
-        let mut io = SahteIo { stdin: b"xyz".to_vec(), ..SahteIo::default() };
+    fn vm_stdin_read() {
+        let mut io = FakeIo { stdin: b"xyz".to_vec(), ..FakeIo::default() };
         let src = "fn main() {\n    let b[16]\n    let n = syscall(0, 0, b, 16)\n    syscall(1, 1, b, n)\n    return n + syscall(0, 0, b, 16)\n}\n";
-        assert_eq!(kos_io(src, &["p"], &mut io), Ok(3), "3 bayt, sonra dosya sonu (0)");
+        assert_eq!(run_io(src, &["p"], &mut io), Ok(3), "3 bytes, then end of file (0)");
         assert_eq!(io.stdout, b"xyz");
     }
 
     #[test]
-    fn vm_okuma_tampon_tasmasi_e0067() {
-        // 8 baytlık static'e 20 baytlık girdi: gerçekten aktarılan bayt bölgeyi aşar.
-        let mut io = SahteIo { stdin: vec![b'a'; 20], ..SahteIo::default() };
-        let e = kos_io("static b[8]\nfn main() {\n    return syscall(0, 0, b, 100)\n}\n", &["p"], &mut io).unwrap_err();
+    fn vm_read_buffer_overflow_e0067() {
+        // 20 bytes of input into an 8-byte static: the bytes actually transferred exceed the region.
+        let mut io = FakeIo { stdin: vec![b'a'; 20], ..FakeIo::default() };
+        let e = run_io("static b[8]\nfn main() {\n    return syscall(0, 0, b, 100)\n}\n", &["p"], &mut io).unwrap_err();
         assert_eq!(e.code, "E0067", "{}", e.message);
-        assert!(e.message.contains("yazma"), "{}", e.message);
-        // Girdi tampona sığıyorsa istenen sayı büyük olsa da sorun yok (Linux gibi).
-        let mut io = SahteIo { stdin: b"abc".to_vec(), ..SahteIo::default() };
-        assert_eq!(kos_io("static b[8]\nfn main() {\n    return syscall(0, 0, b, 100)\n}\n", &["p"], &mut io), Ok(3));
-        let e = hata("fn main() {\n    return syscall(1, 1, 16 + 72057594037927936, 4)\n}\n");
-        assert_eq!(e.code, "E0067", "write'ın tamponu da denetlenir: {}", e.message);
+        assert!(e.message.contains("write"), "{}", e.message);
+        // If the input fits in the buffer, a large requested count is fine (like Linux).
+        let mut io = FakeIo { stdin: b"abc".to_vec(), ..FakeIo::default() };
+        assert_eq!(run_io("static b[8]\nfn main() {\n    return syscall(0, 0, b, 100)\n}\n", &["p"], &mut io), Ok(3));
+        let e = err_of("fn main() {\n    return syscall(1, 1, 16 + 72057594037927936, 4)\n}\n");
+        assert_eq!(e.code, "E0067", "write's buffer is checked too: {}", e.message);
     }
 
     #[test]
-    fn vm_open_bilinmeyen_bayrak_e0066() {
-        let e = hata("fn main() {\n    return syscall(2, \"x\", 65536, 0)\n}\n");
+    fn vm_open_unknown_flag_e0066() {
+        let e = err_of("fn main() {\n    return syscall(2, \"x\", 65536, 0)\n}\n");
         assert_eq!(e.code, "E0066", "{}", e.message);
-        assert!(e.message.contains("0x10000"), "bayrak mesajda: {}", e.message);
+        assert!(e.message.contains("0x10000"), "flag in the message: {}", e.message);
         assert_eq!(e.span.map(|s| s.line), Some(2));
     }
 
     #[test]
-    fn vm_mmap_anonim() {
+    fn vm_mmap_anonymous() {
         let ok = "fn main() {\n    let p = syscall(9, 0, 4096, 3, 34, 0 - 1, 0)\n    if load64(p + 4088) != 0 {\n        return 1\n    }\n    store64(p + 4088, 77)\n    let q = syscall(9, 0, 10, 3, 34, 0 - 1, 0)\n    store8(q + 4095, 1)\n    return load64(p + 4088)\n}\n";
-        assert_eq!(kos(ok), Ok(77), "sıfırlı bölge yazılıp okunur; uzunluk sayfaya yuvarlanır");
+        assert_eq!(run(ok), Ok(77), "a zeroed region is written and read; the length is rounded up to a page");
         let src = "fn main() {\n    let p = syscall(9, 0, 4096, 3, 34, 0 - 1, 0)\n    store64(p, 1)\n    if syscall(11, p, 4096) != 0 {\n        return 1\n    }\n    return load8(p)\n}\n";
-        let e = hata(src);
-        assert_eq!(e.code, "E0067", "munmap sonrası erişim: {}", e.message);
+        let e = err_of(src);
+        assert_eq!(e.code, "E0067", "access after munmap: {}", e.message);
         assert_eq!(e.span.map(|s| s.line), Some(7));
-        let e = hata("fn main() {\n    let p = syscall(9, 0, 4096, 3, 34, 0 - 1, 0)\n    return load8(p + 4096)\n}\n");
-        assert_eq!(e.code, "E0067", "bölge sonundan sonrası geçersiz: {}", e.message);
-        let e = hata("fn main() {\n    return syscall(9, 0, 4096, 3, 33, 3, 0)\n}\n");
-        assert_eq!(e.code, "E0066", "dosya eşlemesi taklit edilmez: {}", e.message);
+        let e = err_of("fn main() {\n    let p = syscall(9, 0, 4096, 3, 34, 0 - 1, 0)\n    return load8(p + 4096)\n}\n");
+        assert_eq!(e.code, "E0067", "past the end of a region is invalid: {}", e.message);
+        let e = err_of("fn main() {\n    return syscall(9, 0, 4096, 3, 33, 3, 0)\n}\n");
+        assert_eq!(e.code, "E0066", "file mappings are not emulated: {}", e.message);
         assert!(e.message.contains("mmap"), "{}", e.message);
-        assert_eq!(kos("fn main() { return syscall(9, 0, 0, 3, 34, 0 - 1, 0) == 0 - 22 }"), Ok(1), "uzunluk 0 → -EINVAL");
+        assert_eq!(run("fn main() { return syscall(9, 0, 0, 3, 34, 0 - 1, 0) == 0 - 22 }"), Ok(1), "length 0 → -EINVAL");
     }
 
     #[test]
-    fn vm_saat_ve_rastgelelik() {
+    fn vm_clock_and_randomness() {
         let src = "fn main() {\n    let b[16]\n    if syscall(228, 0, b) != 0 {\n        return 1\n    }\n    if load64(b) != 1700000000 {\n        return 2\n    }\n    if load64(b + 8) != 250 {\n        return 3\n    }\n    if syscall(228, 99, b) != 0 - 22 {\n        return 4\n    }\n    if syscall(318, b, 4, 0) != 4 {\n        return 5\n    }\n    return load8(b + 3)\n}\n";
-        assert_eq!(kos(src), Ok(0xA3), "saat 16 bayt yazar, bilinmeyen saat -EINVAL, getrandom tamponu doldurur");
+        assert_eq!(run(src), Ok(0xA3), "the clock writes 16 bytes, an unknown clock is -EINVAL, getrandom fills the buffer");
     }
 
     #[test]
-    fn vm_ic_onek_gizli() {
-        let mut m = modul("fn topla() {\n    return udiv(1, 0)\n}\nfn main() {\n    return topla()\n}\n");
-        m.functions[0].name = "$a$topla".to_string();
-        let e = run_program(&m, &[b"p".to_vec()], &mut SahteIo::default()).unwrap_err();
-        assert!(e.message.contains("(`topla` fonksiyonunda)"), "iç önek gizlenmeli: {}", e.message);
-        assert!(!e.message.contains("$a$"), "iç önek görünmemeli: {}", e.message);
+    fn vm_internal_prefix_hidden() {
+        let mut m = module_of("fn sum() {\n    return udiv(1, 0)\n}\nfn main() {\n    return sum()\n}\n");
+        m.functions[0].name = "$a$sum".to_string();
+        let e = run_program(&m, &[b"p".to_vec()], &mut FakeIo::default()).unwrap_err();
+        assert!(e.message.contains("(in function `sum`)"), "the internal prefix must be hidden: {}", e.message);
+        assert!(!e.message.contains("$a$"), "the internal prefix must not show: {}", e.message);
     }
 
     #[test]
-    fn vm_cok_dosyali_konum_dosyayi_tasir() {
-        // Konumun dosya indeksi teşhise olduğu gibi geçer (uncle yolu ondan bulur).
-        let mut m = modul("fn main() {\n    return load8(0)\n}\n");
+    fn vm_multi_file_location_carries_file() {
+        // The location's file index passes to the diagnostic as is (uncle finds the path from it).
+        let mut m = module_of("fn main() {\n    return load8(0)\n}\n");
         for s in &mut m.functions[0].spans {
             s.file = 2;
         }
-        let e = run_program(&m, &[b"p".to_vec()], &mut SahteIo::default()).unwrap_err();
-        assert_eq!(e.span.map(|s| (s.file, s.line)), Some((2, 2)), "dosya ve satır korunmalı");
+        let e = run_program(&m, &[b"p".to_vec()], &mut FakeIo::default()).unwrap_err();
+        assert_eq!(e.span.map(|s| (s.file, s.line)), Some((2, 2)), "file and line must be kept");
     }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
-        static SAYAC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = SAYAC.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // The counter keeps apart the directories of two tests that pick the same tag.
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let d = std::env::temp_dir().join(format!("erkin-meta-run-{}-{}-{}", std::process::id(), n, tag));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -1037,23 +1037,23 @@ mod tests {
     }
 
     #[test]
-    fn gercek_io_dosya_stdin_ve_yakalama() {
-        let d = temp_dir("gercek");
-        let yol = d.join("not.txt");
-        std::fs::write(&yol, b"eski icerik").unwrap();
-        let yol_s = yol.to_str().unwrap().to_string();
-        // O_WRONLY|O_CREAT|O_TRUNC ile yaz, O_RDONLY ile geri oku, stdout'a bas; sonra stdin'i yankıla.
+    fn real_io_file_stdin_and_capture() {
+        let d = temp_dir("real");
+        let path = d.join("note.txt");
+        std::fs::write(&path, b"old content").unwrap();
+        let path_s = path.to_str().unwrap().to_string();
+        // Write with O_WRONLY|O_CREAT|O_TRUNC, read back with O_RDONLY, print to stdout; then echo stdin.
         let src = format!(
-            "fn main() {{\n    let fd = syscall(2, \"{yol_s}\", 577, 420)\n    syscall(1, fd, \"abc\", 3)\n    syscall(3, fd)\n    let b[16]\n    fd = syscall(2, \"{yol_s}\", 0, 0)\n    let n = syscall(0, fd, b, 16)\n    syscall(1, 1, b, n)\n    syscall(3, fd)\n    n = syscall(0, 0, b, 16)\n    syscall(1, 1, b, n)\n    let t[16]\n    if syscall(228, 0, t) != 0 {{\n        return 9\n    }}\n    if load64(t) < 1700000000 {{\n        return 8\n    }}\n    return syscall(318, t, 16, 0)\n}}\n"
+            "fn main() {{\n    let fd = syscall(2, \"{path_s}\", 577, 420)\n    syscall(1, fd, \"abc\", 3)\n    syscall(3, fd)\n    let b[16]\n    fd = syscall(2, \"{path_s}\", 0, 0)\n    let n = syscall(0, fd, b, 16)\n    syscall(1, 1, b, n)\n    syscall(3, fd)\n    n = syscall(0, 0, b, 16)\n    syscall(1, 1, b, n)\n    let t[16]\n    if syscall(228, 0, t) != 0 {{\n        return 9\n    }}\n    if load64(t) < 1700000000 {{\n        return 8\n    }}\n    return syscall(318, t, 16, 0)\n}}\n"
         );
-        let mut io = RealIo::new(Some(b"girdi".to_vec()), true);
-        assert_eq!(run_program(&modul(&src), &[b"p".to_vec()], &mut io), Ok(16), "getrandom 16 bayt doldurmalı");
-        assert_eq!(io.take_stdout(), b"abcgirdi", "dosyadan okunan + stdin yakalanmalı");
-        assert_eq!(std::fs::read(&yol).unwrap(), b"abc", "O_TRUNC eski içeriği silmeli");
-        assert!(io.take_stdout().is_empty(), "alınan stdout boşalmalı");
+        let mut io = RealIo::new(Some(b"input".to_vec()), true);
+        assert_eq!(run_program(&module_of(&src), &[b"p".to_vec()], &mut io), Ok(16), "getrandom must fill 16 bytes");
+        assert_eq!(io.take_stdout(), b"abcinput", "what is read from the file + stdin must be captured");
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc", "O_TRUNC must erase the old content");
+        assert!(io.take_stdout().is_empty(), "taken stdout must be emptied");
         let mut io = RealIo::new(Some(Vec::new()), true);
-        let r = run_program(&modul("fn main() { return syscall(2, \"/yok/yok\", 0, 0) == 0 - 2 }"), &[b"p".to_vec()], &mut io);
-        assert_eq!(r, Ok(1), "olmayan dosya -ENOENT");
+        let r = run_program(&module_of("fn main() { return syscall(2, \"/missing/missing\", 0, 0) == 0 - 2 }"), &[b"p".to_vec()], &mut io);
+        assert_eq!(r, Ok(1), "a missing file is -ENOENT");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

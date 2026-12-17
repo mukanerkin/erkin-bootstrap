@@ -1,10 +1,10 @@
 @sys
 
-// Bilerek hatalı (B0): `while` kontratının açtığı döngüde, 1 MiB adımlarla tamponun ötesine okur.
-// vm: E0067 (`tara` fonksiyonunda, 9. satır); makine kodu: SIGSEGV (139).
-static tampon[16]
+// Deliberately broken (B0): in a loop expanded by the `while` contract, reads past the buffer in 1 MiB steps.
+// vm: E0067 (in function `scan`, line 9); machine code: SIGSEGV (139).
+static buffer[16]
 
-fn tara(p) {
+fn scan(p) {
     let i = 0
     while load64(p + i) != 1 {
         i = i + 0x100000
@@ -13,5 +13,5 @@ fn tara(p) {
 }
 
 fn main() {
-    return tara(tampon)
+    return scan(buffer)
 }

@@ -1,6 +1,6 @@
 @metal
 
-// İlk değerli static: 256 bir bayta sığmaz: E0064, öğenin konumu 4:19.
+// An initialised static: 256 does not fit in a byte: E0064, at the item's position 4:19.
 static t[4] = [1, 256]
 
 fn main() {

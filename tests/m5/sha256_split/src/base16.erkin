@@ -1,22 +1,22 @@
 @sys
 
-// Onaltılık yazım: 8 sözcüklük durumu büyük sonlu, sözcük başına 8 hane ve satır sonu olarak
-// stdout'a yazar. 0–9 → '0'+v (48), 10–15 → 'a'+v−10 (87).
-pub fn yaz(st: *u32) -> u64 {
-    let yazi: [u8; 65]
+// Hex output: writes the 8-word state to stdout big-endian, 8 digits per word, plus a line end.
+// 0–9 → '0'+v (48), 10–15 → 'a'+v−10 (87).
+pub fn write_hex(st: *u32) -> u64 {
+    let text: [u8; 65]
     for s in 0..8 {
         let v: u32 = st[s]
         for z in 0..8 {
-            yazi[s * 8 + z] = hane((v >> (28 - 4 * z)) & 15)
+            text[s * 8 + z] = hex_digit((v >> (28 - 4 * z)) & 15)
         }
     }
-    yazi[64] = 10
-    syscall(1, 1, &yazi, 65)
+    text[64] = 10
+    syscall(1, 1, &text, 65)
     return 0
 }
 
-// Tek hanenin ASCII kodu; bu dosyaya özel.
-fn hane(h: u32) -> u8 {
+// ASCII code of a single digit; private to this file.
+fn hex_digit(h: u32) -> u8 {
     if h < 10 {
         return (h + 48) as u8
     }

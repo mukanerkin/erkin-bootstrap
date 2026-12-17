@@ -1,36 +1,40 @@
-// kesir — Python kitabı Kısım 3 `kesir.py`'nin Erkin sürümü: kendiliğinden sadeleşen pay/payda.
+// fraction — an Erkin port of `kesir.py` from Part 3 of the Python book: a numerator/denominator
+// pair that reduces itself.
 //
-// Uyarlama:
-// - Python sınıfı → `pub struct Kesir`; yöntemler `kesir_` önekli fonksiyonlar. Yapı değerle
-//   kopyalanamadığı ve döndürülemediği için sonuç çağıranın verdiği `out`'a yazılır.
-// - İşleç aşırı yükleme yok: `+` → `kesir_topla`, `*` → `kesir_carp`, `==` → `kesir_esit`,
-//   `<` → `kesir_kucuk`. `__str__`/`__repr__` → `kesir_yaz`/`kesir_repr_yaz`.
-// - Python tamsayısı sınırsız; burada `i64` (taşma denetlenmez).
-// - `payda == 0` Python'da `ValueError`; burada aynı mesaj stderr'e yazılır ve program 1 ile biter
-//   (yakalanmamış istisnanın çıkış kodu).
-// - `__float__` → `kesir_float_yaz`: yalnız sonlu ondalık açılımı olan ve en çok 15 anlamlı
-//   basamaklı değerleri Python'un `repr(float)` biçiminde yazar (`0.5`, `2.0`, `0.125`); öbürleri
-//   (`1/3` gibi) için stderr'e adıyla teşhis yazar ve 0 döner. `__hash__` yok: küme yerine
-//   eşitlikle tekilleştiren dizi (`kesir_tekil_sirala`).
+// The `Fraction(…)` repr and the `ValueError` text are reference output from the (Turkish) book;
+// they are kept verbatim.
+//
+// Adaptation:
+// - The Python class → `pub struct Fraction`; methods are functions prefixed `fraction_`. A struct
+//   cannot be copied or returned by value, so the result is written to the caller's `out`.
+// - No operator overloading: `+` → `fraction_add`, `*` → `fraction_mul`, `==` → `fraction_eq`,
+//   `<` → `fraction_lt`. `__str__`/`__repr__` → `fraction_print`/`fraction_print_repr`.
+// - Python integers are unbounded; here they are `i64` (overflow is not checked).
+// - `den == 0` is a `ValueError` in Python; here the same message goes to stderr and the program
+//   exits with 1 (the exit code of an uncaught exception).
+// - `__float__` → `fraction_print_float`: prints, in Python's `repr(float)` form (`0.5`, `2.0`,
+//   `0.125`), only values with a finite decimal expansion of at most 15 significant digits; for
+//   others (like `1/3`) it prints a diagnostic naming itself to stderr and returns 0. No
+//   `__hash__`: instead of a set, an array deduplicated by equality (`fraction_dedup_sort`).
 @sys
 use io
 
-pub struct Kesir {
-    pay: i64,
-    payda: i64
+pub struct Fraction {
+    num: i64,
+    den: i64
 }
 
-fn mutlak(v: i64) -> i64 {
+fn abs_i64(v: i64) -> i64 {
     if v < 0 {
         return 0 - v
     }
     return v
 }
 
-// math.gcd: her zaman negatif değil; gcd(0, x) = |x|.
-fn ebob(a: i64, b: i64) -> i64 {
-    let x: i64 = mutlak(a)
-    let y: i64 = mutlak(b)
+// math.gcd: never negative; gcd(0, x) = |x|.
+fn gcd(a: i64, b: i64) -> i64 {
+    let x: i64 = abs_i64(a)
+    let y: i64 = abs_i64(b)
     while y != 0 {
         let k: i64 = x % y
         x = y
@@ -39,134 +43,134 @@ fn ebob(a: i64, b: i64) -> i64 {
     return x
 }
 
-// Kesir(pay, payda): işareti paya taşır, sadeleştirir.
-pub fn kesir_yap(k: *Kesir, pay: i64, payda: i64) -> u64 {
-    if payda == 0 {
+// `Kesir(pay, payda)` in the book: moves the sign to the numerator and reduces.
+pub fn fraction_make(k: *Fraction, num: i64, den: i64) -> u64 {
+    if den == 0 {
         eprint("ValueError: payda sıfır olamaz\n")
         syscall(60, 1)
     }
-    if payda < 0 {
-        pay = 0 - pay
-        payda = 0 - payda
+    if den < 0 {
+        num = 0 - num
+        den = 0 - den
     }
-    let bolen: i64 = ebob(pay, payda)
-    k.pay = pay / bolen
-    k.payda = payda / bolen
+    let divisor: i64 = gcd(num, den)
+    k.num = num / divisor
+    k.den = den / divisor
     return 0
 }
 
-pub fn kesir_kopyala(hedef: *Kesir, kaynak: *Kesir) -> u64 {
-    hedef.pay = kaynak.pay
-    hedef.payda = kaynak.payda
+pub fn fraction_copy(dst: *Fraction, src: *Fraction) -> u64 {
+    dst.num = src.num
+    dst.den = src.den
     return 0
 }
 
 // __str__
-pub fn kesir_yaz(k: *Kesir) -> u64 {
-    print_i64(k.pay)
-    if k.payda != 1 {
+pub fn fraction_print(k: *Fraction) -> u64 {
+    print_i64(k.num)
+    if k.den != 1 {
         print("/")
-        print_i64(k.payda)
+        print_i64(k.den)
     }
     return 0
 }
 
 // __repr__
-pub fn kesir_repr_yaz(k: *Kesir) -> u64 {
+pub fn fraction_print_repr(k: *Fraction) -> u64 {
     print("Kesir(")
-    print_i64(k.pay)
+    print_i64(k.num)
     print(", ")
-    print_i64(k.payda)
+    print_i64(k.den)
     print(")")
     return 0
 }
 
-pub fn kesir_esit(a: *Kesir, b: *Kesir) -> u64 {
-    return a.pay == b.pay && a.payda == b.payda
+pub fn fraction_eq(a: *Fraction, b: *Fraction) -> u64 {
+    return a.num == b.num && a.den == b.den
 }
 
-pub fn kesir_topla(a: *Kesir, b: *Kesir, out: *Kesir) -> u64 {
-    return kesir_yap(out, a.pay * b.payda + b.pay * a.payda, a.payda * b.payda)
+pub fn fraction_add(a: *Fraction, b: *Fraction, out: *Fraction) -> u64 {
+    return fraction_make(out, a.num * b.den + b.num * a.den, a.den * b.den)
 }
 
-pub fn kesir_carp(a: *Kesir, b: *Kesir, out: *Kesir) -> u64 {
-    return kesir_yap(out, a.pay * b.pay, a.payda * b.payda)
+pub fn fraction_mul(a: *Fraction, b: *Fraction, out: *Fraction) -> u64 {
+    return fraction_make(out, a.num * b.num, a.den * b.den)
 }
 
-pub fn kesir_kucuk(a: *Kesir, b: *Kesir) -> u64 {
-    return a.pay * b.payda < b.pay * a.payda
+pub fn fraction_lt(a: *Fraction, b: *Fraction) -> u64 {
+    return a.num * b.den < b.num * a.den
 }
 
-// float(k)'nın Python repr'i; desteklenmeyen değerde teşhis yazar, 0 döner.
-pub fn kesir_float_yaz(k: *Kesir) -> u64 {
-    // Payda yalnız 2 ve 5 çarpanlıysa ondalık açılım sonludur: basamak sayısı = max(a, b).
-    let q: i64 = k.payda
-    let iki: u64 = 0
-    let bes: u64 = 0
+// The Python repr of float(k); on an unsupported value prints a diagnostic and returns 0.
+pub fn fraction_print_float(k: *Fraction) -> u64 {
+    // The decimal expansion is finite only if the denominator has no factors but 2 and 5: digits = max(a, b).
+    let q: i64 = k.den
+    let twos: u64 = 0
+    let fives: u64 = 0
     while q % 2 == 0 {
         q = q / 2
-        iki = iki + 1
+        twos = twos + 1
     }
     while q % 5 == 0 {
         q = q / 5
-        bes = bes + 1
+        fives = fives + 1
     }
-    let basamak: u64 = iki
-    if bes > basamak {
-        basamak = bes
+    let digits: u64 = twos
+    if fives > digits {
+        digits = fives
     }
-    let tam: i64 = mutlak(k.pay) / k.payda
-    let kalan: i64 = mutlak(k.pay) % k.payda
-    if q != 1 || basamak > 15 || tam >= 10000000000000000 || (tam == 0 && kalan != 0 && kalan * 10000 < k.payda) {
-        eprint("kesir: bu değerin ondalık gösterimi desteklenmiyor (yalnız sonlu, en çok 15 basamak)\n")
+    let whole: i64 = abs_i64(k.num) / k.den
+    let rest: i64 = abs_i64(k.num) % k.den
+    if q != 1 || digits > 15 || whole >= 10000000000000000 || (whole == 0 && rest != 0 && rest * 10000 < k.den) {
+        eprint("fraction: the decimal form of this value is not supported (finite only, at most 15 digits)\n")
         return 0
     }
-    if k.pay < 0 {
+    if k.num < 0 {
         print("-")
     }
-    print_i64(tam)
+    print_i64(whole)
     print(".")
-    if kalan == 0 {
+    if rest == 0 {
         print("0")
         return 1
     }
     let buf: [u8; 16]
     let n: u64 = 0
-    while kalan != 0 {
-        kalan = kalan * 10
-        buf[n] = (48 + kalan / k.payda) as u8
-        kalan = kalan % k.payda
+    while rest != 0 {
+        rest = rest * 10
+        buf[n] = (48 + rest / k.den) as u8
+        rest = rest % k.den
         n = n + 1
     }
     print_n(&buf, n)
     return 1
 }
 
-// sorted({...}, key=float): eşit olanları atar, kalanları küçükten büyüğe dizer (eklemeli
-// sıralama, kararlı). Yeni uzunluğu döner.
-pub fn kesir_tekil_sirala(d: *Kesir, n: u64) -> u64 {
+// sorted({...}, key=float): drops equal values and sorts the rest in ascending order (insertion
+// sort, stable). Returns the new length.
+pub fn fraction_dedup_sort(d: *Fraction, n: u64) -> u64 {
     let m: u64 = 0
     for i in 0..n {
-        let var: u64 = 0
+        let seen: u64 = 0
         for j in 0..m {
-            if kesir_esit(&d[j], &d[i]) {
-                var = 1
+            if fraction_eq(&d[j], &d[i]) {
+                seen = 1
             }
         }
-        if var == 0 {
-            kesir_kopyala(&d[m], &d[i])
+        if seen == 0 {
+            fraction_copy(&d[m], &d[i])
             m = m + 1
         }
     }
-    let gecici: Kesir
+    let tmp: Fraction
     for i in 1..m {
-        kesir_kopyala(&gecici, &d[i])
+        fraction_copy(&tmp, &d[i])
         j = i
-        while j > 0 && kesir_kucuk(&gecici, &d[j - 1]) {
-            kesir_kopyala(&d[j], &d[j - 1])
+        while j > 0 && fraction_lt(&tmp, &d[j - 1]) {
+            fraction_copy(&d[j], &d[j - 1])
             j = j - 1
         }
-        kesir_kopyala(&d[j], &gecici)
+        fraction_copy(&d[j], &tmp)
     }
     return m
 }

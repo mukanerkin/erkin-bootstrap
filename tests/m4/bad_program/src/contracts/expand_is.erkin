@@ -1,8 +1,8 @@
 @metal
 
-// `meta.is` yalnız program kancasında vardır; deyim genişletmesinde E0045.
+// `meta.is` exists only in the program hook; in a statement expansion it is E0045.
 contract expand_is {
-    keywords [bak]
+    keywords [probe]
 
     lower(form) {
         if meta.is(meta.list_get(form, 0), "int") {

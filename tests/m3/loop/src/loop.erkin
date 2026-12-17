@@ -1,6 +1,6 @@
 @metal
 
-// while ile fib(10) = 55.
+// fib(10) = 55 with while.
 fn fib(n) {
     let a = 0
     let b = 1

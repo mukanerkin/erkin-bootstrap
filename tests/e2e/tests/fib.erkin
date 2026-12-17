@@ -2,7 +2,7 @@
 
 @metal
 
-// Döngü yalnız label / goto / if ile kurulur.
+// The loop is built only from label / goto / if.
 fn fib(n) {
     let a = 0
     let b = 1

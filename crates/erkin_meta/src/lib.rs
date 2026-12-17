@@ -1,5 +1,5 @@
-//! Kontrat motoru: kontrat veri tipleri ve çekirdek IR'ı derleme anında
-//! yorumlayan meta-VM.
+//! The contract engine: contract data types and the meta-VM that interprets the core IR
+//! at compile time.
 
 pub mod contract;
 pub mod load;

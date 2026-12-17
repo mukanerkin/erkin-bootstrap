@@ -1,8 +1,8 @@
-//! Kaynak konumu.
+//! Source location.
 
-/// Kaynaktaki bir nokta. Satır ve sütun 1 tabanlıdır; sütun **karakter** sayar, bayt değil.
-/// `file`, birleşik programın dosya tablosundaki indekstir; 0 tek dosya ya da giriş dosyasıdır
-/// (kontrat dosyaları da 0 ile ayrıştırılır).
+/// A point in the source. Line and column are 1-based; the column counts **characters**, not bytes.
+/// `file` is the index in the combined program's file table; 0 is the single file or the entry file
+/// (contract files are also parsed with 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Span {
     pub line: u32,
@@ -11,7 +11,7 @@ pub struct Span {
 }
 
 impl Span {
-    /// Dosya 0'da bir konum.
+    /// A location in file 0.
     pub const fn new(line: u32, col: u32) -> Span {
         Span { line, col, file: 0 }
     }

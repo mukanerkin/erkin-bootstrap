@@ -1,11 +1,11 @@
 @metal
 
-// Yapı boyutu en büyük alan hizasının katına yuvarlanır:
-//   R4 { a: u32, b: u8 }  → 5 → 8 (hiza 4)
-//   R8 { a: u64, b: u8 }  → 9 → 16 (hiza 8)
-//   R2 { a: u16, b: u8 }  → 3 → 4 (hiza 2)
-//   R1 { a: u8, b: u8, c: u8 } → 3 (hiza 1, yuvarlama yok)
-//   RP { a: u8, p: *u8 }  → işaretçi hiza 8: p@8, boyut 16
+// A struct's size is rounded up to a multiple of its largest field alignment:
+//   R4 { a: u32, b: u8 }  → 5 → 8 (alignment 4)
+//   R8 { a: u64, b: u8 }  → 9 → 16 (alignment 8)
+//   R2 { a: u16, b: u8 }  → 3 → 4 (alignment 2)
+//   R1 { a: u8, b: u8, c: u8 } → 3 (alignment 1, no rounding)
+//   RP { a: u8, p: *u8 }  → pointer alignment 8: p@8, size 16
 struct R4 { a: u32, b: u8 }
 struct R8 { a: u64, b: u8 }
 struct R2 { a: u16, b: u8 }
@@ -39,6 +39,6 @@ fn main() {
     let ep: word = pp + 1
     if ep - ap != 16 { return 5 }
     dp[0].p = "x"
-    if load8(load64(ap + 8)) != 120 { return 6 }   // p@8 dize adresini tutar; "x" = 120
+    if load8(load64(ap + 8)) != 120 { return 6 }   // p@8 holds the string's address; "x" = 120
     return 0
 }

@@ -1,60 +1,60 @@
-// metin_araclari/sayim — Rust kitabı Kısım 7 `src/sayim.rs`'in Erkin sürümü: metin içinde sayma.
-// Rust'taki `sayim::kelime` Erkin'de `sayim_kelime` (ad alanı yok, önek).
+// text_tools/count — an Erkin port of `src/sayim.rs` from Part 7 of the Rust book: counting in a
+// text. Rust's `sayim::kelime` is `count_words` in Erkin (no namespaces, a prefix instead).
 @sys
 use text_tools/utf8
 
-// Kelime sayısı (`split_whitespace().count()`): Unicode boşluklarıyla ayrılmış boş olmayan parçalar.
-pub fn sayim_kelime(metin: *u8) -> u64 {
+// Word count (`split_whitespace().count()`): non-empty pieces separated by Unicode whitespace.
+pub fn count_words(input: *u8) -> u64 {
     let n: u64 = 0
-    let icinde: u64 = 0
+    let in_word: u64 = 0
     let i: u64 = 0
     let cp: u64 = 0
-    let k: u64 = utf8_coz(metin, i, &cp)
+    let k: u64 = utf8_decode(input, i, &cp)
     while k != 0 {
-        if utf8_bosluk_mu(cp) {
-            icinde = 0
-        } else if icinde == 0 {
-            icinde = 1
+        if utf8_is_space(cp) {
+            in_word = 0
+        } else if in_word == 0 {
+            in_word = 1
             n = n + 1
         }
         i = i + k
-        k = utf8_coz(metin, i, &cp)
+        k = utf8_decode(input, i, &cp)
     }
     return n
 }
 
-// Karakter sayısı (`chars().count()`): bayt değil, kod noktası.
-pub fn sayim_karakter(metin: *u8) -> u64 {
+// Character count (`chars().count()`): code points, not bytes.
+pub fn count_chars(input: *u8) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     let cp: u64 = 0
-    let k: u64 = utf8_coz(metin, i, &cp)
+    let k: u64 = utf8_decode(input, i, &cp)
     while k != 0 {
         n = n + 1
         i = i + k
-        k = utf8_coz(metin, i, &cp)
+        k = utf8_decode(input, i, &cp)
     }
     return n
 }
 
-// Satır sayısı (`lines().count()`): her `\n` bir satırı bitirir; sondaki boş parça sayılmaz.
-pub fn sayim_satir(metin: *u8) -> u64 {
+// Line count (`lines().count()`): each `\n` ends a line; a trailing empty piece is not counted.
+pub fn count_lines(input: *u8) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
-    let parca: u64 = 0
-    while metin[i] != 0 {
-        if metin[i] == 10 {
+    let partial: u64 = 0
+    while input[i] != 0 {
+        if input[i] == 10 {
             n = n + 1
-            parca = 0
+            partial = 0
         } else {
-            parca = 1
+            partial = 1
         }
         i = i + 1
     }
-    return n + parca
+    return n + partial
 }
 
-// Bu yardımcı gizli (pub değil): yalnız bu dosyada görünür (Rust'taki `_bos_mu`).
-fn bos_mu(metin: *u8) -> u64 {
-    return sayim_kelime(metin) == 0
+// This helper is private (not pub): visible only in this file (`_bos_mu` in the Rust book).
+fn is_blank(input: *u8) -> u64 {
+    return count_words(input) == 0
 }

@@ -4,4 +4,4 @@ fn main() {
 }
 use b
 
-// `use` fonksiyondan sonra: E0055, 5:1.
+// `use` after a function: E0055, 5:1.

@@ -1,26 +1,26 @@
 @metal
 
-// i32 `/ %` → `sdiv`/`srem`. Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// i32 `/ %` → `sdiv`/`srem`. Returns: 0 = all correct; n = check n failed.
 fn main() {
     let a: i32 = -7
-    let iki: i32 = 2
-    let eksi2: i32 = -2
+    let two: i32 = 2
+    let minus2: i32 = -2
     let y: i32 = 7
-    let q1 = a / iki           // −7 / 2 → −3
+    let q1 = a / two           // −7 / 2 → −3
     if q1 != -3 { return 1 }
-    if q1 as u64 != 0xFFFFFFFFFFFFFFFD { return 2 }   // −3 kanonik
-    let r1 = a % iki           // → −1
+    if q1 as u64 != 0xFFFFFFFFFFFFFFFD { return 2 }   // −3 canonical
+    let r1 = a % two           // → −1
     if r1 != -1 { return 3 }
-    let q2 = y / eksi2         // 7 / −2 → −3
+    let q2 = y / minus2         // 7 / −2 → −3
     if q2 != -3 { return 4 }
-    let r2 = y % eksi2         // → 1
+    let r2 = y % minus2         // → 1
     if r2 != 1 { return 5 }
-    let q3 = a / eksi2         // −7 / −2 → 3
+    let q3 = a / minus2         // −7 / −2 → 3
     if q3 != 3 { return 6 }
-    let r3 = a % eksi2         // → −1
+    let r3 = a % minus2         // → −1
     if r3 != -1 { return 7 }
     let b: i32 = -1000000
-    let q4 = b / 7             // −1000000 / 7 = −142857,14… → −142857
+    let q4 = b / 7             // −1000000 / 7 = −142857.14… → −142857
     if q4 != -142857 { return 8 }
     let r4 = b % 7             // −1000000 − (−142857 · 7) = −1
     if r4 != -1 { return 9 }

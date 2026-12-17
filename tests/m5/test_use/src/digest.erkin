@@ -1,15 +1,15 @@
 @sys
 
-// Sınanan `src` dosyası: iki `pub` fonksiyon ve bir özel yardımcı.
+// The `src` file under test: two `pub` functions and a private helper.
 
-pub fn topla(a: u64, b: u64) -> u64 {
+pub fn add(a: u64, b: u64) -> u64 {
     return a + b
 }
 
-pub fn kare(a: u64) -> u64 {
-    return carp(a, a)
+pub fn square(a: u64) -> u64 {
+    return mul(a, a)
 }
 
-fn carp(a: u64, b: u64) -> u64 {
+fn mul(a: u64, b: u64) -> u64 {
     return a * b
 }

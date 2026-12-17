@@ -1,24 +1,24 @@
 @sys
 
-// Bilerek hatalı (B0): dönmüş bir çerçevenin yerelinin adresini kullanır.
-// Makine kodunda `adres`'in `x`'i, `boz` çağrısında `boz`'un saklanan rbp'sinin yuvasına düşer;
-// yazma onu sıfırlar, `boz` dönünce `main` yerellerini 0 adresinin altında arar: SIGSEGV (139).
-// vm: `boz`'un yazması kendi (yeniden açılmış) çerçevesine düşer ve yakalanmaz (aralık düzeyinde
-// denetim, bilinen sınır); `boz` dönünce `main`'deki okuma dönmüş çerçeveye erişir:
-// E0067 (`main` fonksiyonunda, 23. satır).
+// Deliberately broken (B0): uses the address of a local of a frame that has returned.
+// In machine code, `address_of`'s `x` lands, during the `clobber` call, on the slot of `clobber`'s saved rbp;
+// the write zeroes it, and when `clobber` returns `main` looks for its locals below address 0: SIGSEGV (139).
+// vm: `clobber`'s write lands in its own (reopened) frame and is not caught (range-level
+// checking, a known limit); after `clobber` returns, the read in `main` touches the returned frame:
+// E0067 (in function `main`, line 23).
 
-fn adres() {
+fn address_of() {
     let x = 7
     return &x
 }
 
-fn boz(p) {
+fn clobber(p) {
     store64(p, 0)
     return 0
 }
 
 fn main() {
-    let p = adres()
-    boz(p)
+    let p = address_of()
+    clobber(p)
     return load64(p)
 }

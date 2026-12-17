@@ -1,6 +1,6 @@
 @metal
 
-// `src/notlar.txt` tanınmayan dosya: E0063, konumsuz, yol mesajda.
+// `src/notes.txt` is an unrecognised file: E0063, no position, the path is in the message.
 fn main() {
     return 0
 }

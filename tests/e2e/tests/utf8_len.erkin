@@ -2,7 +2,7 @@
 
 @metal
 
-// "ü" UTF-8 ile 2 bayttır; len bayt sayar.
+// "é" is 2 bytes in UTF-8; len counts bytes.
 fn main() {
-    return len("ü")
+    return len("é")
 }

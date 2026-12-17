@@ -1,9 +1,9 @@
 @metal
 
-// Üst seviye `sabit AD = e` okur ama program kancası yoktur: bildirim işlenmeden kalır.
-// (`lower` yalnız deyim konumunda çağrılır; üst seviyede hiç koşmaz.)
+// Reads a top-level `constant NAME = e` but has no program hook: the declaration stays unprocessed.
+// (`lower` is called only in statement position; it never runs at the top level.)
 contract no_constant {
-    keywords [sabit]
+    keywords [constant]
 
     parse(cur) {
         let l = meta.list()

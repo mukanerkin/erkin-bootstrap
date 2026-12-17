@@ -1,26 +1,26 @@
 @metal
 
-// `as` tablosu: hedef dar işaretsizse `& maske`, dar işaretliyse işaretle genişletme, 64 bitse dokunulmaz.
-// Her satırın sonundaki `as u64` sonucu 64 bitlik kanonik biçimiyle gösterir.
-// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// The `as` table: `& mask` for a narrow unsigned target, sign extension for a narrow signed one, untouched at 64 bits.
+// The `as u64` at the end of each line shows the result in its 64-bit canonical form.
+// Returns: 0 = all correct; n = check n failed.
 fn main() {
     let a: u16 = 0x1234
     if a as u8 as u64 != 0x34 { return 1 }                      // u16 → u8: & 0xFF = 0x34
     let b: u8 = 200
-    if b as u16 as u64 != 200 { return 2 }                      // u8 → u16: değer aynı
+    if b as u16 as u64 != 200 { return 2 }                      // u8 → u16: same value
     if b as i8 as u64 != 0xFFFFFFFFFFFFFFC8 { return 3 }        // u8 → i8: 0xC8 → −56
     let c: i8 = -56
     if c as u8 as u64 != 200 { return 4 }                       // i8 → u8: −56 → 0xC8 = 200
     let d: i8 = -1
     if d as u16 as u64 != 0xFFFF { return 5 }                   // i8 → u16: −1 → & 0xFFFF
-    if d as i32 as u64 != 0xFFFFFFFFFFFFFFFF { return 6 }       // i8 → i32: −1 kalır
-    if d as u64 != 0xFFFFFFFFFFFFFFFF { return 7 }              // i8 → u64: 64 bit, kanonik bitler aynen
+    if d as i32 as u64 != 0xFFFFFFFFFFFFFFFF { return 6 }       // i8 → i32: stays −1
+    if d as u64 != 0xFFFFFFFFFFFFFFFF { return 7 }              // i8 → u64: 64 bits, canonical bits unchanged
     let e: u32 = 0xFFFFFFFF
     if e as i32 as u64 != 0xFFFFFFFFFFFFFFFF { return 8 }       // u32 → i32: 0xFFFFFFFF → −1
     let f: i32 = -2
     if f as u32 as u64 != 0xFFFFFFFE { return 9 }               // i32 → u32: −2 → & 0xFFFFFFFF
     let g: u64 = 0x123456789
-    if g as u32 as u64 != 0x23456789 { return 10 }              // u64 → u32: üst bitler atılır
+    if g as u32 as u64 != 0x23456789 { return 10 }              // u64 → u32: the upper bits are dropped
     let h: i64 = -129
     if h as i8 as u64 != 127 { return 11 }                      // i64 → i8: 0x…FF7F → 0x7F = 127
     let k: u16 = 0x80
@@ -28,22 +28,22 @@ fn main() {
     let m: word = 0x1FF
     if m as u8 as u64 != 0xFF { return 13 }                     // word → u8: & 0xFF
     let n: u8 = 255
-    if n as word as u64 != 255 { return 14 }                    // u8 → word: dokunulmaz
+    if n as word as u64 != 255 { return 14 }                    // u8 → word: untouched
     let p: i16 = -1
-    if p as word as u64 != 0xFFFFFFFFFFFFFFFF { return 15 }     // i16 → word: kanonik bitler aynen
+    if p as word as u64 != 0xFFFFFFFFFFFFFFFF { return 15 }     // i16 → word: canonical bits unchanged
     let q: word = 0xFFFFFFFFFFFFFF80
     if q as i8 as u64 != 0xFFFFFFFFFFFFFF80 { return 16 }       // word → i8: 0x80 → −128
     let r: i32 = -1
-    if r as i64 as u64 != 0xFFFFFFFFFFFFFFFF { return 17 }      // i32 → i64: −1 kalır
+    if r as i64 as u64 != 0xFFFFFFFFFFFFFFFF { return 17 }      // i32 → i64: stays −1
     let s: u32 = 0x80000000
-    if s as i64 as u64 != 0x80000000 { return 18 }              // u32 → i64: sıfırla genişlemiş bitler aynen
+    if s as i64 as u64 != 0x80000000 { return 18 }              // u32 → i64: zero-extended bits unchanged
     let t: i16 = -32768
-    if t as i8 as u64 != 0 { return 19 }                        // i16 → i8: 0x8000 → düşük bayt 0
+    if t as i8 as u64 != 0 { return 19 }                        // i16 → i8: 0x8000 → low byte 0
     let u: i64 = -1
-    if u as u64 != 0xFFFFFFFFFFFFFFFF { return 20 }             // i64 → u64: aynen
+    if u as u64 != 0xFFFFFFFFFFFFFFFF { return 20 }             // i64 → u64: unchanged
     let v: word = 0x17F
     if v as i8 as u64 != 127 { return 21 }                      // word → i8: 0x7F → 127
     let x: u8 = 0xF0
-    if x as i16 as u64 != 0xF0 { return 22 }                    // u8 → i16: 240 sığar, işaret biti yok
+    if x as i16 as u64 != 0xF0 { return 22 }                    // u8 → i16: 240 fits, no sign bit
     return 0
 }

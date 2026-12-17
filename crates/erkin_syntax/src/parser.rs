@@ -1,23 +1,23 @@
-//! Özyinelemeli iniş ayrıştırıcı (çekirdek).
+//! Recursive-descent parser (core).
 //!
-//! Üst seviyede `@katman`, `static`, `fn` ve kontratlara devredilen bildirimler vardır.
-//! Çekirdeğin tanımadığı her kelime ya da noktalama `E0006` ile adıyla reddedilir;
-//! hiçbiri yok sayılmaz. Tür işaretleri, `.`, `[]`, `as`, `/`, `%` okunur ama
-//! anlamlandırılmaz: anlamlarını kontratlar verir, kalanları `lower` reddeder.
+//! The top level holds `@layer`, `static`, `fn` and declarations handed over to contracts.
+//! Every word or punctuation the core does not recognise is rejected by name with `E0006`;
+//! none is ignored. Type annotations, `.`, `[]`, `as`, `/`, `%` are read but given no
+//! meaning: contracts give them meaning, and `lower` rejects whatever is left over.
 
 use crate::ast::*;
 use crate::diag::{self, Diagnostic};
 use crate::lexer::{lex, Tok, Token};
 use crate::span::Span;
 
-/// Anahtar kelimeler; ad olarak kullanılamaz.
+/// Keywords; they cannot be used as names.
 const KEYWORDS: [&str; 16] = [
     "fn", "let", "return", "if", "else", "label", "goto", "static", "raw", "clobbers", "as", "use", "pub", "const", "break", "continue",
 ];
 
-/// İkili işleç öncelik merdiveni, gevşekten sıkıya: önce kısa devreli `||` ve
-/// `&&`, sonra karşılaştırma (`CMP_LEVEL`; zincirlenmez); ötekiler sola bağlıdır. En sıkı seviyenin altında `as`, onun
-/// altında tekli işleçler ve sonekler (`.ad`, `[e]`, çağrı) gelir.
+/// The binary operator precedence ladder, from loosest to tightest: first the short-circuit `||`
+/// and `&&`, then comparison (`CMP_LEVEL`; not chainable); the others are left-associative. Below
+/// the tightest level comes `as`, and below it the unary operators and suffixes (`.name`, `[e]`, call).
 const LEVELS: [&[(&str, BinOp)]; 9] = [
     &[("||", BinOp::LogOr)],
     &[("&&", BinOp::LogAnd)],
@@ -30,28 +30,28 @@ const LEVELS: [&[(&str, BinOp)]; 9] = [
     &[("*", BinOp::Mul), ("/", BinOp::Div), ("%", BinOp::Rem)],
 ];
 
-/// Karşılaştırma seviyesinin `LEVELS` içindeki yeri.
+/// The position of the comparison level in `LEVELS`.
 const CMP_LEVEL: usize = 2;
 
-/// Biçim devretme arayüzü: kelime tablosundaki bir kelimeyi ayrıştırmayı kontrata verir.
+/// The form delegation interface: hands the parsing of a word in the word table to a contract.
 pub trait FormHost {
-    /// Kelimeyi sahiplenen kontratın adı.
+    /// The name of the contract that owns the word.
     fn owns(&self, word: &str) -> Option<String>;
-    /// Kelime tüketildikten sonra çağrılır; kalan ayrıştırmayı `cur` ile yürütür.
+    /// Called after the word is consumed; drives the remaining parsing with `cur`.
     ///
-    /// `&self` alır: iç içe biçimlerde `cur.parse_block()` aynı host'un `expand`'ine
-    /// **bu çağrı sürerken** yeniden girer. Host değişen durumunu `Cell`/`RefCell` ile
-    /// tutar ve `cur`'u çağırırken hiçbir `RefCell` ödüncünü açık bırakmaz; bırakırsa
-    /// sonuç tanımsız davranış değil, adıyla bir paniktir.
+    /// Takes `&self`: with nested forms, `cur.parse_block()` re-enters the same host's `expand`
+    /// **while this call is still running**. The host keeps its changing state in `Cell`/`RefCell`
+    /// and never leaves a `RefCell` borrow open while calling `cur`; if it does, the result is
+    /// not undefined behaviour but a panic with a name.
     fn expand(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic>;
-    /// Üst seviye biçim: kelime tüketildikten sonra çağrılır; dönen bildirim
-    /// `Program.decls`'e girer. Varsayılan: kelimeyi tanıyan kontrat yok.
+    /// A top-level form: called after the word is consumed; the returned declaration goes
+    /// into `Program.decls`. Default: no contract recognises the word.
     fn expand_decl(&self, word: &str, at: Span, _cur: &mut Cursor) -> Result<Decl, Diagnostic> {
         Err(diag::no_contract_for(word, at))
     }
 }
 
-/// Hiçbir kelimeyi sahiplenmeyen host (yalnız çekirdek).
+/// A host that owns no word (core only).
 pub struct NoForms;
 
 impl FormHost for NoForms {
@@ -64,7 +64,7 @@ impl FormHost for NoForms {
     }
 }
 
-/// Ayrıştırıcının `FormHost::expand`'a açtığı imleç: kelimeden sonrasını okur.
+/// The cursor the parser opens to `FormHost::expand`: it reads what follows the word.
 pub struct Cursor<'a, 'h> {
     p: &'a mut Parser<'h>,
 }
@@ -74,13 +74,13 @@ impl Cursor<'_, '_> {
         self.p.expr()
     }
 
-    /// `{ ... }`: iç biçimler aynı host ile açılır (iç içe genişletme).
+    /// `{ ... }`: inner forms are opened with the same host (nested expansion).
     pub fn parse_block(&mut self) -> Result<Vec<Stmt>, Diagnostic> {
         self.p.block()
     }
 
     pub fn parse_ident(&mut self) -> Result<(String, Span), Diagnostic> {
-        self.p.name("ad")
+        self.p.name("a name")
     }
 
     pub fn expect_word(&mut self, w: &str) -> Result<(), Diagnostic> {
@@ -92,7 +92,7 @@ impl Cursor<'_, '_> {
         }
     }
 
-    /// Sembol bekler: işleçler (`Op`), `=` ve `{ } ( ) [ ] ,` (M4-3).
+    /// Expects a symbol: operators (`Op`), `=` and `{ } ( ) [ ] ,` (M4-3).
     pub fn expect_symbol(&mut self, s: &str) -> Result<(), Diagnostic> {
         if self.peek_symbol(s) {
             self.p.bump();
@@ -102,9 +102,9 @@ impl Cursor<'_, '_> {
         }
     }
 
-    /// Tüketmeden: sıradaki belirteç bu sembol mü? `expect_symbol` ile aynı kümeyi tanır.
+    /// Without consuming: is the next token this symbol? Recognises the same set as `expect_symbol`.
     pub fn peek_symbol(&self, s: &str) -> bool {
-        // `=` işleç değil, kendi belirteci (`Tok::Eq`); parantezler ve virgül de öyle.
+        // `=` is not an operator but its own token (`Tok::Eq`); so are brackets and the comma.
         match self.p.peek() {
             Tok::Op(o) => *o == s,
             Tok::Eq => s == "=",
@@ -119,28 +119,28 @@ impl Cursor<'_, '_> {
         }
     }
 
-    /// Satır sonlarını atlar (çok satırlı gövdeler için, M4-3).
+    /// Skips line ends (for multi-line bodies, M4-3).
     pub fn skip_newlines(&mut self) {
         self.p.skip_newlines();
     }
 
-    /// Tür ifadesi: `ad` · `*T` · `[T; N]`.
+    /// A type expression: `name` · `*T` · `[T; N]`.
     pub fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic> {
         self.p.type_expr()
     }
 
-    /// Tüketmeden: sıradaki belirteç bu kelime mi?
+    /// Without consuming: is the next token this word?
     pub fn peek_word(&self, w: &str) -> bool {
         matches!(self.p.peek(), Tok::Ident(n) if n == w)
     }
 
-    /// Bu ad, açılmakta olan fonksiyonda **şimdiye kadar** parametre, `let` ya da
-    /// `let ad[N]` olarak bildirildi mi? Genişletmeden dönen `let`'ler de sayılır.
+    /// Has this name been declared **so far** in the function being opened, as a parameter, a `let`
+    /// or a `let name[N]`? `let`s returned from expansions count too.
     pub fn declared(&self, name: &str) -> bool {
         self.p.declared.iter().any(|d| d == name)
     }
 
-    /// Sıradaki belirtecin konumu.
+    /// The location of the next token.
     pub fn span(&self) -> Span {
         self.p.span()
     }
@@ -148,9 +148,9 @@ impl Cursor<'_, '_> {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
-    /// Uygulama kodu: `meta.`/`base.`/`contract` yasak.
+    /// Application code: `meta.`/`base.`/`contract` are forbidden.
     App,
-    /// Kontrat dosyası.
+    /// A contract file.
     Contract,
 }
 
@@ -158,13 +158,13 @@ struct Parser<'h> {
     toks: Vec<Token>,
     pos: usize,
     mode: Mode,
-    /// Bu ayrıştırma boyunca yaşayan host. Paylaşılan ödünçtür: iç içe genişletmede
-    /// `expand` sürerken aynı host'a yeniden girilir (bkz. `FormHost::expand`).
+    /// The host that lives for the whole parse. It is a shared borrow: with nested expansion the
+    /// same host is re-entered while `expand` is running (see `FormHost::expand`).
     host: &'h dyn FormHost,
     expansions: Vec<(Span, String)>,
-    /// Açılmakta olan fonksiyonda şimdiye kadar bildirilen adlar.
+    /// The names declared so far in the function being opened.
     declared: Vec<String>,
-    /// Kaynak satırları: lexer yorumları atar; `use a//b`'deki boş parçayı görmek için.
+    /// Source lines: the lexer drops comments; needed to see the empty part in `use a//b`.
     lines: Vec<Vec<char>>,
 }
 
@@ -176,26 +176,26 @@ pub fn parse_with(src: &str, host: &dyn FormHost) -> Result<Program, Diagnostic>
     parse_with_file(src, host, 0)
 }
 
-/// `parse_with` gibi, ama her konuma (teşhisler dahil) `file` dosya kimliğini yazar.
+/// Like `parse_with`, but writes the file id `file` into every location (diagnostics included).
 pub fn parse_with_file(src: &str, host: &dyn FormHost, file: u32) -> Result<Program, Diagnostic> {
     let mut p = Parser::new(src, host, Mode::App, file)?;
     p.program()
 }
 
-/// Kontrat dosyasını ayrıştırır: `@katman` satırları ve tam bir `contract` bildirimi.
+/// Parses a contract file: `@layer` lines and one complete `contract` declaration.
 pub fn parse_contract(src: &str, host: &dyn FormHost) -> Result<ContractFile, Diagnostic> {
     let mut p = Parser::new(src, host, Mode::Contract, 0)?;
     p.contract_file()
 }
 
-/// B2: profil dosyasını ayrıştırır: `profile <ad> { contracts [..]  forbid [..] }`. Satır sonları
-/// ve yorumlar serbesttir; listelerde sondaki virgül olabilir. Bilinmeyen anahtar, aynı anahtar
-/// iki kez, listede aynı ad iki kez, ikinci `profile` bloğu ve her biçim bozukluğu E0075.
+/// B2: parses a profile file: `profile <name> { contracts [..]  forbid [..] }`. Line ends and
+/// comments are free; lists may have a trailing comma. An unknown key, the same key twice, the
+/// same name twice in a list, a second `profile` block and any malformed form are E0075.
 pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
     let toks = lex(src).map_err(|d| diag::profile_syntax(&d.message, d.span.unwrap_or(Span::new(1, 1))))?;
     let toks: Vec<Token> = toks.into_iter().filter(|t| t.tok != Tok::Newline).collect();
     let mut i = 0;
-    let bad = |t: &Token, want: &str| diag::profile_syntax(&format!("{want} bekleniyordu, {} bulundu", diag::describe(&t.tok)), t.span);
+    let bad = |t: &Token, want: &str| diag::profile_syntax(&format!("expected {want}, found {}", diag::describe(&t.tok)), t.span);
     let ident = |t: &Token| match &t.tok {
         Tok::Ident(w) => Some(w.clone()),
         _ => None,
@@ -204,7 +204,7 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
         return Err(bad(&toks[i], "`profile`"));
     }
     i += 1;
-    let Some(name) = ident(&toks[i]) else { return Err(bad(&toks[i], "profil adı")) };
+    let Some(name) = ident(&toks[i]) else { return Err(bad(&toks[i], "a profile name")) };
     let name_span = toks[i].span;
     i += 1;
     if toks[i].tok != Tok::LBrace {
@@ -222,7 +222,7 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
             }
             Tok::Ident(key) if key == "contracts" || key == "forbid" => {
                 if seen.contains(key) {
-                    return Err(diag::profile_syntax(&format!("`{key}` iki kez yazılmış"), t.span));
+                    return Err(diag::profile_syntax(&format!("`{key}` written twice"), t.span));
                 }
                 seen.push(key.clone());
                 i += 1;
@@ -240,17 +240,17 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
                         }
                         Tok::Ident(w) => {
                             if list.iter().any(|(x, _)| x == w) {
-                                return Err(diag::profile_syntax(&format!("`{w}` `{key}` listesinde iki kez"), t.span));
+                                return Err(diag::profile_syntax(&format!("`{w}` twice in the `{key}` list"), t.span));
                             }
                             list.push((w.clone(), t.span));
                             i += 1;
                             match &toks[i].tok {
                                 Tok::Comma => i += 1,
                                 Tok::RBracket => {}
-                                _ => return Err(bad(&toks[i], "`,` ya da `]`")),
+                                _ => return Err(bad(&toks[i], "`,` or `]`")),
                             }
                         }
-                        _ => return Err(bad(t, "ad ya da `]`")),
+                        _ => return Err(bad(t, "a name or `]`")),
                     }
                 }
                 if key == "contracts" {
@@ -260,19 +260,19 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
                 }
             }
             Tok::Ident(key) => {
-                return Err(diag::profile_syntax(&format!("bilinmeyen anahtar `{key}` (yalnız `contracts` ve `forbid`)"), t.span));
+                return Err(diag::profile_syntax(&format!("unknown key `{key}` (only `contracts` and `forbid`)"), t.span));
             }
-            _ => return Err(bad(t, "`contracts`, `forbid` ya da `}`")),
+            _ => return Err(bad(t, "`contracts`, `forbid` or `}`")),
         }
     }
     if toks[i].tok != Tok::Eof {
-        return Err(diag::profile_syntax("dosyada tek `profile` bloğu olur", toks[i].span));
+        return Err(diag::profile_syntax("a file holds a single `profile` block", toks[i].span));
     }
     Ok(prof)
 }
 
 impl<'h> Parser<'h> {
-    /// Bütün konumlar (sözcük hataları dahil) `file` dosya kimliğini taşır.
+    /// Every location (lexical errors included) carries the file id `file`.
     fn new(src: &str, host: &'h dyn FormHost, mode: Mode, file: u32) -> Result<Parser<'h>, Diagnostic> {
         let mut toks = lex(src).map_err(|mut d| {
             if let Some(s) = &mut d.span {
@@ -292,7 +292,7 @@ impl<'h> Parser<'h> {
     }
 
     fn peek_at(&self, n: usize) -> &Tok {
-        // Eof her zaman sondadır; ötesine bakılırsa Eof döner.
+        // Eof is always last; looking past it returns Eof.
         &self.toks[(self.pos + n).min(self.toks.len() - 1)].tok
     }
 
@@ -314,7 +314,7 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// Beklenen belirteç değilse `E0005`; `Other` ise çekirdekte olmayan noktalama.
+    /// `E0005` if it is not the expected token; for `Other`, punctuation that is not in the core.
     fn expect(&mut self, want: Tok, what: &str) -> Result<Token, Diagnostic> {
         if *self.peek() == want {
             Ok(self.bump())
@@ -326,14 +326,14 @@ impl<'h> Parser<'h> {
     fn unexpected(&self, what: &str) -> Diagnostic {
         match self.peek() {
             Tok::Other(c) => diag::not_in_core_yet(&c.to_string(), self.span()),
-            // `.` ve `..` çekirdekte anlam taşımaz; kontrat dosyasında da yalnız
-            // `meta.`/`base.` ve `expect_symbol("..")` içindir.
+            // `.` and `..` carry no meaning in the core; in a contract file too they are only
+            // for `meta.`/`base.` and `expect_symbol("..")`.
             Tok::Op(o @ ("." | "..")) => diag::not_in_core_yet(o, self.span()),
             t => diag::expected(what, &diag::describe(t), self.span()),
         }
     }
 
-    /// Her zaman `E0005` (yalnız çekirdek dışı noktalama adıyla `E0006`).
+    /// Always `E0005` (only punctuation outside the core gets `E0006`, by name).
     fn expected_here(&self, what: &str) -> Diagnostic {
         match self.peek() {
             Tok::Other(c) => diag::not_in_core_yet(&c.to_string(), self.span()),
@@ -341,12 +341,12 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// Kelime tablosundaki kelimeyi sahiplenen kontratın adı.
+    /// The name of the contract that owns a word in the word table.
     fn owner(&self, word: &str) -> Option<String> {
         self.host.owns(word)
     }
 
-    /// Kelime tablosundaki ad `let`/`fn`/`static` adı olamaz.
+    /// A name in the word table cannot be a `let`/`fn`/`static` name.
     fn not_a_form(&self, name: &str, span: Span) -> Result<(), Diagnostic> {
         match self.owner(name) {
             Some(_) => Err(diag::duplicate_name(name, span)),
@@ -354,7 +354,7 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// Anahtar kelime olmayan bir ad.
+    /// A name that is not a keyword.
     fn name(&mut self, what: &str) -> Result<(String, Span), Diagnostic> {
         match self.peek() {
             Tok::Ident(n) if !KEYWORDS.contains(&n.as_str()) => {
@@ -374,7 +374,7 @@ impl<'h> Parser<'h> {
         let mut decls = Vec::new();
         let mut uses = Vec::new();
         let mut consts = Vec::new();
-        // `use` satırının konumu; `use` yalnız katmanlardan sonra ve öğelerden önce gelir.
+        // Location of the `use` line; `use` comes only after the layers and before the items.
         let mut use_at: Option<Span> = None;
         let mut seen_item = false;
         loop {
@@ -392,10 +392,10 @@ impl<'h> Parser<'h> {
                         return Err(diag::use_misplaced(u));
                     }
                     self.bump();
-                    let (name, _) = self.name("katman adı")?;
+                    let (name, _) = self.name("a layer name")?;
                     layers.push((name, span));
                     if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
-                        return Err(self.unexpected("satır sonu"));
+                        return Err(self.unexpected("end of line"));
                     }
                 }
                 Tok::Ident(w) if w == "use" => {
@@ -417,7 +417,7 @@ impl<'h> Parser<'h> {
                             d.public = true;
                             decls.push(d);
                         }
-                        _ => return Err(self.unexpected("`pub`'dan sonra `fn`, `static`, `const` ya da bildirim")),
+                        _ => return Err(self.unexpected("`fn`, `static`, `const` or a declaration after `pub`")),
                     }
                 }
                 Tok::Ident(w) if w == "static" => statics.push(self.static_def(false)?),
@@ -428,7 +428,7 @@ impl<'h> Parser<'h> {
                     decls.push(self.decl(w)?);
                 }
                 Tok::Ident(w) => return Err(diag::not_in_core_yet(&w, span)),
-                _ => return Err(self.unexpected("`fn` ya da `@katman`")),
+                _ => return Err(self.unexpected("`fn` or `@layer`")),
             }
         }
         Ok(Program {
@@ -443,11 +443,11 @@ impl<'h> Parser<'h> {
         })
     }
 
-    /// `[pub] const AD = değer` (`pub` tüketildi); değer tamsayı (karakter sabiti dahil),
-    /// `-tamsayı` ya da bir ad, ardından satır sonu. Kural ihlali E0072, konum ad.
+    /// `[pub] const NAME = value` (`pub` consumed); the value is an integer (character literals
+    /// included), `-integer` or a name, followed by a line end. A rule violation is E0072, at the name.
     fn const_def(&mut self, public: bool) -> Result<ConstDef, Diagnostic> {
         let span = self.bump().span; // `const`
-        let (name, name_span) = self.name("const adı")?;
+        let (name, name_span) = self.name("a const name")?;
         self.not_a_form(&name, name_span)?;
         let bad = || diag::const_bad_value(&name, name_span);
         if *self.peek() != Tok::Eq {
@@ -482,7 +482,7 @@ impl<'h> Parser<'h> {
         Ok(ConstDef { name, value, public, span, name_span })
     }
 
-    /// Boyut yerinde: tamsayı literali ya da (birleştirmede çözülecek) `const` adı.
+    /// In a size position: an integer literal or a `const` name (resolved during merging).
     fn size_or_const(&mut self) -> Option<(u64, Option<(String, Span)>)> {
         let at = self.span();
         match self.peek().clone() {
@@ -498,7 +498,7 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// `use` tüketildi: `a, b/c` ve satır sonu. Her sözdizimi hatası `E0055`.
+    /// `use` consumed: `a, b/c` and a line end. Every syntax error is `E0055`.
     fn use_list(&mut self) -> Result<Vec<(String, Span)>, Diagnostic> {
         let mut out = Vec::new();
         loop {
@@ -513,8 +513,8 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// Bir `use` öğesi: `ad ('/' ad)*`, araları boşluksuz. Konum ilk parçanın başıdır.
-    /// `..`, boş parça, baştaki ya da sondaki `/` E0055.
+    /// One `use` item: `name ('/' name)*`, without spaces. The location is the start of the first part.
+    /// `..`, an empty part, a leading or trailing `/` are E0055.
     fn use_path(&mut self) -> Result<(String, Span), Diagnostic> {
         let at = self.span();
         let mut path = String::new();
@@ -526,7 +526,7 @@ impl<'h> Parser<'h> {
             };
             self.bump();
             path.push_str(&name);
-            // Tanımlayıcılar ASCII'dir; sütun karakter sayar.
+            // Identifiers are ASCII; the column counts characters.
             let end = Span { col: part.col + name.len() as u32, ..part };
             if self.comment_at(end) {
                 return Err(diag::use_empty_part(end));
@@ -542,27 +542,27 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// `s` konumunda `//` (lexer'ın attığı bir yorum) başlıyor mu.
+    /// Does a `//` (a comment the lexer dropped) start at location `s`?
     fn comment_at(&self, s: Span) -> bool {
         let Some(line) = self.lines.get(s.line as usize - 1) else { return false };
         let i = s.col as usize - 1;
         line.get(i) == Some(&'/') && line.get(i + 1) == Some(&'/')
     }
 
-    /// Üst seviye kontrat kelimesi: ayrıştırma sahibi kontratın `expand_decl`'ine devredilir.
+    /// A top-level contract word: parsing is handed to the owning contract's `expand_decl`.
     fn decl(&mut self, word: String) -> Result<Decl, Diagnostic> {
-        let owner = self.owner(&word).expect("çağıran sahibi denetledi");
+        let owner = self.owner(&word).expect("the caller checked the owner");
         let at = self.bump().span;
         self.expansions.push((at, owner));
         let host = self.host;
         let d = host.expand_decl(&word, at, &mut Cursor { p: self })?;
         if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
-            return Err(self.unexpected("satır sonu"));
+            return Err(self.unexpected("end of line"));
         }
         Ok(d)
     }
 
-    /// `@katman`lar, sonra tam bir `contract`; fazlası ya da eksiği `E0005`.
+    /// `@layer`s, then one complete `contract`; anything more or less is `E0005`.
     fn contract_file(&mut self) -> Result<ContractFile, Diagnostic> {
         let mut layers = Vec::new();
         loop {
@@ -571,10 +571,10 @@ impl<'h> Parser<'h> {
                 break;
             }
             let span = self.bump().span;
-            let (name, _) = self.name("katman adı")?;
+            let (name, _) = self.name("a layer name")?;
             layers.push((name, span));
             if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
-                return Err(self.unexpected("satır sonu"));
+                return Err(self.unexpected("end of line"));
             }
         }
         if matches!(self.peek(), Tok::Ident(w) if w == "const") {
@@ -586,15 +586,15 @@ impl<'h> Parser<'h> {
         let contract = self.contract_def()?;
         self.skip_newlines();
         if *self.peek() != Tok::Eof {
-            return Err(self.unexpected("dosya sonu (dosyada tek `contract` olur)"));
+            return Err(self.unexpected("end of file (a file holds a single `contract`)"));
         }
         Ok(ContractFile { layers, contract })
     }
 
-    /// `contract ad [extends ad | extends "yol"] { .. }`
+    /// `contract name [extends name | extends "path"] { .. }`
     fn contract_def(&mut self) -> Result<ContractDef, Diagnostic> {
         let span = self.bump().span; // `contract`
-        let (name, _) = self.name("kontrat adı")?;
+        let (name, _) = self.name("a contract name")?;
         let mut extends = None;
         if matches!(self.peek(), Tok::Ident(w) if w == "extends") {
             self.bump();
@@ -604,7 +604,7 @@ impl<'h> Parser<'h> {
                     self.bump();
                     ExtendsTarget::Path(String::from_utf8_lossy(&b).into_owned())
                 }
-                _ => ExtendsTarget::Name(self.name("kontrat adı ya da \"yol\"")?.0),
+                _ => ExtendsTarget::Name(self.name("a contract name or \"path\"")?.0),
             };
             extends = Some((target, at));
         }
@@ -674,13 +674,13 @@ impl<'h> Parser<'h> {
                     }
                     def.helpers.push(f);
                 }
-                _ => return Err(self.unexpected("`keywords`, `uses`, `provides`, `libs`, `parse`, `lower`, `program` ya da `fn`")),
+                _ => return Err(self.unexpected("`keywords`, `uses`, `provides`, `libs`, `parse`, `lower`, `program` or `fn`")),
             }
         }
         Ok(def)
     }
 
-    /// `libs [a, b/c]`: `use` yolları listesi (dizinli modüller).
+    /// `libs [a, b/c]`: a list of `use` paths (modules in directories).
     fn libs_list(&mut self) -> Result<Vec<(String, Span)>, Diagnostic> {
         self.expect(Tok::LBracket, "`[`")?;
         let mut out = Vec::new();
@@ -694,13 +694,13 @@ impl<'h> Parser<'h> {
                 }
             }
         }
-        self.expect(Tok::RBracket, "`]` ya da `,`")?;
+        self.expect(Tok::RBracket, "`]` or `,`")?;
         Ok(out)
     }
 
-    /// `[a, b]`: ad listesi.
-    /// `allow_core`: çekirdek anahtar kelimeleri de ad sayılır (`keywords` listesi; yükleyici
-    /// onları E0043 ile adıyla reddeder, "beklenmeyen token" değil).
+    /// `[a, b]`: a list of names.
+    /// `allow_core`: core keywords count as names too (the `keywords` list; the loader rejects
+    /// them by name with E0043, not as an "unexpected token").
     fn word_list(&mut self, allow_core: bool) -> Result<Vec<(String, Span)>, Diagnostic> {
         self.expect(Tok::LBracket, "`[`")?;
         let mut out = Vec::new();
@@ -711,7 +711,7 @@ impl<'h> Parser<'h> {
                         let span = self.bump().span;
                         out.push((w, span));
                     }
-                    _ => out.push(self.name("ad")?),
+                    _ => out.push(self.name("a name")?),
                 }
                 if *self.peek() == Tok::Comma {
                     self.bump();
@@ -720,14 +720,14 @@ impl<'h> Parser<'h> {
                 }
             }
         }
-        self.expect(Tok::RBracket, "`]` ya da `,`")?;
+        self.expect(Tok::RBracket, "`]` or `,`")?;
         Ok(out)
     }
 
-    /// `public`: önünde `pub` vardı; `pub main` `E0062`.
+    /// `public`: there was a `pub` before it; `pub main` is `E0062`.
     fn function(&mut self, public: bool) -> Result<FnDef, Diagnostic> {
         let span = self.bump().span; // `fn`
-        let (name, name_span) = self.name("fonksiyon adı")?;
+        let (name, name_span) = self.name("a function name")?;
         self.not_a_form(&name, name_span)?;
         if public && name == "main" {
             return Err(diag::pub_main(name_span));
@@ -737,7 +737,7 @@ impl<'h> Parser<'h> {
         Ok(f)
     }
 
-    /// Ad okundu; `(a[: T], ..) [-> T] { gövde }`.
+    /// The name has been read; `(a[: T], ..) [-> T] { body }`.
     fn function_rest(&mut self, name: String, span: Span) -> Result<FnDef, Diagnostic> {
         self.expect(Tok::LParen, "`(`")?;
         let mut params = Vec::new();
@@ -745,8 +745,8 @@ impl<'h> Parser<'h> {
         let mut param_spans = Vec::new();
         if *self.peek() != Tok::RParen {
             loop {
-                let (ad, at) = self.name("parametre adı")?;
-                params.push(ad);
+                let (param, at) = self.name("a parameter name")?;
+                params.push(param);
                 param_spans.push(at);
                 param_types.push(self.type_mark()?);
                 if *self.peek() == Tok::Comma {
@@ -768,7 +768,7 @@ impl<'h> Parser<'h> {
         Ok(FnDef { name, params, param_types, param_spans, ret, body, public: false, span })
     }
 
-    /// İsteğe bağlı `: T`.
+    /// An optional `: T`.
     fn type_mark(&mut self) -> Result<Option<TypeExpr>, Diagnostic> {
         if *self.peek() != Tok::Op(":") {
             return Ok(None);
@@ -777,7 +777,7 @@ impl<'h> Parser<'h> {
         Ok(Some(self.type_expr()?))
     }
 
-    /// `T := ad | *T | [T; N]` (N tamsayı literali).
+    /// `T := name | *T | [T; N]` (N an integer literal).
     fn type_expr(&mut self) -> Result<TypeExpr, Diagnostic> {
         let span = self.span();
         match self.peek().clone() {
@@ -795,21 +795,21 @@ impl<'h> Parser<'h> {
                 let t = match self.size_or_const() {
                     Some((n, None)) => TypeExpr::Array(Box::new(elem), n, span),
                     Some((_, Some((name, _)))) => TypeExpr::ArrayConst(Box::new(elem), name, span),
-                    None => return Err(self.unexpected("dizi boyutu (tamsayı ya da `const` adı)")),
+                    None => return Err(self.unexpected("an array size (an integer or a `const` name)")),
                 };
                 self.expect(Tok::RBracket, "`]`")?;
                 Ok(t)
             }
-            Tok::Ident(_) => Ok(TypeExpr::Name(self.name("tür")?.0, span)),
-            _ => Err(self.unexpected("tür")),
+            Tok::Ident(_) => Ok(TypeExpr::Name(self.name("a type")?.0, span)),
+            _ => Err(self.unexpected("a type")),
         }
     }
 
-    /// `static ad[boyut] [= [b0, ..]]` ya da `static ad: T [= e | = [e, ..]]`: boyut bir
-    /// tamsayı literalidir; sıfır ve ilk değer denetimi indirmede.
+    /// `static name[size] [= [b0, ..]]` or `static name: T [= e | = [e, ..]]`: the size is an
+    /// integer literal; zero and the initial value are checked during lowering.
     fn static_def(&mut self, public: bool) -> Result<StaticDef, Diagnostic> {
         let span = self.bump().span; // `static`
-        let (name, name_span) = self.name("static adı")?;
+        let (name, name_span) = self.name("a static name")?;
         self.not_a_form(&name, name_span)?;
         if let Some(ty) = self.type_mark()? {
             let init_expr = if *self.peek() == Tok::Eq {
@@ -821,9 +821,9 @@ impl<'h> Parser<'h> {
             self.end_of_line()?;
             return Ok(StaticDef { name, size: None, size_const: None, ty: Some(ty), init: None, init_expr, public, span });
         }
-        self.expect(Tok::LBracket, "`[` ya da `:`")?;
+        self.expect(Tok::LBracket, "`[` or `:`")?;
         let Some((size, size_const)) = self.size_or_const() else {
-            return Err(self.unexpected("boyut (tamsayı ya da `const` adı)"));
+            return Err(self.unexpected("a size (an integer or a `const` name)"));
         };
         self.expect(Tok::RBracket, "`]`")?;
         let init = if *self.peek() == Tok::Eq {
@@ -836,16 +836,16 @@ impl<'h> Parser<'h> {
         Ok(StaticDef { name, size: Some(size), size_const, ty: None, init, init_expr: None, public, span })
     }
 
-    /// Satır sonu ya da dosya sonu bekler (tüketmez).
+    /// Expects a line end or the end of the file (does not consume it).
     fn end_of_line(&self) -> Result<(), Diagnostic> {
         if matches!(self.peek(), Tok::Newline | Tok::Eof) {
             Ok(())
         } else {
-            Err(self.unexpected("satır sonu"))
+            Err(self.unexpected("end of line"))
         }
     }
 
-    /// `[b0, b1, ..]`: tamsayı literalleri (boş liste geçerli); çok satırlı olabilir.
+    /// `[b0, b1, ..]`: integer literals (an empty list is valid); may span several lines.
     fn byte_list(&mut self) -> Result<Vec<(u64, Span)>, Diagnostic> {
         self.expect(Tok::LBracket, "`[`")?;
         self.list_items(|p| {
@@ -855,14 +855,14 @@ impl<'h> Parser<'h> {
                     p.bump();
                     Ok((v, at))
                 }
-                _ => Err(p.unexpected("bayt (tamsayı)")),
+                _ => Err(p.unexpected("a byte (an integer)")),
             }
         })
     }
 
-    /// `[` tüketildi: `öğe, öğe, ..]` (`]` dahil). Çekirdeğin okuduğu köşeli parantezli
-    /// listelerde (B1.5) `[` ve `,` sonrasındaki ve `]` önündeki satır sonları atlanır (yorumları
-    /// lexer zaten atar); sondaki virgül serbesttir. Liste dışında satır sonu deyim bitirir.
+    /// `[` consumed: `item, item, ..]` (`]` included). In the bracketed lists the core reads (B1.5),
+    /// line ends after `[` and `,` and before `]` are skipped (the lexer already drops comments);
+    /// a trailing comma is free. Outside a list a line end ends the statement.
     fn list_items<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T, Diagnostic>) -> Result<Vec<T>, Diagnostic> {
         let mut out = Vec::new();
         self.skip_newlines();
@@ -875,11 +875,11 @@ impl<'h> Parser<'h> {
             self.bump();
             self.skip_newlines();
         }
-        self.expect(Tok::RBracket, "`]` ya da `,`")?;
+        self.expect(Tok::RBracket, "`]` or `,`")?;
         Ok(out)
     }
 
-    /// Türlü static'in ilk değeri: `[e, ..]` liste, değilse tek ifade.
+    /// The initial value of a typed static: a `[e, ..]` list, otherwise a single expression.
     fn static_init_expr(&mut self) -> Result<StaticInit, Diagnostic> {
         if *self.peek() != Tok::LBracket {
             return Ok(StaticInit::Scalar(self.expr()?));
@@ -889,7 +889,7 @@ impl<'h> Parser<'h> {
         Ok(StaticInit::List(items, at))
     }
 
-    /// `{ deyimler }`: kapanan `}` tüketilir.
+    /// `{ statements }`: the closing `}` is consumed.
     fn block(&mut self) -> Result<Vec<Stmt>, Diagnostic> {
         self.expect(Tok::LBrace, "`{`")?;
         let mut body = Vec::new();
@@ -900,28 +900,28 @@ impl<'h> Parser<'h> {
                 break;
             }
             self.statement_into(&mut body)?;
-            // Deyim satır sonu ya da `}` ile biter (`}` tüketilmez).
+            // A statement ends with a line end or `}` (the `}` is not consumed).
             match self.peek() {
                 Tok::Newline => {
                     self.bump();
                 }
                 Tok::RBrace => {}
-                _ => return Err(self.unexpected("satır sonu ya da `}`")),
+                _ => return Err(self.unexpected("end of line or `}`")),
             }
         }
         Ok(body)
     }
 
-    /// Bir deyim okur. Kelime tablosundaki bir kelimeyse ayrıştırma host'a devredilir ve
-    /// dönen deyimler yerinde eklenir.
+    /// Reads one statement. If it is a word in the word table, parsing is handed to the host and
+    /// the returned statements are inserted in place.
     fn statement_into(&mut self, out: &mut Vec<Stmt>) -> Result<(), Diagnostic> {
         if let Tok::Ident(w) = self.peek().clone() {
             if !KEYWORDS.contains(&w.as_str()) {
                 if let Some(owner) = self.owner(&w) {
                     let at = self.bump().span;
                     self.expansions.push((at, owner));
-                    // `host` paylaşılan ödünçtür; `expand` sürerken `Cursor` aracılığıyla
-                    // aynı host'a yeniden girilebilir (iç içe biçimler).
+                    // `host` is a shared borrow; while `expand` runs the same host may be
+                    // re-entered through the `Cursor` (nested forms).
                     let host = self.host;
                     let stmts = host.expand(&w, at, &mut Cursor { p: self })?;
                     self.declare_all(&stmts);
@@ -934,7 +934,7 @@ impl<'h> Parser<'h> {
         Ok(())
     }
 
-    /// Genişletmeden dönen deyimlerdeki `let`'leri (iç bloklar dahil) bildirilmiş sayar.
+    /// Counts the `let`s (inner blocks included) in statements returned from an expansion as declared.
     fn declare_all(&mut self, stmts: &[Stmt]) {
         for s in stmts {
             match s {
@@ -950,7 +950,7 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// `if ifade { .. } [else { .. } | else if ..]`; `else` kapanan `}` ile aynı satırda.
+    /// `if expr { .. } [else { .. } | else if ..]`; `else` on the same line as the closing `}`.
     fn if_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         let span = self.bump().span; // `if`
         let cond = self.expr()?;
@@ -968,7 +968,7 @@ impl<'h> Parser<'h> {
         Ok(Stmt::If { cond, then, els, span })
     }
 
-    /// `raw [bayt, ...] clobbers [yazmaç, ...]`
+    /// `raw [byte, ...] clobbers [register, ...]`
     fn raw_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         let span = self.bump().span; // `raw`
         let bytes = self.byte_list()?;
@@ -977,7 +977,7 @@ impl<'h> Parser<'h> {
         }
         self.bump();
         self.expect(Tok::LBracket, "`[`")?;
-        let clobbers = self.list_items(|p| p.name("yazmaç adı"))?;
+        let clobbers = self.list_items(|p| p.name("a register name"))?;
         Ok(Stmt::Raw { bytes, clobbers, span })
     }
 
@@ -993,11 +993,11 @@ impl<'h> Parser<'h> {
             Tok::Ident(w) if w == "if" => self.if_stmt(),
             Tok::Ident(w) if w == "label" || w == "goto" => {
                 self.bump();
-                let (name, _) = self.name("etiket adı")?;
+                let (name, _) = self.name("a label name")?;
                 Ok(if w == "label" { Stmt::Label { name, span } } else { Stmt::Goto { name, span } })
             }
             Tok::Ident(w) if w == "raw" => self.raw_stmt(),
-            // B1.5: çekirdek okur, anlamı döngü kontratından.
+            // B1.5: the core reads it, its meaning comes from a loop contract.
             Tok::Ident(w) if w == "break" || w == "continue" => {
                 self.bump();
                 Ok(if w == "break" { Stmt::Break(span) } else { Stmt::Continue(span) })
@@ -1006,11 +1006,11 @@ impl<'h> Parser<'h> {
                 Mode::Contract => diag::const_in_contract(span),
                 Mode::App => diag::const_not_top_level(span),
             }),
-            // `static` yalnız üst seviyede; gövdede çekirdek dışıdır.
+            // `static` only at the top level; in a body it is outside the core.
             Tok::Ident(w) if w == "static" => Err(diag::not_in_core_yet(&w, span)),
             Tok::Ident(w) if w == "use" => Err(diag::use_misplaced(span)),
-            Tok::Ident(w) if w == "pub" => Err(self.unexpected("deyim")),
-            Tok::Ident(w) if w == "fn" || w == "else" || w == "clobbers" => Err(self.unexpected("deyim")),
+            Tok::Ident(w) if w == "pub" => Err(self.unexpected("a statement")),
+            Tok::Ident(w) if w == "fn" || w == "else" || w == "clobbers" => Err(self.unexpected("a statement")),
             Tok::Ident(w) => match self.peek_at(1).clone() {
                 Tok::Eq => {
                     self.bump();
@@ -1020,9 +1020,9 @@ impl<'h> Parser<'h> {
                 }
                 Tok::LParen | Tok::LBracket | Tok::Op(_) | Tok::Newline | Tok::RBrace | Tok::Eof => self.expr_stmt(),
                 Tok::Ident(a) if a == "as" => self.expr_stmt(),
-                // `while x {`, `if c {` gibi: ad bir ifadeye değil, bilinmeyen bir
-                // deyim kelimesine benziyor.
-                // Kelimeyi sahiplenen kontrat yok: config'e eklenmemiş olabilir.
+                // Like `while x {`, `if c {`: the name looks not like an expression but like an
+                // unknown statement word.
+                // No contract owns the word: it may not have been added to the config.
                 Tok::Other(_) => Err(diag::no_contract_for(&w, span)),
                 _ => Err(diag::no_contract_for(&w, span)),
             },
@@ -1030,10 +1030,10 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// `let ad = e` · `let ad: T [= e]` · `let ad[N]`.
+    /// `let name = e` · `let name: T [= e]` · `let name[N]`.
     fn let_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         let span = self.bump().span; // `let`
-        let (name, name_span) = self.name("ad")?;
+        let (name, name_span) = self.name("a name")?;
         self.not_a_form(&name, name_span)?;
         if *self.peek() == Tok::LBracket {
             self.bump();
@@ -1049,7 +1049,7 @@ impl<'h> Parser<'h> {
         }
         let ty = self.type_mark()?;
         let value = if ty.is_none() || *self.peek() == Tok::Eq {
-            self.expect(Tok::Eq, "`=`, `:` ya da `[`")?;
+            self.expect(Tok::Eq, "`=`, `:` or `[`")?;
             Some(self.expr()?)
         } else {
             None
@@ -1058,7 +1058,7 @@ impl<'h> Parser<'h> {
         Ok(Stmt::Let { name, ty, value, span })
     }
 
-    /// İfade deyimi; ardından `=` gelirse hedef `Field`/`Index` ise `Set`, ad ise `Assign`.
+    /// An expression statement; if `=` follows, `Set` when the target is a `Field`/`Index`, `Assign` when it is a name.
     fn expr_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         let span = self.span();
         let e = self.expr()?;
@@ -1076,7 +1076,7 @@ impl<'h> Parser<'h> {
                 let value = self.expr()?;
                 Ok(Stmt::Assign { name, value, span })
             }
-            _ => Err(self.unexpected("satır sonu ya da `}` (yalnız ad, alan ya da indekse atanır)")),
+            _ => Err(self.unexpected("end of line or `}` (only a name, a field or an index can be assigned)")),
         }
     }
 
@@ -1084,7 +1084,7 @@ impl<'h> Parser<'h> {
         self.binary(0)
     }
 
-    /// Bu seviyedeki işleç mi? Öyleyse işleci döndürür (tüketmez).
+    /// Is this an operator of this level? If so returns the operator (does not consume it).
     fn level_op(&self, level: usize) -> Option<BinOp> {
         match self.peek() {
             Tok::Op(o) => LEVELS[level].iter().find(|(s, _)| s == o).map(|(_, op)| *op),
@@ -1103,9 +1103,9 @@ impl<'h> Parser<'h> {
             let rhs = self.binary(level + 1)?;
             lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), span };
             if level == CMP_LEVEL {
-                // Karşılaştırma zincirlenmez: `a < b < c` belirsizdir.
+                // Comparisons do not chain: `a < b < c` is ambiguous.
                 if self.level_op(CMP_LEVEL).is_some() {
-                    return Err(self.unexpected("satır sonu ya da `)` (karşılaştırmalar zincirlenmez)"));
+                    return Err(self.unexpected("end of line or `)` (comparisons do not chain)"));
                 }
                 break;
             }
@@ -1113,7 +1113,7 @@ impl<'h> Parser<'h> {
         Ok(lhs)
     }
 
-    /// `e as T`: tekliden gevşek, `* / %`'den sıkı; soldan bağlanır, tekrarlanabilir.
+    /// `e as T`: looser than unary, tighter than `* / %`; left-associative, repeatable.
     fn cast(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.span();
         let mut e = self.unary()?;
@@ -1136,8 +1136,8 @@ impl<'h> Parser<'h> {
             }
             Tok::Op("&") => {
                 self.bump();
-                let (name, ns) = self.name("ad (`&` ad ya da ad ile başlayan alan/indeks zinciri alır)")?;
-                // `&ad` ardından `.f`/`[i]` gelirse bütün zincirin adresi (M4-3).
+                let (name, ns) = self.name("a name (`&` takes a name or a field/index chain starting with a name)")?;
+                // If `.f`/`[i]` follows `&name`, it is the address of the whole chain (M4-3).
                 if matches!(self.peek(), Tok::Op(".") | Tok::LBracket) {
                     let place = self.suffixes(Expr::Name(name, ns), ns)?;
                     return Ok(Expr::AddrOfPlace { place: Box::new(place), span });
@@ -1148,21 +1148,21 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// Birincil ifade ve sonekleri: `.ad`, `[e]`.
+    /// A primary expression and its suffixes: `.name`, `[e]`.
     fn postfix(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.span();
         let e = self.primary()?;
         self.suffixes(e, span)
     }
 
-    /// `e`'ye ardışık `.ad` ve `[e]` soneklerini ekler; `span` zincirin başıdır.
+    /// Appends successive `.name` and `[e]` suffixes to `e`; `span` is the start of the chain.
     fn suffixes(&mut self, mut e: Expr, span: Span) -> Result<Expr, Diagnostic> {
         loop {
             match self.peek() {
                 Tok::Op(".") => {
                     let dot = self.bump().span;
-                    let (name, _) = self.name("alan adı")?;
-                    // `a.f(..)` yöntem çağrısıdır, alan değil: çekirdekte yok.
+                    let (name, _) = self.name("a field name")?;
+                    // `a.f(..)` is a method call, not a field: not in the core.
                     if *self.peek() == Tok::LParen {
                         return Err(diag::not_in_core_yet(".", dot));
                     }
@@ -1179,26 +1179,26 @@ impl<'h> Parser<'h> {
         }
     }
 
-    /// `meta`/`base` okundu, sırada `.` var: `meta.x(..)` / `base.x(..)`.
+    /// `meta`/`base` has been read and a `.` follows: `meta.x(..)` / `base.x(..)`.
     fn qualified(&mut self, ns: String, span: Span) -> Result<Expr, Diagnostic> {
         if self.mode == Mode::App {
             return Err(diag::outside_contract(&format!("{ns}."), span));
         }
         self.bump(); // `.`
-        // Ad, anahtar kelime de olabilir (`meta.return`, `meta.let`).
+        // The name may also be a keyword (`meta.return`, `meta.let`).
         let name = match self.peek().clone() {
             Tok::Ident(n) => {
                 self.bump();
                 n
             }
-            _ => return Err(self.unexpected("meta fonksiyon adı")),
+            _ => return Err(self.unexpected("a meta function name")),
         };
         self.expect(Tok::LParen, "`(`")?;
         let args = self.args()?;
         Ok(Expr::QualCall { ns, name, args, span })
     }
 
-    /// `(` tüketildi; `)` dahil argüman listesini okur.
+    /// `(` consumed; reads the argument list, `)` included.
     fn args(&mut self) -> Result<Vec<Expr>, Diagnostic> {
         let mut args = Vec::new();
         if *self.peek() != Tok::RParen {
@@ -1211,7 +1211,7 @@ impl<'h> Parser<'h> {
                 }
             }
         }
-        self.expect(Tok::RParen, "`)` ya da `,`")?;
+        self.expect(Tok::RParen, "`)` or `,`")?;
         Ok(args)
     }
 
@@ -1233,7 +1233,7 @@ impl<'h> Parser<'h> {
                 Ok(e)
             }
             Tok::Ident(_) => {
-                let (name, _) = self.name("ifade")?;
+                let (name, _) = self.name("an expression")?;
                 if *self.peek() == Tok::Op(".") && (name == "meta" || name == "base") {
                     return self.qualified(name, span);
                 }
@@ -1244,7 +1244,7 @@ impl<'h> Parser<'h> {
                 let args = self.args()?;
                 Ok(Expr::Call { name, args, span })
             }
-            _ => Err(self.unexpected("ifade")),
+            _ => Err(self.unexpected("an expression")),
         }
     }
 }
@@ -1253,18 +1253,18 @@ impl<'h> Parser<'h> {
 mod tests {
     use super::*;
 
-    const MERHABA: &str = "@metal\n\nfn main() {\n    let msg = \"merhaba, dünya\\n\"\n    syscall(1, 1, msg, len(\"merhaba, dünya\\n\"))   // write(stdout, ...)\n    return 0\n}\n";
+    const HELLO: &str = "@metal\n\nfn main() {\n    let msg = \"héllo, wórld!\\n\"\n    syscall(1, 1, msg, len(\"héllo, wórld!\\n\"))   // write(stdout, ...)\n    return 0\n}\n";
 
     #[test]
-    fn merhaba_dunya_ayristirilir() {
-        let p = parse(MERHABA).unwrap();
+    fn hello_world_parses() {
+        let p = parse(HELLO).unwrap();
         assert_eq!(p.layers.len(), 1);
         assert_eq!(p.layers[0].0, "metal");
         assert_eq!(p.functions.len(), 1);
         let f = &p.functions[0];
         assert_eq!(f.name, "main");
         assert!(f.params.is_empty());
-        assert_eq!(f.body.len(), 3, "üç deyim olmalı");
+        assert_eq!(f.body.len(), 3, "there must be three statements");
         assert!(matches!(&f.body[0], Stmt::Let { name, value: Some(Expr::Str(b, _)), .. } if name == "msg" && b.len() == 16));
         match &f.body[1] {
             Stmt::Expr(Expr::Call { name, args, .. }) => {
@@ -1272,86 +1272,86 @@ mod tests {
                 assert_eq!(args.len(), 4);
                 assert!(matches!(&args[3], Expr::Call { name, args, .. } if name == "len" && args.len() == 1));
             }
-            diger => panic!("syscall çağrısı bekleniyordu: {diger:?}"),
+            other => panic!("expected a syscall call: {other:?}"),
         }
         assert!(matches!(&f.body[2], Stmt::Return { value: Expr::Int(0, _), .. }));
     }
 
     #[test]
-    fn parametreli_fonksiyon() {
+    fn function_with_parameters() {
         let p = parse("fn f(a, b) { return a }").unwrap();
         assert_eq!(p.functions[0].params, vec!["a".to_string(), "b".to_string()]);
         assert!(matches!(&p.functions[0].body[0], Stmt::Return { value: Expr::Name(n, _), .. } if n == "a"));
     }
 
     #[test]
-    fn parametre_konumlari() {
+    fn parameter_locations() {
         let p = parse("fn f(a, bc: u8) { return a }").unwrap();
         let f = &p.functions[0];
-        assert_eq!(f.param_spans, vec![Span::new(1, 6), Span::new(1, 9)], "her parametre kendi adının konumunu taşımalı");
-        assert_eq!(f.param_spans.len(), f.params.len(), "param_spans params ile aynı uzunlukta olmalı");
+        assert_eq!(f.param_spans, vec![Span::new(1, 6), Span::new(1, 9)], "each parameter must carry the location of its own name");
+        assert_eq!(f.param_spans.len(), f.params.len(), "param_spans must be as long as params");
     }
 
     #[test]
-    fn atama_ve_bos_govde() {
+    fn assignment_and_empty_body() {
         let p = parse("fn main() {\n let x = 1\n x = 2\n}\nfn g() { }").unwrap();
         assert!(matches!(&p.functions[0].body[1], Stmt::Assign { name, value: Expr::Int(2, _), .. } if name == "x"));
         assert!(p.functions[1].body.is_empty());
     }
 
     #[test]
-    fn ayni_satirda_iki_fonksiyon() {
+    fn two_functions_on_one_line() {
         let p = parse("fn f(a){return a} fn main(){return f(1)}").unwrap();
         assert_eq!(p.functions.len(), 2);
     }
 
     #[test]
-    fn konumlar_dogru() {
+    fn locations_are_correct() {
         let p = parse("@sys\nfn main() {\n  let x = 1\n}").unwrap();
-        assert_eq!(p.layers[0].1, crate::span::Span::new(1, 1), "katman konumu `@` olmalı");
+        assert_eq!(p.layers[0].1, crate::span::Span::new(1, 1), "the layer location must be the `@`");
         assert!(matches!(&p.functions[0].body[0], Stmt::Let { span, .. } if span.line == 3 && span.col == 3));
     }
 
     #[test]
-    fn eksik_kapanis_konumlu() {
+    fn missing_close_has_location() {
         let e = parse("fn main() {\n  return 0\n").unwrap_err();
         assert_eq!(e.code, "E0005");
-        assert_eq!(e.span.map(|s| s.line), Some(3), "hata dosya sonunu (3. satır) göstermeli");
+        assert_eq!(e.span.map(|s| s.line), Some(3), "the error must point at the end of the file (line 3)");
     }
 
     #[test]
-    fn while_kontrat_ister() {
+    fn while_needs_a_contract() {
         let e = parse("fn main() {\n while x { }\n}").unwrap_err();
         assert_eq!(e.code, "E0006");
-        assert!(e.message.contains("while"), "mesaj `while` içermeli: {}", e.message);
+        assert!(e.message.contains("while"), "the message must contain `while`: {}", e.message);
         assert_eq!(e.span.map(|s| s.line), Some(2));
     }
 
     #[test]
-    fn struct_kontrat_ister() {
+    fn struct_needs_a_contract() {
         let e = parse("struct P { }").unwrap_err();
         assert_eq!(e.code, "E0006");
         assert!(e.message.contains("struct"));
     }
 
     #[test]
-    fn bolme_okunur_unlem_kontrat_ister() {
-        // M4: `/` ve `%` okunur (anlamı `types` kontratından); `!` hâlâ çekirdek dışı.
+    fn division_is_read_bang_needs_a_contract() {
+        // M4: `/` and `%` are read (their meaning comes from the `types` contract); `!` is still outside the core.
         assert_eq!(show(&ret("4 / 2")), "(Div 4 2)");
         assert!(parse("fn main() {\n x % 1\n}").is_ok());
         assert_eq!(parse("fn main() { return !1 }").unwrap_err().code, "E0006");
     }
 
-    /// Tek deyimli gövdeden ifadeyi çıkarır (`return <ifade>`).
+    /// Extracts the expression from a single-statement body (`return <expr>`).
     fn ret(src: &str) -> Expr {
         let p = parse(&format!("fn main() {{ return {src} }}")).unwrap();
         match p.functions[0].body[0].clone() {
             Stmt::Return { value, .. } => value,
-            diger => panic!("return bekleniyordu: {diger:?}"),
+            other => panic!("expected return: {other:?}"),
         }
     }
 
-    /// Konumu yok sayıp yapıyı karşılaştırmak için ifadeyi kısa bir dizeye döker.
+    /// Dumps an expression to a short string, to compare structure while ignoring locations.
     fn show(e: &Expr) -> String {
         match e {
             Expr::Int(v, _) => v.to_string(),
@@ -1383,64 +1383,64 @@ mod tests {
     }
 
     #[test]
-    fn oncelik_carpma_toplamadan_once() {
+    fn precedence_multiplication_before_addition() {
         assert_eq!(show(&ret("1 + 2 * 3")), "(Add 1 (Mul 2 3))");
         assert_eq!(show(&ret("1 * 2 + 3")), "(Add (Mul 1 2) 3)");
     }
 
     #[test]
-    fn oncelik_kaydirma_ve_and() {
+    fn precedence_shift_and_and() {
         assert_eq!(show(&ret("a & b << 1")), "(And a (Shl b 1))");
         assert_eq!(show(&ret("a | b ^ c & d")), "(Or a (Xor b (And c d)))");
         assert_eq!(show(&ret("a << 1 + 2")), "(Shl a (Add 1 2))");
     }
 
     #[test]
-    fn sola_baglanma_ve_parantez() {
+    fn left_associativity_and_parentheses() {
         assert_eq!(show(&ret("a - b - c")), "(Sub (Sub a b) c)");
         assert_eq!(show(&ret("a - (b - c)")), "(Sub a (Sub b c))");
         assert_eq!(show(&ret("a + b < c * 2")), "(Lt (Add a b) (Mul c 2))");
     }
 
     #[test]
-    fn karsilastirma_zincirlenmez() {
+    fn comparisons_do_not_chain() {
         assert_eq!(parse("fn main() { return a < b < c }").unwrap_err().code, "E0005");
         assert_eq!(parse("fn main() { return a == b != c }").unwrap_err().code, "E0005");
         assert_eq!(show(&ret("(a < b) == c")), "(Eq (Lt a b) c)");
     }
 
     #[test]
-    fn tekli_eksi_ve_not() {
+    fn unary_minus_and_not() {
         assert_eq!(show(&ret("-~x")), "(Neg (Not x))");
         assert_eq!(show(&ret("-x * 2")), "(Mul (Neg x) 2)");
     }
 
     #[test]
-    fn mantiksal_oncelik() {
+    fn logical_precedence() {
         assert_eq!(show(&ret("a || b && c < d")), "(LogOr a (LogAnd b (Lt c d)))");
-        assert_eq!(show(&ret("a < b && c < d")), "(LogAnd (Lt a b) (Lt c d))", "karşılaştırma `&&`'den sıkı");
+        assert_eq!(show(&ret("a < b && c < d")), "(LogAnd (Lt a b) (Lt c d))", "comparison binds tighter than `&&`");
         assert_eq!(show(&ret("a && b || c")), "(LogOr (LogAnd a b) c)");
-        assert_eq!(show(&ret("a | b && c")), "(LogAnd (Or a b) c)", "bit-veya `&&`'den sıkı");
-        assert_eq!(parse("fn main() { return a < b < c }").unwrap_err().code, "E0005", "karşılaştırma hâlâ zincirlenmez");
+        assert_eq!(show(&ret("a | b && c")), "(LogAnd (Or a b) c)", "bitwise-or binds tighter than `&&`");
+        assert_eq!(parse("fn main() { return a < b < c }").unwrap_err().code, "E0005", "comparisons still do not chain");
     }
 
     #[test]
-    fn mantiksal_sol_birlesim() {
+    fn logical_left_associativity() {
         assert_eq!(show(&ret("a && b && c")), "(LogAnd (LogAnd a b) c)");
         assert_eq!(show(&ret("a || b || c")), "(LogOr (LogOr a b) c)");
-        assert_eq!(show(&ret("a&&b")), "(LogAnd a b)", "boşluksuz `&&` mantıksal");
-        assert_eq!(show(&ret("a & &b")), "(And a &b)", "boşluklu `& &` bit-ve ve adres");
+        assert_eq!(show(&ret("a&&b")), "(LogAnd a b)", "`&&` without a space is logical");
+        assert_eq!(show(&ret("a & &b")), "(And a &b)", "`& &` with a space is bitwise-and and address-of");
     }
 
     #[test]
-    fn adres_alma() {
+    fn address_of() {
         assert!(matches!(ret("&x"), Expr::AddrOf(n, _) if n == "x"));
         assert_eq!(show(&ret("a & &b")), "(And a &b)");
         assert_eq!(parse("fn main() { return &1 }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn ifade_deyimi_operatorle_baslar() {
+    fn expression_statement_starts_with_an_operator() {
         let p = parse("fn main() {\n x + 1\n}").unwrap();
         assert!(matches!(&p.functions[0].body[0], Stmt::Expr(Expr::Binary { op: BinOp::Add, .. })));
     }
@@ -1448,25 +1448,25 @@ mod tests {
     #[test]
     fn if_else_if_else() {
         let p = parse("fn main() {\n if a { x = 1 } else if b { x = 2 } else { x = 3 }\n}").unwrap();
-        let Stmt::If { cond, then, els, .. } = &p.functions[0].body[0] else { panic!("if bekleniyordu") };
+        let Stmt::If { cond, then, els, .. } = &p.functions[0].body[0] else { panic!("expected if") };
         assert_eq!(show(cond), "a");
         assert_eq!(then.len(), 1);
-        let els = els.as_ref().expect("else olmalı");
+        let els = els.as_ref().expect("there must be an else");
         assert_eq!(els.len(), 1);
-        let Stmt::If { els: inner, then: t2, .. } = &els[0] else { panic!("else if bekleniyordu") };
+        let Stmt::If { els: inner, then: t2, .. } = &els[0] else { panic!("expected else if") };
         assert_eq!(t2.len(), 1);
-        assert_eq!(inner.as_ref().expect("son else olmalı").len(), 1);
+        assert_eq!(inner.as_ref().expect("there must be a final else").len(), 1);
     }
 
     #[test]
-    fn if_else_olmadan_ve_cok_satirli() {
+    fn if_without_else_and_multi_line() {
         let p = parse("fn main() {\n if a < 1 {\n  return 1\n }\n return 0\n}").unwrap();
         assert!(matches!(&p.functions[0].body[0], Stmt::If { els: None, .. }));
         assert_eq!(p.functions[0].body.len(), 2);
     }
 
     #[test]
-    fn else_ayni_satirda_olmali() {
+    fn else_must_be_on_the_same_line() {
         assert_eq!(parse("fn main() {\n if a { }\n else { }\n}").unwrap_err().code, "E0005");
     }
 
@@ -1478,7 +1478,7 @@ mod tests {
     }
 
     #[test]
-    fn static_ust_seviyede() {
+    fn static_at_top_level() {
         let p = parse("static buf[256]\nfn main(){}").unwrap();
         assert_eq!(p.statics.len(), 1);
         assert_eq!((p.statics[0].name.as_str(), p.statics[0].size), ("buf", Some(256)));
@@ -1486,127 +1486,127 @@ mod tests {
     }
 
     #[test]
-    fn static_hatali_biciimler() {
+    fn static_malformed_forms() {
         assert_eq!(parse("static buf\nfn main(){}").unwrap_err().code, "E0005");
-        // B1.5: boyut yerinde ad `const` adıdır; çözümü (ya da E0039'u) birleştirme verir.
+        // B1.5: a name in the size position is a `const` name; merging resolves it (or gives E0039).
         assert!(parse("static buf[x]\nfn main(){}").is_ok());
         assert_eq!(parse("static buf[\"a\"]\nfn main(){}").unwrap_err().code, "E0005");
         assert_eq!(parse("static let[4]\nfn main(){}").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn static_govdede_reddedilir() {
+    fn static_in_body_is_rejected() {
         assert_eq!(parse("fn main() {\n static buf[4]\n}").unwrap_err().code, "E0006");
     }
 
     #[test]
-    fn raw_clobbers_zorunlu() {
+    fn raw_requires_clobbers() {
         let e = parse("fn main() { raw [0x90] }").unwrap_err();
         assert_eq!(e.code, "E0005");
-        assert!(e.message.contains("clobbers"), "mesaj `clobbers` içermeli: {}", e.message);
+        assert!(e.message.contains("clobbers"), "the message must contain `clobbers`: {}", e.message);
     }
 
     #[test]
-    fn raw_ayristirilir() {
+    fn raw_is_parsed() {
         let p = parse("fn main() { raw [0x0f, 0x31] clobbers [rax, rdx] }").unwrap();
-        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("raw bekleniyordu") };
+        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("expected raw") };
         assert_eq!(bytes.iter().map(|b| b.0).collect::<Vec<_>>(), vec![15, 49]);
         assert_eq!(clobbers.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), vec!["rax", "rdx"]);
     }
 
     #[test]
-    fn raw_bos_clobbers_ve_buyuk_bayt_ayristirilir() {
-        // Aralık denetimi (E0037) indirmede yapılır; parser 300'ü kabul eder.
+    fn raw_with_empty_clobbers_and_large_byte_is_parsed() {
+        // The range check (E0037) happens during lowering; the parser accepts 300.
         let p = parse("fn main() { raw [300] clobbers [] }").unwrap();
-        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("raw bekleniyordu") };
+        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("expected raw") };
         assert_eq!(bytes[0].0, 300);
         assert!(clobbers.is_empty());
     }
 
     #[test]
-    fn yeni_anahtar_kelimeler_ad_olamaz() {
+    fn new_keywords_cannot_be_names() {
         for kw in ["if", "else", "label", "goto", "static", "raw", "clobbers"] {
-            assert_eq!(parse(&format!("fn {kw}() {{ }}")).unwrap_err().code, "E0005", "{kw} ad olamaz");
+            assert_eq!(parse(&format!("fn {kw}() {{ }}")).unwrap_err().code, "E0005", "{kw} cannot be a name");
         }
     }
 
     #[test]
-    fn ust_seviye_ifade_reddedilir() {
+    fn top_level_expression_is_rejected() {
         assert_eq!(parse("let x = 1").unwrap_err().code, "E0006");
         assert_eq!(parse("42").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn ayni_satirda_iki_deyim_reddedilir() {
+    fn two_statements_on_one_line_are_rejected() {
         let e = parse("fn main() { f(1) return 0 }").unwrap_err();
-        assert_eq!(e.code, "E0005", "deyimler satır sonu ya da `}}` ile bitmeli");
+        assert_eq!(e.code, "E0005", "statements must end with a line end or `}}`");
     }
 
     #[test]
-    fn eksik_ifade_ve_kapanmayan_cagri() {
+    fn missing_expression_and_unclosed_call() {
         assert_eq!(parse("fn main() { let x = }").unwrap_err().code, "E0005");
         assert_eq!(parse("fn main() { f(1, }").unwrap_err().code, "E0005");
         assert_eq!(parse("fn main() { f(1 }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn anahtar_kelime_ad_olamaz() {
+    fn keyword_cannot_be_a_name() {
         assert_eq!(parse("fn return() { }").unwrap_err().code, "E0005");
         assert_eq!(parse("fn main() { let let = 1 }").unwrap_err().code, "E0005");
         assert_eq!(parse("fn main() { return return }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn katman_satiri_hatalari() {
+    fn layer_line_errors() {
         assert_eq!(parse("@\nfn main() { }").unwrap_err().code, "E0005");
         assert_eq!(parse("@metal fn main() { }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn lexer_hatasi_aynen_gecer() {
+    fn lexer_error_passes_through() {
         assert_eq!(parse("fn main() { return \"abc }").unwrap_err().code, "E0002");
     }
 
-    // ---- B1.5 Görev 1: çok satırlı liste, const, break/continue ----
+    // ---- B1.5 task 1: multi-line lists, const, break/continue ----
 
     #[test]
-    fn cok_satirli_static_liste() {
-        let p = parse("static t[4] = [\n    1,\n    2, // yorum\n\n    3,\n]\nfn main() { }").unwrap();
+    fn multi_line_static_list() {
+        let p = parse("static t[4] = [\n    1,\n    2, // comment\n\n    3,\n]\nfn main() { }").unwrap();
         assert_eq!(p.statics[0].init.as_ref().unwrap().iter().map(|b| b.0).collect::<Vec<_>>(), vec![1, 2, 3]);
-        assert_eq!(p.statics[0].init.as_ref().unwrap()[1].1, Span::new(3, 5), "öğe konumu korunur");
+        assert_eq!(p.statics[0].init.as_ref().unwrap()[1].1, Span::new(3, 5), "item locations are kept");
         let p = parse("static s: [u8; 3] = [\n    'a',\n    0x62, 99,\n]\nfn main() { }").unwrap();
-        let Some(StaticInit::List(v, _)) = &p.statics[0].init_expr else { panic!("liste bekleniyordu") };
-        assert_eq!(v.iter().map(show).collect::<Vec<_>>(), vec!["97", "98", "99"], "türlü liste çok satırlı ve sondaki virgüllü");
+        let Some(StaticInit::List(v, _)) = &p.statics[0].init_expr else { panic!("expected a list") };
+        assert_eq!(v.iter().map(show).collect::<Vec<_>>(), vec!["97", "98", "99"], "a typed list may span lines and have a trailing comma");
         let p = parse("static e[2] = [\n]\nfn main() { }").unwrap();
-        assert!(p.statics[0].init.as_ref().unwrap().is_empty(), "satır sonlu boş liste");
-        assert_eq!(parse("static t[2] = [1,,2]\nfn main() { }").unwrap_err().code, "E0005", "iki virgül hâlâ hata");
-        assert_eq!(parse("static t[2] = [,]\nfn main() { }").unwrap_err().code, "E0005", "yalnız virgül hâlâ hata");
+        assert!(p.statics[0].init.as_ref().unwrap().is_empty(), "an empty list with a line end");
+        assert_eq!(parse("static t[2] = [1,,2]\nfn main() { }").unwrap_err().code, "E0005", "two commas are still an error");
+        assert_eq!(parse("static t[2] = [,]\nfn main() { }").unwrap_err().code, "E0005", "a lone comma is still an error");
     }
 
     #[test]
-    fn cok_satirli_raw() {
+    fn multi_line_raw() {
         let p = parse("fn main() {\n raw [\n  0x0f,\n  0x31, // rdtsc\n ] clobbers [\n  rax,\n  rdx,\n ]\n return 0\n}").unwrap();
-        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("raw bekleniyordu") };
+        let Stmt::Raw { bytes, clobbers, .. } = &p.functions[0].body[0] else { panic!("expected raw") };
         assert_eq!(bytes.iter().map(|b| b.0).collect::<Vec<_>>(), vec![15, 49]);
         assert_eq!(clobbers.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), vec!["rax", "rdx"]);
-        assert_eq!(p.functions[0].body.len(), 2, "raw'dan sonraki deyim ayrı kalır");
+        assert_eq!(p.functions[0].body.len(), 2, "the statement after raw stays separate");
     }
 
     #[test]
-    fn liste_disinda_satir_sonu() {
-        // Liste dışında satır sonu deyimi bitirir: `+ 2` yeni bir deyimin başı olur ve `+` ifade
-        // başlatamadığı için bugünkü gibi E0005.
+    fn line_end_outside_a_list() {
+        // Outside a list a line end ends the statement: `+ 2` starts a new statement and, since `+`
+        // cannot start an expression, it is E0005 as today.
         let e = parse("fn main() {\n let x = 1\n + 2\n}").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0005", Some(Span::new(3, 2))), "satır sonu deyimi bitirir");
+        assert_eq!((e.code, e.span), ("E0005", Some(Span::new(3, 2))), "a line end ends the statement");
         let p = parse("fn main() {\n let x = 1\n - 2\n}").unwrap();
-        assert_eq!(p.functions[0].body.len(), 2, "`- 2` ayrı bir ifade deyimidir");
-        assert_eq!(parse("fn main() {\n f(1,\n 2)\n}").unwrap_err().code, "E0005", "çağrı argümanları çok satırlı değil");
+        assert_eq!(p.functions[0].body.len(), 2, "`- 2` is a separate expression statement");
+        assert_eq!(parse("fn main() {\n f(1,\n 2)\n}").unwrap_err().code, "E0005", "call arguments do not span lines");
         assert_eq!(parse("static t[4] = [1]\n= 2\nfn main() { }").unwrap_err().code, "E0005");
-        assert_eq!(parse("fn main() { raw [0x90]\n clobbers [] }").unwrap_err().code, "E0005", "`clobbers` aynı satırda");
+        assert_eq!(parse("fn main() { raw [0x90]\n clobbers [] }").unwrap_err().code, "E0005", "`clobbers` on the same line");
     }
 
     #[test]
-    fn const_okunur() {
+    fn const_is_read() {
         let p = parse("const W = 64\npub const C = 'a'\nconst N = -5\nconst B = W\nfn main() { return W }").unwrap();
         let v: Vec<(&str, bool, &ConstValue)> = p.consts.iter().map(|c| (c.name.as_str(), c.public, &c.value)).collect();
         assert_eq!(v.len(), 4);
@@ -1614,29 +1614,29 @@ mod tests {
         assert!(matches!(v[1], ("C", true, ConstValue::Int(97, _))));
         assert!(matches!(v[2], ("N", false, ConstValue::Neg(5, _))));
         assert!(matches!(v[3], ("B", false, ConstValue::Name(n, _)) if n == "W"));
-        assert_eq!(p.consts[1].span, Span::new(2, 5), "`pub const` konumu `const` kelimesi");
+        assert_eq!(p.consts[1].span, Span::new(2, 5), "the location of `pub const` is the `const` word");
     }
 
     #[test]
-    fn const_deger_kurali() {
+    fn const_value_rule() {
         for src in ["const X = 1 + 2", "const X = (1)", "const X = \"a\"", "const X =", "const X = - Y", "const X = f(1)"] {
             let e = parse(&format!("{src}\nfn main() {{ }}")).unwrap_err();
-            assert_eq!(e.code, "E0072", "`{src}` E0072 vermeli: {}", e.message);
-            assert_eq!(e.span, Some(Span::new(1, 7)), "konum const adı");
+            assert_eq!(e.code, "E0072", "`{src}` must give E0072: {}", e.message);
+            assert_eq!(e.span, Some(Span::new(1, 7)), "located at the const name");
         }
         let e = parse("fn main() {\n const X = 1\n}").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0072", Some(Span::new(2, 2))), "fn içinde const E0072");
-        assert_eq!(parse("const fn = 1\nfn main() { }").unwrap_err().code, "E0005", "anahtar kelime ad olamaz");
-        let e = kontrat("const X = 1\ncontract a { }").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0072", Some(Span::new(1, 1))), "kontrat dosyasında const E0072");
-        let e = kontrat("contract a {\n const X = 1\n}").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0072", Some(Span::new(2, 2))), "kontrat gövdesinde const E0072");
-        let e = kontrat("contract a {\n lower(f) {\n  const X = 1\n }\n}").unwrap_err();
-        assert_eq!(e.code, "E0072", "kanca gövdesinde const E0072");
+        assert_eq!((e.code, e.span), ("E0072", Some(Span::new(2, 2))), "const inside fn is E0072");
+        assert_eq!(parse("const fn = 1\nfn main() { }").unwrap_err().code, "E0005", "a keyword cannot be a name");
+        let e = contract_file("const X = 1\ncontract a { }").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0072", Some(Span::new(1, 1))), "const in a contract file is E0072");
+        let e = contract_file("contract a {\n const X = 1\n}").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0072", Some(Span::new(2, 2))), "const in a contract body is E0072");
+        let e = contract_file("contract a {\n lower(f) {\n  const X = 1\n }\n}").unwrap_err();
+        assert_eq!(e.code, "E0072", "const in a hook body is E0072");
     }
 
     #[test]
-    fn boyutta_const_adi() {
+    fn const_name_in_size() {
         let p = parse("static b[N]\nstatic t[M] = [1, 2]\nstatic a: [u8; K]\nfn main() { }").unwrap();
         assert!(matches!(&p.statics[0].size_const, Some((n, s)) if n == "N" && *s == Span::new(1, 10)));
         assert!(matches!(&p.statics[1].size_const, Some((n, _)) if n == "M"));
@@ -1644,148 +1644,148 @@ mod tests {
     }
 
     #[test]
-    fn break_continue_okunur() {
+    fn break_continue_are_read() {
         let p = parse("fn main() {\n break\n if a { continue }\n}").unwrap();
         assert_eq!(p.functions[0].body[0], Stmt::Break(Span::new(2, 2)));
-        let Stmt::If { then, .. } = &p.functions[0].body[1] else { panic!("if bekleniyordu") };
+        let Stmt::If { then, .. } = &p.functions[0].body[1] else { panic!("expected if") };
         assert_eq!(then[0], Stmt::Continue(Span::new(3, 9)));
-        assert_eq!(ilk_hata("break 1").code, "E0005", "break'ten sonra satır sonu");
+        assert_eq!(first_err("break 1").code, "E0005", "a line end after break");
         for kw in ["break", "continue", "const"] {
-            assert_eq!(parse(&format!("fn {kw}() {{ }}")).unwrap_err().code, "E0005", "{kw} ad olamaz");
+            assert_eq!(parse(&format!("fn {kw}() {{ }}")).unwrap_err().code, "E0005", "{kw} cannot be a name");
         }
     }
 
-    // ---- M3 Görev 1: nokta işleçleri ve kontrat dosyası ----
+    // ---- M3 task 1: dot operators and contract files ----
 
-    const FOR_KONTRATI: &str = "@metal\n\ncontract for {\n    keywords [for]\n    uses [while]\n\n    parse(cur) {\n        let i = meta.parse_ident(cur)\n        meta.expect_word(cur, \"in\")\n        return i\n    }\n\n    lower(form) {\n        return form\n    }\n    fn yardimci(x) { return x }\n}\n";
+    const FOR_CONTRACT: &str = "@metal\n\ncontract for {\n    keywords [for]\n    uses [while]\n\n    parse(cur) {\n        let i = meta.parse_ident(cur)\n        meta.expect_word(cur, \"in\")\n        return i\n    }\n\n    lower(form) {\n        return form\n    }\n    fn helper(x) { return x }\n}\n";
 
-    fn kontrat(src: &str) -> Result<ContractFile, Diagnostic> {
+    fn contract_file(src: &str) -> Result<ContractFile, Diagnostic> {
         parse_contract(src, &NoForms)
     }
 
     #[test]
-    fn uygulamada_meta_reddedilir() {
+    fn meta_is_rejected_in_applications() {
         let e = parse("fn main() { meta.int(1) }").unwrap_err();
         assert_eq!(e.code, "E0040");
         assert_eq!(parse("fn main() { base.lower(1) }").unwrap_err().code, "E0040");
     }
 
     #[test]
-    fn uygulamada_nokta_alan_olur() {
-        // M4: `a.b` artık `Field`; baştaki `.` hâlâ çekirdek dışı.
+    fn dot_is_a_field_in_applications() {
+        // M4: `a.b` is now a `Field`; a leading `.` is still outside the core.
         assert_eq!(show(&ret("a.b")), "a.b");
         assert_eq!(parse("fn main() { return .5 }").unwrap_err().code, "E0006");
     }
 
     #[test]
-    fn uygulamada_contract_reddedilir() {
+    fn contract_is_rejected_in_applications() {
         assert_eq!(parse("contract x { }").unwrap_err().code, "E0040");
     }
 
     #[test]
-    fn kontrat_tam_bicim() {
-        let f = kontrat(FOR_KONTRATI).unwrap();
+    fn contract_full_form() {
+        let f = contract_file(FOR_CONTRACT).unwrap();
         assert_eq!(f.layers.len(), 1);
         let c = &f.contract;
         assert_eq!(c.name, "for");
         assert!(c.extends.is_none());
         assert_eq!(c.keywords.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), vec!["for"]);
         assert_eq!(c.uses.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), vec!["while"]);
-        let p = c.parse_hook.as_ref().expect("parse kancası olmalı");
+        let p = c.parse_hook.as_ref().expect("there must be a parse hook");
         assert_eq!((p.name.as_str(), p.params.len()), ("parse", 1));
-        let l = c.lower_hook.as_ref().expect("lower kancası olmalı");
+        let l = c.lower_hook.as_ref().expect("there must be a lower hook");
         assert_eq!((l.name.as_str(), l.params.clone()), ("lower", vec!["form".to_string()]));
         assert_eq!(c.helpers.len(), 1);
-        assert_eq!(c.helpers[0].name, "yardimci");
+        assert_eq!(c.helpers[0].name, "helper");
         assert!(matches!(&p.body[0], Stmt::Let { value: Some(Expr::QualCall { ns, name, .. }), .. } if ns == "meta" && name == "parse_ident"));
     }
 
     #[test]
-    fn kontrat_extends_ad_ve_yol() {
-        let f = kontrat("contract a extends while { }").unwrap();
+    fn contract_extends_name_and_path() {
+        let f = contract_file("contract a extends while { }").unwrap();
         assert!(matches!(&f.contract.extends, Some((ExtendsTarget::Name(n), _)) if n == "while"));
-        let f = kontrat("contract a extends \"v/x.erkin\" { }").unwrap();
+        let f = contract_file("contract a extends \"v/x.erkin\" { }").unwrap();
         assert!(matches!(&f.contract.extends, Some((ExtendsTarget::Path(p), _)) if p == "v/x.erkin"));
     }
 
     #[test]
-    fn kontrat_govde_sirasi_serbest() {
-        let f = kontrat("contract a {\n fn h() { }\n lower(f) { }\n uses [b]\n keywords [a]\n}").unwrap();
+    fn contract_body_order_is_free() {
+        let f = contract_file("contract a {\n fn h() { }\n lower(f) { }\n uses [b]\n keywords [a]\n}").unwrap();
         assert!(f.contract.lower_hook.is_some() && f.contract.parse_hook.is_none());
         assert_eq!(f.contract.helpers.len(), 1);
     }
 
     #[test]
-    fn kontrat_meta_return_anahtar() {
-        let f = kontrat("contract a {\n lower(f) {\n  return meta.return(meta.int(0))\n }\n}").unwrap();
+    fn contract_meta_return_keyword() {
+        let f = contract_file("contract a {\n lower(f) {\n  return meta.return(meta.int(0))\n }\n}").unwrap();
         let l = f.contract.lower_hook.unwrap();
         let Stmt::Return { value: Expr::QualCall { ns, name, args, .. }, .. } = &l.body[0] else {
-            panic!("nitelikli çağrı bekleniyordu: {:?}", l.body[0])
+            panic!("expected a qualified call: {:?}", l.body[0])
         };
         assert_eq!((ns.as_str(), name.as_str(), args.len()), ("meta", "return", 1));
         assert!(matches!(&args[0], Expr::QualCall { name, .. } if name == "int"));
     }
 
     #[test]
-    fn kontrat_base_cagrisi() {
-        let f = kontrat("contract a extends b {\n lower(f) {\n  return base.lower(f)\n }\n}").unwrap();
+    fn contract_base_call() {
+        let f = contract_file("contract a extends b {\n lower(f) {\n  return base.lower(f)\n }\n}").unwrap();
         let l = f.contract.lower_hook.unwrap();
         assert!(matches!(&l.body[0], Stmt::Return { value: Expr::QualCall { ns, name, .. }, .. } if ns == "base" && name == "lower"));
     }
 
     #[test]
-    fn kontrat_iki_lower() {
-        assert_eq!(kontrat("contract a {\n lower(f) { }\n lower(g) { }\n}").unwrap_err().code, "E0008");
-        assert_eq!(kontrat("contract a {\n parse(f) { }\n parse(g) { }\n}").unwrap_err().code, "E0008");
+    fn contract_two_lowers() {
+        assert_eq!(contract_file("contract a {\n lower(f) { }\n lower(g) { }\n}").unwrap_err().code, "E0008");
+        assert_eq!(contract_file("contract a {\n parse(f) { }\n parse(g) { }\n}").unwrap_err().code, "E0008");
     }
 
     #[test]
-    fn kontrat_hook_iki_parametre() {
-        assert_eq!(kontrat("contract a {\n lower(a, b) { }\n}").unwrap_err().code, "E0009");
-        assert_eq!(kontrat("contract a {\n parse() { }\n}").unwrap_err().code, "E0009");
+    fn contract_hook_with_two_parameters() {
+        assert_eq!(contract_file("contract a {\n lower(a, b) { }\n}").unwrap_err().code, "E0009");
+        assert_eq!(contract_file("contract a {\n parse() { }\n}").unwrap_err().code, "E0009");
     }
 
     #[test]
-    fn kontrat_dosyasinda_iki_contract() {
-        assert_eq!(kontrat("contract a { }\ncontract b { }").unwrap_err().code, "E0005");
+    fn two_contracts_in_a_contract_file() {
+        assert_eq!(contract_file("contract a { }\ncontract b { }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn kontrat_dosyasinda_contract_yok_ya_da_fazlalik() {
-        assert_eq!(kontrat("@metal\n").unwrap_err().code, "E0005");
-        assert_eq!(kontrat("contract a { }\nfn f() { }").unwrap_err().code, "E0005");
-        assert_eq!(kontrat("contract a { 42 }").unwrap_err().code, "E0005");
+    fn contract_file_without_contract_or_with_extra() {
+        assert_eq!(contract_file("@metal\n").unwrap_err().code, "E0005");
+        assert_eq!(contract_file("contract a { }\nfn f() { }").unwrap_err().code, "E0005");
+        assert_eq!(contract_file("contract a { 42 }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn kontrat_yabanci_nitelik() {
-        let e = kontrat("contract a {\n lower(f) {\n  foo.bar(1)\n }\n}").unwrap_err();
+    fn contract_foreign_qualifier() {
+        let e = contract_file("contract a {\n lower(f) {\n  foo.bar(1)\n }\n}").unwrap_err();
         assert_eq!(e.code, "E0006");
     }
 
-    // ---- M3 Görev 2: devretme, Cursor, declared ----
+    // ---- M3 task 2: delegation, Cursor, declared ----
 
-    /// Sahte host: `while c { B }` → `if c { B }`; `probe x` → `declared(x)`'i kaydeder;
-    /// `mk` → `let i = 0` döndürür; `mkif` → `if 1 { let k = 0 }` döndürür;
-    /// `rng` → `a..b` aralığını okur.
+    /// Fake host: `while c { B }` → `if c { B }`; `probe x` records `declared(x)`;
+    /// `mk` returns `let i = 0`; `mkif` returns `if 1 { let k = 0 }`;
+    /// `rng` reads an `a..b` range.
     #[derive(Default)]
-    struct SahteHost {
+    struct FakeHost {
         probe: std::cell::RefCell<Vec<bool>>,
     }
 
-    impl FormHost for SahteHost {
+    impl FormHost for FakeHost {
         fn owns(&self, word: &str) -> Option<String> {
-            ["while", "probe", "mk", "mkif", "rng", "sabit", "ata"].contains(&word).then(|| word.to_string())
+            ["while", "probe", "mk", "mkif", "rng", "fixed", "set"].contains(&word).then(|| word.to_string())
         }
 
-        /// `sabit ad: T e` → `Form::List([Name, Type, Expr])`.
+        /// `fixed name: T e` → `Form::List([Name, Type, Expr])`.
         fn expand_decl(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Decl, Diagnostic> {
             let (n, ns) = cur.parse_ident()?;
             cur.expect_symbol(":")?;
             let t = cur.parse_type()?;
             let e = cur.parse_expr()?;
             let form = Form::List(vec![Form::Name(n, ns), Form::Type(t), Form::Expr(e)], at);
-            Ok(Decl { keyword: word.to_string(), contract: "sabitler".to_string(), form, public: false, span: at })
+            Ok(Decl { keyword: word.to_string(), contract: "fixed_set".to_string(), form, public: false, span: at })
         }
 
         fn expand(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
@@ -1809,7 +1809,7 @@ mod tests {
                     els: None,
                     span: at,
                 }]),
-                "ata" => {
+                "set" => {
                     let (n, _) = cur.parse_ident()?;
                     cur.expect_symbol("=")?;
                     let e = cur.parse_expr()?;
@@ -1827,101 +1827,101 @@ mod tests {
     }
 
     #[test]
-    fn sahipsiz_while_ipuclu() {
+    fn unowned_while_has_a_hint() {
         let e = parse("fn main() {\n while 1 { }\n}").unwrap_err();
         assert_eq!(e.code, "E0006");
-        assert!(e.message.contains("contracts"), "ipucu `contracts` anmalı: {}", e.message);
+        assert!(e.message.contains("contracts"), "the hint must name `contracts`: {}", e.message);
         assert_eq!(e.span.map(|s| s.line), Some(2));
     }
 
     #[test]
-    fn devretme_yerinde_acar() {
-        let p = parse_with("fn main() {\n let a = 1\n while a { a = 2 }\n return a\n}", &mut SahteHost::default()).unwrap();
+    fn delegation_expands_in_place() {
+        let p = parse_with("fn main() {\n let a = 1\n while a { a = 2 }\n return a\n}", &mut FakeHost::default()).unwrap();
         let b = &p.functions[0].body;
-        assert_eq!(b.len(), 3, "let, if, return sırasını korumalı: {b:?}");
+        assert_eq!(b.len(), 3, "must keep the let, if, return order: {b:?}");
         assert!(matches!(&b[0], Stmt::Let { .. }));
-        let Stmt::If { cond, then, .. } = &b[1] else { panic!("if bekleniyordu: {:?}", b[1]) };
+        let Stmt::If { cond, then, .. } = &b[1] else { panic!("expected if: {:?}", b[1]) };
         assert_eq!(show(cond), "a");
         assert!(matches!(&then[0], Stmt::Assign { name, .. } if name == "a"));
         assert!(matches!(&b[2], Stmt::Return { .. }));
     }
 
     #[test]
-    fn ic_ice_devretme() {
-        let p = parse_with("fn main() {\n while a {\n  while b { return 1 }\n }\n}", &mut SahteHost::default()).unwrap();
-        let Stmt::If { then, .. } = &p.functions[0].body[0] else { panic!("dış if bekleniyordu") };
-        let Stmt::If { cond, then: ic, .. } = &then[0] else { panic!("iç if bekleniyordu: {:?}", then[0]) };
+    fn nested_delegation() {
+        let p = parse_with("fn main() {\n while a {\n  while b { return 1 }\n }\n}", &mut FakeHost::default()).unwrap();
+        let Stmt::If { then, .. } = &p.functions[0].body[0] else { panic!("expected the outer if") };
+        let Stmt::If { cond, then: inner_body, .. } = &then[0] else { panic!("expected the inner if: {:?}", then[0]) };
         assert_eq!(show(cond), "b");
-        assert!(matches!(&ic[0], Stmt::Return { .. }));
-        assert_eq!(p.expansions.len(), 2, "iki genişletme kaydedilmeli");
+        assert!(matches!(&inner_body[0], Stmt::Return { .. }));
+        assert_eq!(p.expansions.len(), 2, "two expansions must be recorded");
     }
 
     #[test]
-    fn expansions_kaydi() {
-        let p = parse_with("fn main() {\n return 0\n}\nfn g() {\n  while 1 { }\n}", &mut SahteHost::default()).unwrap();
+    fn expansions_are_recorded() {
+        let p = parse_with("fn main() {\n return 0\n}\nfn g() {\n  while 1 { }\n}", &mut FakeHost::default()).unwrap();
         assert_eq!(p.expansions, vec![(Span::new(5, 3), "while".to_string())]);
     }
 
     #[test]
-    fn declared_parametre_ve_let() {
-        let mut h = SahteHost::default();
+    fn declared_parameter_and_let() {
+        let mut h = FakeHost::default();
         parse_with("fn f(x) {\n probe x\n probe y\n let y = 1\n probe y\n}", &mut h).unwrap();
-        assert_eq!(*h.probe.borrow(), vec![true, false, true], "x parametre, y `let`ten sonra bildirilmiş olmalı");
+        assert_eq!(*h.probe.borrow(), vec![true, false, true], "x is a parameter, y must be declared after the `let`");
     }
 
     #[test]
-    fn declared_baska_fonksiyonda_sifirlanir() {
-        let mut h = SahteHost::default();
+    fn declared_resets_in_another_function() {
+        let mut h = FakeHost::default();
         parse_with("fn f() {\n let y = 1\n}\nfn g() {\n probe y\n}", &mut h).unwrap();
-        assert_eq!(*h.probe.borrow(), vec![false], "bildirimler fonksiyona özeldir");
+        assert_eq!(*h.probe.borrow(), vec![false], "declarations belong to the function");
     }
 
     #[test]
-    fn declared_genisletmeden_donen_let() {
-        let mut h = SahteHost::default();
+    fn declared_let_returned_from_expansion() {
+        let mut h = FakeHost::default();
         parse_with("fn main() {\n probe i\n mk\n probe i\n probe k\n mkif\n probe k\n}", &mut h).unwrap();
-        assert_eq!(*h.probe.borrow(), vec![false, true, false, true], "genişletmeden dönen let (if gövdesindekiler dahil) görünmeli");
+        assert_eq!(*h.probe.borrow(), vec![false, true, false, true], "lets returned from an expansion (those in an if body included) must be visible");
     }
 
     #[test]
-    fn kelime_tablosundaki_ad_let_olamaz() {
-        let e = parse_with("fn main() {\n let while = 1\n}", &mut SahteHost::default()).unwrap_err();
+    fn word_table_name_cannot_be_a_let() {
+        let e = parse_with("fn main() {\n let while = 1\n}", &mut FakeHost::default()).unwrap_err();
         assert_eq!(e.code, "E0008");
-        assert_eq!(parse_with("fn while() { }", &mut SahteHost::default()).unwrap_err().code, "E0008");
-        assert_eq!(parse_with("static while[4]\nfn main() { }", &mut SahteHost::default()).unwrap_err().code, "E0008");
-        // Host sahiplenmiyorsa `while` sıradan bir addır.
+        assert_eq!(parse_with("fn while() { }", &mut FakeHost::default()).unwrap_err().code, "E0008");
+        assert_eq!(parse_with("static while[4]\nfn main() { }", &mut FakeHost::default()).unwrap_err().code, "E0008");
+        // If the host does not own it, `while` is an ordinary name.
         assert!(parse("fn main() {\n let while = 1\n}").is_ok());
     }
 
     #[test]
-    fn expect_symbol_iki_nokta() {
-        parse_with("fn main() {\n rng 0..10\n}", &mut SahteHost::default()).unwrap();
-        let e = parse_with("fn main() {\n rng 0 10\n}", &mut SahteHost::default()).unwrap_err();
+    fn expect_symbol_two_dots() {
+        parse_with("fn main() {\n rng 0..10\n}", &mut FakeHost::default()).unwrap();
+        let e = parse_with("fn main() {\n rng 0 10\n}", &mut FakeHost::default()).unwrap_err();
         assert_eq!(e.code, "E0005");
-        assert!(e.message.contains(".."), "mesaj `..` içermeli: {}", e.message);
+        assert!(e.message.contains(".."), "the message must contain `..`: {}", e.message);
     }
 
     #[test]
-    fn expect_symbol_esittir() {
-        let p = parse_with("fn main() {\n ata x = 5\n}", &mut SahteHost::default()).unwrap();
+    fn expect_symbol_equals() {
+        let p = parse_with("fn main() {\n set x = 5\n}", &mut FakeHost::default()).unwrap();
         assert!(
             matches!(&p.functions[0].body[0], Stmt::Let { name, value: Some(Expr::Int(5, _)), .. } if name == "x"),
-            "`=` sembolü expect_symbol ile okunabilmeli"
+            "the `=` symbol must be readable with expect_symbol"
         );
     }
 
-    /// `cur` yöntemlerinin toplu denemesi: expect_word, peek_word, span.
-    struct KelimeHost;
+    /// A combined check of the `cur` methods: expect_word, peek_word, span.
+    struct WordHost;
 
-    impl FormHost for KelimeHost {
+    impl FormHost for WordHost {
         fn owns(&self, w: &str) -> Option<String> {
             (w == "for").then(|| "for".to_string())
         }
 
         fn expand(&self, _w: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
             cur.parse_ident()?;
-            assert_eq!(cur.span(), Span::new(2, 8), "span sıradaki belirteci göstermeli");
-            assert!(!cur.peek_word("zzz"), "peek_word tüketmemeli ve yanlış kelimede false vermeli");
+            assert_eq!(cur.span(), Span::new(2, 8), "span must point at the next token");
+            assert!(!cur.peek_word("zzz"), "peek_word must not consume and must return false for a wrong word");
             cur.expect_word("in")?;
             cur.parse_expr()?;
             Ok(vec![Stmt::Expr(Expr::Int(7, at))])
@@ -1929,78 +1929,78 @@ mod tests {
     }
 
     #[test]
-    fn cursor_kelime_yontemleri() {
-        let p = parse_with("fn main() {\n for i in 3\n}", &mut KelimeHost).unwrap();
+    fn cursor_word_methods() {
+        let p = parse_with("fn main() {\n for i in 3\n}", &mut WordHost).unwrap();
         assert!(matches!(&p.functions[0].body[0], Stmt::Expr(Expr::Int(7, _))));
-        assert_eq!(parse_with("fn main() {\n for i out 3\n}", &mut KelimeHost).unwrap_err().code, "E0005");
+        assert_eq!(parse_with("fn main() {\n for i out 3\n}", &mut WordHost).unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn kontrat_dosyasinda_devretme() {
-        // `uses [while]`: kontrat gövdesinde `while` host ile açılır.
-        let f = parse_contract("contract a {\n lower(f) {\n  while 1 { return 0 }\n }\n}", &mut SahteHost::default()).unwrap();
+    fn delegation_in_a_contract_file() {
+        // `uses [while]`: in a contract body `while` is opened with the host.
+        let f = parse_contract("contract a {\n lower(f) {\n  while 1 { return 0 }\n }\n}", &mut FakeHost::default()).unwrap();
         let l = f.contract.lower_hook.unwrap();
-        assert!(matches!(&l.body[0], Stmt::If { .. }), "while açılmış olmalı: {:?}", l.body);
+        assert!(matches!(&l.body[0], Stmt::If { .. }), "while must have been expanded: {:?}", l.body);
     }
 
 
-    // ---- M4 Görev 1: tür işaretleri ve yeni biçimler ----
+    // ---- M4 task 1: type annotations and new forms ----
 
-    /// `main` gövdesinin ilk deyimi.
-    fn ilk(src: &str) -> Stmt {
+    /// The first statement of the `main` body.
+    fn first_stmt(src: &str) -> Stmt {
         let p = parse(&format!("fn main() {{\n {src}\n}}")).unwrap();
         p.functions[0].body[0].clone()
     }
 
-    fn ilk_hata(src: &str) -> Diagnostic {
+    fn first_err(src: &str) -> Diagnostic {
         parse(&format!("fn main() {{\n {src}\n}}")).unwrap_err()
     }
 
     #[test]
-    fn let_turlu() {
-        let Stmt::Let { name, ty, value, .. } = ilk("let x: u32 = 5") else { panic!("let bekleniyordu") };
+    fn typed_let() {
+        let Stmt::Let { name, ty, value, .. } = first_stmt("let x: u32 = 5") else { panic!("expected let") };
         assert_eq!(name, "x");
-        assert!(matches!(ty, Some(TypeExpr::Name(n, s)) if n == "u32" && s == Span::new(2, 9)), "tür u32, konumu 2:9 olmalı");
+        assert!(matches!(ty, Some(TypeExpr::Name(n, s)) if n == "u32" && s == Span::new(2, 9)), "the type must be u32, located at 2:9");
         assert!(matches!(value, Some(Expr::Int(5, _))));
-        // Türsüz let eskisi gibi.
-        assert!(matches!(ilk("let y = 1"), Stmt::Let { ty: None, value: Some(_), .. }));
+        // An untyped let is as before.
+        assert!(matches!(first_stmt("let y = 1"), Stmt::Let { ty: None, value: Some(_), .. }));
     }
 
     #[test]
-    fn let_degersiz_turlu() {
-        let Stmt::Let { ty, value, .. } = ilk("let h: Header") else { panic!("let bekleniyordu") };
+    fn typed_let_without_value() {
+        let Stmt::Let { ty, value, .. } = first_stmt("let h: Header") else { panic!("expected let") };
         assert!(matches!(ty, Some(TypeExpr::Name(n, _)) if n == "Header"));
-        assert!(value.is_none(), "değersiz let'in değeri None olmalı");
-        assert_eq!(ilk_hata("let h").code, "E0005", "ne tür ne değer: E0005");
+        assert!(value.is_none(), "the value of a let without a value must be None");
+        assert_eq!(first_err("let h").code, "E0005", "neither a type nor a value: E0005");
     }
 
     #[test]
-    fn let_tampon() {
-        let Stmt::LetBuf { name, size, size_const: None, span } = ilk("let b[16]") else { panic!("LetBuf bekleniyordu") };
+    fn let_buffer() {
+        let Stmt::LetBuf { name, size, size_const: None, span } = first_stmt("let b[16]") else { panic!("expected LetBuf") };
         assert_eq!((name.as_str(), size, span), ("b", 16, Span::new(2, 2)));
-        assert_eq!(ilk_hata("let b[\"a\"]").code, "E0039", "boyut tamsayı literali ya da ad olmalı");
-        assert!(matches!(ilk("let b[N]"), Stmt::LetBuf { size_const: Some((n, s)), .. } if n == "N" && s == Span::new(2, 8)), "ad boyut `const` adıdır");
-        assert_eq!(ilk_hata("let b[0]").code, "E0039", "boyut sıfır olamaz");
-        let mut h = SahteHost::default();
+        assert_eq!(first_err("let b[\"a\"]").code, "E0039", "the size must be an integer literal or a name");
+        assert!(matches!(first_stmt("let b[N]"), Stmt::LetBuf { size_const: Some((n, s)), .. } if n == "N" && s == Span::new(2, 8)), "a name is a `const` size name");
+        assert_eq!(first_err("let b[0]").code, "E0039", "the size cannot be zero");
+        let mut h = FakeHost::default();
         parse_with("fn main() {\n let b[8]\n probe b\n}", &mut h).unwrap();
-        assert_eq!(*h.probe.borrow(), vec![true], "tampon adı bildirilmiş sayılmalı");
+        assert_eq!(*h.probe.borrow(), vec![true], "a buffer name must count as declared");
     }
 
     #[test]
-    fn tur_ifadeleri() {
-        for (src, beklenen) in [("*u8", "*u8"), ("[u32; 64]", "[u32; 64]"), ("*[u8; 4]", "*[u8; 4]"), ("**P", "**P")] {
-            let Stmt::Let { ty: Some(t), .. } = ilk(&format!("let x: {src}")) else { panic!("türlü let bekleniyordu: {src}") };
-            assert_eq!(show_ty(&t), beklenen);
+    fn type_expressions() {
+        for (src, expected) in [("*u8", "*u8"), ("[u32; 64]", "[u32; 64]"), ("*[u8; 4]", "*[u8; 4]"), ("**P", "**P")] {
+            let Stmt::Let { ty: Some(t), .. } = first_stmt(&format!("let x: {src}")) else { panic!("expected a typed let: {src}") };
+            assert_eq!(show_ty(&t), expected);
         }
-        assert_eq!(ilk_hata("let x: [u8 4]").code, "E0005", "`;` eksik");
-        assert_eq!(ilk_hata("let x: [u8; \"a\"]").code, "E0005", "dizi boyutu literal ya da ad olmalı");
-        let Stmt::Let { ty: Some(t), .. } = ilk("let x: [u8; N]") else { panic!("türlü let bekleniyordu") };
-        assert_eq!(show_ty(&t), "[u8; N]", "ad boyut `const` adıdır");
-        assert_eq!(ilk_hata("let x: 5").code, "E0005");
+        assert_eq!(first_err("let x: [u8 4]").code, "E0005", "missing `;`");
+        assert_eq!(first_err("let x: [u8; \"a\"]").code, "E0005", "an array size must be a literal or a name");
+        let Stmt::Let { ty: Some(t), .. } = first_stmt("let x: [u8; N]") else { panic!("expected a typed let") };
+        assert_eq!(show_ty(&t), "[u8; N]", "a name is a `const` size name");
+        assert_eq!(first_err("let x: 5").code, "E0005");
     }
 
     #[test]
-    fn fn_imzasi_turlu() {
+    fn typed_fn_signature() {
         let p = parse("fn f(a: u32, b) -> u64 { return a }\nfn main() { }").unwrap();
         let f = &p.functions[0];
         assert_eq!(f.params, vec!["a".to_string(), "b".to_string()]);
@@ -2013,7 +2013,7 @@ mod tests {
     }
 
     #[test]
-    fn static_turlu() {
+    fn typed_static() {
         let p = parse("static s: u32\nstatic b[8]\nfn main() { }").unwrap();
         assert!(p.statics[0].size.is_none());
         assert!(matches!(&p.statics[0].ty, Some(TypeExpr::Name(n, _)) if n == "u32"));
@@ -2021,59 +2021,59 @@ mod tests {
     }
 
     #[test]
-    fn alan_ve_indeks() {
+    fn field_and_index() {
         assert_eq!(show(&ret("h.count")), "h.count");
         assert_eq!(show(&ret("x[i].a")), "x[i].a");
         assert_eq!(show(&ret("p[0][1]")), "p[0][1]");
         assert_eq!(show(&ret("f(1).a + b[2 * i]")), "(Add f(1).a b[(Mul 2 i)])");
-        assert_eq!(show(&ret("-h.n")), "(Neg h.n)", "sonek tekliden sıkı bağlanmalı");
+        assert_eq!(show(&ret("-h.n")), "(Neg h.n)", "a suffix must bind tighter than unary");
     }
 
     #[test]
-    fn set_deyimi() {
-        let Stmt::Set { place, value, .. } = ilk("h.count = 5") else { panic!("Set bekleniyordu") };
+    fn set_statement() {
+        let Stmt::Set { place, value, .. } = first_stmt("h.count = 5") else { panic!("expected Set") };
         assert_eq!((show(&place), show(&value)), ("h.count".to_string(), "5".to_string()));
-        let Stmt::Set { place, .. } = ilk("x[i] = v") else { panic!("Set bekleniyordu") };
+        let Stmt::Set { place, .. } = first_stmt("x[i] = v") else { panic!("expected Set") };
         assert_eq!(show(&place), "x[i]");
-        assert!(matches!(ilk("x = 1"), Stmt::Assign { .. }), "ada atama hâlâ Assign");
-        assert!(matches!(ilk("x[i]"), Stmt::Expr(Expr::Index { .. })), "atamasız indeks ifade deyimi");
-        assert!(matches!(ilk("x as u8"), Stmt::Expr(Expr::Cast { .. })), "`ad as T` ifade deyimi");
-        assert_eq!(ilk_hata("f() = 1").code, "E0005");
-        assert_eq!(ilk_hata("1 + a = 1").code, "E0005");
+        assert!(matches!(first_stmt("x = 1"), Stmt::Assign { .. }), "assigning to a name is still Assign");
+        assert!(matches!(first_stmt("x[i]"), Stmt::Expr(Expr::Index { .. })), "an index without assignment is an expression statement");
+        assert!(matches!(first_stmt("x as u8"), Stmt::Expr(Expr::Cast { .. })), "`name as T` is an expression statement");
+        assert_eq!(first_err("f() = 1").code, "E0005");
+        assert_eq!(first_err("1 + a = 1").code, "E0005");
     }
 
     #[test]
-    fn as_onceligi() {
+    fn as_precedence() {
         assert_eq!(show(&ret("-x as u32 * 2")), "(Mul (Cast (Neg x) u32) 2)");
-        assert_eq!(show(&ret("x as u8 as u64")), "(Cast (Cast x u8) u64)", "as soldan bağlanır");
+        assert_eq!(show(&ret("x as u8 as u64")), "(Cast (Cast x u8) u64)", "as is left-associative");
         assert_eq!(show(&ret("a + b as *u8")), "(Add a (Cast b *u8))");
     }
 
     #[test]
-    fn bolme_onceligi() {
+    fn division_precedence() {
         assert_eq!(show(&ret("a + b / c % d")), "(Add a (Rem (Div b c) d))");
         assert_eq!(show(&ret("a * b / c")), "(Div (Mul a b) c)");
     }
 
     #[test]
-    fn as_ad_olamaz() {
-        assert_eq!(ilk_hata("let as = 1").code, "E0005");
+    fn as_cannot_be_a_name() {
+        assert_eq!(first_err("let as = 1").code, "E0005");
         assert_eq!(parse("fn as() { }").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn ust_seviye_bildirim() {
-        let p = parse_with("sabit N: u32 4\nfn main() { }", &mut SahteHost::default()).unwrap();
+    fn top_level_declaration() {
+        let p = parse_with("fixed N: u32 4\nfn main() { }", &mut FakeHost::default()).unwrap();
         assert_eq!(p.decls.len(), 1);
         let d = &p.decls[0];
-        assert_eq!((d.keyword.as_str(), d.contract.as_str(), d.span), ("sabit", "sabitler", Span::new(1, 1)));
-        let Form::List(parcalar, _) = &d.form else { panic!("liste bekleniyordu: {:?}", d.form) };
-        assert!(matches!(&parcalar[0], Form::Name(n, _) if n == "N"));
-        assert!(matches!(&parcalar[1], Form::Type(TypeExpr::Name(n, _)) if n == "u32"));
-        assert_eq!(p.expansions, vec![(Span::new(1, 1), "sabit".to_string())]);
-        // Varsayılan `expand_decl`: kelimeyi tanıyan kontrat yok.
-        struct Yalniz;
-        impl FormHost for Yalniz {
+        assert_eq!((d.keyword.as_str(), d.contract.as_str(), d.span), ("fixed", "fixed_set", Span::new(1, 1)));
+        let Form::List(parts, _) = &d.form else { panic!("expected a list: {:?}", d.form) };
+        assert!(matches!(&parts[0], Form::Name(n, _) if n == "N"));
+        assert!(matches!(&parts[1], Form::Type(TypeExpr::Name(n, _)) if n == "u32"));
+        assert_eq!(p.expansions, vec![(Span::new(1, 1), "fixed".to_string())]);
+        // The default `expand_decl`: no contract recognises the word.
+        struct Lone;
+        impl FormHost for Lone {
             fn owns(&self, w: &str) -> Option<String> {
                 (w == "k").then(|| "k".to_string())
             }
@@ -2081,290 +2081,290 @@ mod tests {
                 Ok(vec![])
             }
         }
-        assert_eq!(parse_with("k x\nfn main() { }", &Yalniz).unwrap_err().code, "E0006");
+        assert_eq!(parse_with("k x\nfn main() { }", &Lone).unwrap_err().code, "E0006");
     }
 
     #[test]
-    fn kontratta_program_kancasi() {
-        let f = kontrat("contract a {\n program(p) { return 0 }\n}").unwrap();
-        let h = f.contract.program_hook.expect("program kancası olmalı");
+    fn program_hook_in_a_contract() {
+        let f = contract_file("contract a {\n program(p) { return 0 }\n}").unwrap();
+        let h = f.contract.program_hook.expect("there must be a program hook");
         assert_eq!((h.name.as_str(), h.params.clone()), ("program", vec!["p".to_string()]));
-        assert_eq!(kontrat("contract a {\n program(p) { }\n program(q) { }\n}").unwrap_err().code, "E0008");
-        assert_eq!(kontrat("contract a {\n program(p, q) { }\n}").unwrap_err().code, "E0009");
+        assert_eq!(contract_file("contract a {\n program(p) { }\n program(q) { }\n}").unwrap_err().code, "E0008");
+        assert_eq!(contract_file("contract a {\n program(p, q) { }\n}").unwrap_err().code, "E0009");
     }
 
     #[test]
-    fn kontratta_meta_hala_qualcall() {
-        let f = kontrat("contract a {\n lower(f) {\n  return meta.int(h.n)\n }\n}").unwrap();
+    fn meta_is_still_a_qualcall_in_contracts() {
+        let f = contract_file("contract a {\n lower(f) {\n  return meta.int(h.n)\n }\n}").unwrap();
         let l = f.contract.lower_hook.unwrap();
         let Stmt::Return { value: Expr::QualCall { ns, name, args, .. }, .. } = &l.body[0] else {
-            panic!("nitelikli çağrı bekleniyordu: {:?}", l.body[0])
+            panic!("expected a qualified call: {:?}", l.body[0])
         };
         assert_eq!((ns.as_str(), name.as_str()), ("meta", "int"));
-        assert_eq!(show(&args[0]), "h.n", "kontratta da başka `.ad` alan olmalı");
-        assert_eq!(parse("fn main() { meta.int(1) }").unwrap_err().code, "E0040", "uygulamada meta hâlâ yasak");
-        // `0..10` hâlâ aralık.
-        parse_with("fn main() {\n rng 0..10\n}", &mut SahteHost::default()).unwrap();
+        assert_eq!(show(&args[0]), "h.n", "in a contract too, any other `.name` must be a field");
+        assert_eq!(parse("fn main() { meta.int(1) }").unwrap_err().code, "E0040", "meta is still forbidden in applications");
+        // `0..10` is still a range.
+        parse_with("fn main() {\n rng 0..10\n}", &mut FakeHost::default()).unwrap();
     }
 
-    // ---- M4-3 Görev 1: struct gövdesi için ayrıştırma araçları ----
+    // ---- M4-3 task 1: parsing tools for struct bodies ----
 
-    /// `kayit { a: T, b: T \n c: T }` biçimini `peek_symbol`/`skip_newlines` ile okuyan host;
-    /// `ayrac ( ) [ ] , = :` ise her sembolü önce `peek_symbol` ile görüp sonra tüketir.
-    struct SembolHost;
+    /// A host that reads the `shape { a: T, b: T \n c: T }` form with `peek_symbol`/`skip_newlines`;
+    /// `delim ( ) [ ] , = :` first sees each symbol with `peek_symbol`, then consumes it.
+    struct SymbolHost;
 
-    impl FormHost for SembolHost {
+    impl FormHost for SymbolHost {
         fn owns(&self, w: &str) -> Option<String> {
-            ["kayit", "ayrac"].contains(&w).then(|| w.to_string())
+            ["shape", "delim"].contains(&w).then(|| w.to_string())
         }
 
         fn expand_decl(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Decl, Diagnostic> {
             cur.expect_symbol("{")?;
-            assert!(!cur.peek_symbol("}"), "satır sonu varken `}}` görünmemeli");
-            let mut alanlar = Vec::new();
+            assert!(!cur.peek_symbol("}"), "`}}` must not be visible while there is a line end");
+            let mut fields = Vec::new();
             loop {
                 cur.skip_newlines();
                 if cur.peek_symbol("}") {
-                    assert!(cur.peek_symbol("}"), "peek_symbol tüketmemeli");
+                    assert!(cur.peek_symbol("}"), "peek_symbol must not consume");
                     break;
                 }
                 let (n, ns) = cur.parse_ident()?;
                 cur.expect_symbol(":")?;
                 let t = cur.parse_type()?;
-                alanlar.push(Form::List(vec![Form::Name(n, ns), Form::Type(t)], ns));
+                fields.push(Form::List(vec![Form::Name(n, ns), Form::Type(t)], ns));
                 if cur.peek_symbol(",") {
                     cur.expect_symbol(",")?;
                 }
             }
             cur.expect_symbol("}")?;
-            Ok(Decl { keyword: word.to_string(), contract: "k".to_string(), form: Form::List(alanlar, at), public: false, span: at })
+            Ok(Decl { keyword: word.to_string(), contract: "k".to_string(), form: Form::List(fields, at), public: false, span: at })
         }
 
         fn expand(&self, _w: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
             for s in ["(", ")", "[", "]", ",", "=", ":"] {
-                let gorunur = cur.peek_symbol(s);
-                assert!(!cur.peek_symbol("}}"), "olmayan sembol görünmemeli");
+                let visible = cur.peek_symbol(s);
+                assert!(!cur.peek_symbol("}}"), "a symbol that is not there must not be visible");
                 cur.expect_symbol(s)?;
-                assert!(gorunur, "`{s}` tüketilmeden önce görünmeli");
+                assert!(visible, "`{s}` must be visible before it is consumed");
             }
             Ok(vec![Stmt::Expr(Expr::Int(9, at))])
         }
     }
 
     #[test]
-    fn peek_symbol_ve_skip_newlines_yapi_govdesi() {
-        let src = "kayit {\n  a: u8,\n  b: [u32; 4]\n\n  c: *u16,\n}\nfn main() {\n return 0\n}";
-        let p = parse_with(src, &SembolHost).unwrap();
-        let Form::List(alanlar, _) = &p.decls[0].form else { panic!("liste bekleniyordu") };
-        let adlar: Vec<&str> = alanlar
+    fn peek_symbol_and_skip_newlines_struct_body() {
+        let src = "shape {\n  a: u8,\n  b: [u32; 4]\n\n  c: *u16,\n}\nfn main() {\n return 0\n}";
+        let p = parse_with(src, &SymbolHost).unwrap();
+        let Form::List(fields, _) = &p.decls[0].form else { panic!("expected a list") };
+        let names: Vec<&str> = fields
             .iter()
             .map(|f| match f {
                 Form::List(v, _) => match &v[0] {
                     Form::Name(n, _) => n.as_str(),
-                    _ => panic!("ad bekleniyordu"),
+                    _ => panic!("expected a name"),
                 },
-                _ => panic!("liste bekleniyordu"),
+                _ => panic!("expected a list"),
             })
             .collect();
-        assert_eq!(adlar, ["a", "b", "c"], "virgül ve satır sonu ayırıcı olmalı, son ayırıcı isteğe bağlı");
-        let tek = parse_with("kayit { a: u8 }\nfn main() {\n return 0\n}", &SembolHost).unwrap();
-        assert!(matches!(&tek.decls[0].form, Form::List(v, _) if v.len() == 1), "tek satırlık gövde okunmalı");
+        assert_eq!(names, ["a", "b", "c"], "commas and line ends must be separators, the last separator optional");
+        let single = parse_with("shape { a: u8 }\nfn main() {\n return 0\n}", &SymbolHost).unwrap();
+        assert!(matches!(&single.decls[0].form, Form::List(v, _) if v.len() == 1), "a one-line body must be read");
     }
 
     #[test]
-    fn expect_symbol_parantez_ve_virgul() {
-        let p = parse_with("fn main() {\n ayrac ( ) [ ] , = :\n}", &SembolHost).unwrap();
+    fn expect_symbol_brackets_and_comma() {
+        let p = parse_with("fn main() {\n delim ( ) [ ] , = :\n}", &SymbolHost).unwrap();
         assert!(matches!(&p.functions[0].body[0], Stmt::Expr(Expr::Int(9, _))));
     }
 
     #[test]
-    fn expect_symbol_kapanis_uymazsa_e0005() {
-        let e = parse_with("kayit )\nfn main() {\n return 0\n}", &SembolHost).unwrap_err();
-        assert_eq!(e.code, "E0005", "`{{` beklenirken `)` E0005 olmalı: {}", e.message);
-        assert!(e.message.contains("`{`"), "mesaj beklenen `{{`'yi anmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span::new(1, 7)), "konum `)` olmalı");
-        // `ayrac`'ta `(`'dan sonra `)` beklenir; `]` gelirse E0005.
-        let e = parse_with("fn main() {\n ayrac ( ]\n}", &SembolHost).unwrap_err();
-        assert_eq!(e.code, "E0005", "`)` beklenirken `]` E0005 olmalı: {}", e.message);
-        assert!(e.message.contains("`)`"), "mesaj beklenen `)`'yi anmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span::new(2, 10)), "konum `]` olmalı");
+    fn expect_symbol_mismatched_close_is_e0005() {
+        let e = parse_with("shape )\nfn main() {\n return 0\n}", &SymbolHost).unwrap_err();
+        assert_eq!(e.code, "E0005", "`)` where `{{` is expected must be E0005: {}", e.message);
+        assert!(e.message.contains("`{`"), "the message must name the expected `{{`: {}", e.message);
+        assert_eq!(e.span, Some(Span::new(1, 7)), "located at `)`");
+        // In `delim`, `)` is expected after `(`; if `]` comes, E0005.
+        let e = parse_with("fn main() {\n delim ( ]\n}", &SymbolHost).unwrap_err();
+        assert_eq!(e.code, "E0005", "`]` where `)` is expected must be E0005: {}", e.message);
+        assert!(e.message.contains("`)`"), "the message must name the expected `)`: {}", e.message);
+        assert_eq!(e.span, Some(Span::new(2, 10)), "located at `]`");
     }
 
     #[test]
-    fn addr_sonek_zinciri() {
-        // `&ad` eskisi gibi.
+    fn address_suffix_chain() {
+        // `&name` as before.
         assert!(matches!(ret("&x"), Expr::AddrOf(n, _) if n == "x"));
-        let Expr::AddrOfPlace { place, span } = ret("&h.n") else { panic!("yer adresi bekleniyordu") };
+        let Expr::AddrOfPlace { place, span } = ret("&h.n") else { panic!("expected a place address") };
         assert_eq!(show(&place), "h.n");
-        assert_eq!(span, Span::new(1, 20), "konum `&` olmalı");
-        let Expr::AddrOfPlace { place, .. } = ret("&a[1].c[i + 2]") else { panic!("yer adresi bekleniyordu") };
-        assert_eq!(show(&place), "a[1].c[(Add i 2)]", "sonek zinciri bütün olarak taban olmalı");
-        // `&` sonekten gevşek, `as`'tan sıkı.
-        let Expr::Cast { expr, .. } = ret("&h.n as word") else { panic!("cast bekleniyordu") };
+        assert_eq!(span, Span::new(1, 20), "located at `&`");
+        let Expr::AddrOfPlace { place, .. } = ret("&a[1].c[i + 2]") else { panic!("expected a place address") };
+        assert_eq!(show(&place), "a[1].c[(Add i 2)]", "the whole suffix chain must be the base");
+        // `&` is looser than a suffix and tighter than `as`.
+        let Expr::Cast { expr, .. } = ret("&h.n as word") else { panic!("expected a cast") };
         assert!(matches!(*expr, Expr::AddrOfPlace { .. }));
-        // `&a.f(..)` yöntem çağrısı çekirdekte yok.
-        assert_eq!(ilk_hata("return &a.f(1)").code, "E0006");
+        // `&a.f(..)` method calls are not in the core.
+        assert_eq!(first_err("return &a.f(1)").code, "E0006");
     }
 
-    // ---- M5 Görev 1: dosya kimliği, `use`, `pub`, ilk değerli static ----
+    // ---- M5 task 1: file id, `use`, `pub`, initialised statics ----
 
     #[test]
-    fn span_dosya_kimligi() {
+    fn span_file_id() {
         let src = "@sys\nuse a\npub static t[2] = [1, 2]\nstatic K: u64 = 7\nfn f(a: u8) -> u8 {\n let x = a + 1\n if x { return x }\n return -x\n}";
         let p = parse_with_file(src, &NoForms, 3).unwrap();
-        let mut konumlar = vec![p.layers[0].1, p.uses[0].1, p.statics[0].span, p.statics[1].span];
-        konumlar.extend(p.statics[0].init.as_ref().unwrap().iter().map(|(_, s)| *s));
+        let mut spans = vec![p.layers[0].1, p.uses[0].1, p.statics[0].span, p.statics[1].span];
+        spans.extend(p.statics[0].init.as_ref().unwrap().iter().map(|(_, s)| *s));
         let f = &p.functions[0];
-        konumlar.push(f.span);
-        konumlar.extend(f.param_spans.iter().copied());
-        konumlar.push(f.param_types[0].as_ref().unwrap().span());
-        konumlar.push(f.ret.as_ref().unwrap().span());
+        spans.push(f.span);
+        spans.extend(f.param_spans.iter().copied());
+        spans.push(f.param_types[0].as_ref().unwrap().span());
+        spans.push(f.ret.as_ref().unwrap().span());
         match &f.body[0] {
             Stmt::Let { span, value: Some(Expr::Binary { span: es, lhs, .. }), .. } => {
-                konumlar.extend([*span, *es]);
+                spans.extend([*span, *es]);
                 if let Expr::Name(_, ns) = &**lhs {
-                    konumlar.push(*ns);
+                    spans.push(*ns);
                 }
             }
-            d => panic!("let bekleniyordu: {d:?}"),
+            d => panic!("expected let: {d:?}"),
         }
         match &f.body[1] {
             Stmt::If { span, then, .. } => {
-                konumlar.push(*span);
+                spans.push(*span);
                 if let Stmt::Return { span, .. } = &then[0] {
-                    konumlar.push(*span);
+                    spans.push(*span);
                 }
             }
-            d => panic!("if bekleniyordu: {d:?}"),
+            d => panic!("expected if: {d:?}"),
         }
-        assert!(konumlar.len() >= 14, "yeterince konum toplanmalı: {}", konumlar.len());
-        for k in konumlar {
-            assert_eq!(k.file, 3, "her konum dosya kimliği 3'ü taşımalı: {k:?}");
+        assert!(spans.len() >= 14, "enough locations must be collected: {}", spans.len());
+        for k in spans {
+            assert_eq!(k.file, 3, "every location must carry file id 3: {k:?}");
         }
-        // `parse` dosya 0 kullanır.
-        assert_eq!(parse(src).unwrap().functions[0].span.file, 0, "parse dosya 0 vermeli");
-        assert_eq!(Span::new(2, 5), Span { line: 2, col: 5, file: 0 }, "Span::new dosya 0 vermeli");
-        // Ayrıştırma ve sözcük hatalarının konumu da dosyayı taşır.
+        // `parse` uses file 0.
+        assert_eq!(parse(src).unwrap().functions[0].span.file, 0, "parse must give file 0");
+        assert_eq!(Span::new(2, 5), Span { line: 2, col: 5, file: 0 }, "Span::new must give file 0");
+        // Parse and lexical errors carry the file in their location too.
         let e = parse_with_file("fn f( {", &NoForms, 4).unwrap_err();
-        assert_eq!(e.span.map(|s| s.file), Some(4), "parser hatası dosya 4'ü göstermeli");
+        assert_eq!(e.span.map(|s| s.file), Some(4), "a parser error must point at file 4");
         let e = parse_with_file("fn f() {\n let s = \"abc\n}", &NoForms, 5).unwrap_err();
-        assert_eq!((e.code, e.span.map(|s| s.file)), ("E0002", Some(5)), "lexer hatası dosya 5'i göstermeli");
+        assert_eq!((e.code, e.span.map(|s| s.file)), ("E0002", Some(5)), "a lexer error must point at file 5");
     }
 
     #[test]
-    fn use_satiri() {
+    fn use_line() {
         let p = parse("@sys\nuse a, b\nfn f() {}").unwrap();
-        let adlar: Vec<&str> = p.uses.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(adlar, vec!["a", "b"], "use listesi okunmalı");
-        assert_eq!(p.uses[1].1, Span::new(2, 8), "her adın konumu kendi yeri olmalı");
-        assert!(parse("fn f() {}").unwrap().uses.is_empty(), "use yoksa liste boş olmalı");
-        assert!(parse("use a\n\nfn f() {}").unwrap().files.is_empty(), "tek dosyada dosya tablosu boş olmalı");
-        // `@katman` olmadan da dosyanın ilk satırı olabilir.
+        let names: Vec<&str> = p.uses.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["a", "b"], "the use list must be read");
+        assert_eq!(p.uses[1].1, Span::new(2, 8), "each name's location must be its own place");
+        assert!(parse("fn f() {}").unwrap().uses.is_empty(), "without use the list must be empty");
+        assert!(parse("use a\n\nfn f() {}").unwrap().files.is_empty(), "a single file has an empty file table");
+        // It may also be the first line of the file, without `@layer`.
         assert_eq!(parse("use a\nfn f() {}").unwrap().uses.len(), 1);
     }
 
     #[test]
-    fn use_yolu_ayristirilir() {
+    fn use_path_is_parsed() {
         let p = parse("use a/b/c, d\nfn f() {}").unwrap();
-        let adlar: Vec<&str> = p.uses.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(adlar, vec!["a/b/c", "d"], "dizinli yol tek öğe olmalı");
-        assert_eq!(p.uses[0].1, Span::new(1, 5), "yolun konumu ilk parçanın başı olmalı");
-        assert_eq!(p.uses[1].1, Span::new(1, 12), "ikinci öğenin konumu kendi yeri olmalı");
-        // Yoldan sonra yorum serbesttir (boşlukla ayrılmışsa).
-        let p = parse("use third_party/foo // açıklama\nfn f() {}").unwrap();
+        let names: Vec<&str> = p.uses.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["a/b/c", "d"], "a path with directories must be a single item");
+        assert_eq!(p.uses[0].1, Span::new(1, 5), "the path's location must be the start of its first part");
+        assert_eq!(p.uses[1].1, Span::new(1, 12), "the second item's location must be its own place");
+        // A comment after the path is free (if separated by a space).
+        let p = parse("use third_party/foo // note\nfn f() {}").unwrap();
         assert_eq!(p.uses[0].0, "third_party/foo");
     }
 
     #[test]
-    fn use_yolu_hatalari() {
-        let durumlar = [
-            ("use a/../b\n", Span::new(1, 7), "`..` parçası"),
-            ("use /a\n", Span::new(1, 5), "baştaki `/`"),
-            ("use a/\n", Span::new(1, 7), "sondaki `/`"),
-            ("use a//b\n", Span::new(1, 6), "boş parça"),
-            ("use a/, b\n", Span::new(1, 7), "virgülden önce `/`"),
-            ("use a / b\n", Span::new(1, 7), "parçalar arasında boşluk"),
-            ("use a/fn\n", Span::new(1, 7), "anahtar kelime parça olamaz"),
-            ("use a/3\n", Span::new(1, 7), "sayı parça olamaz"),
+    fn use_path_errors() {
+        let cases = [
+            ("use a/../b\n", Span::new(1, 7), "a `..` part"),
+            ("use /a\n", Span::new(1, 5), "a leading `/`"),
+            ("use a/\n", Span::new(1, 7), "a trailing `/`"),
+            ("use a//b\n", Span::new(1, 6), "an empty part"),
+            ("use a/, b\n", Span::new(1, 7), "`/` before a comma"),
+            ("use a / b\n", Span::new(1, 7), "a space between parts"),
+            ("use a/fn\n", Span::new(1, 7), "a keyword cannot be a part"),
+            ("use a/3\n", Span::new(1, 7), "a number cannot be a part"),
         ];
-        for (src, yer, neden) in durumlar {
+        for (src, loc, why) in cases {
             let e = parse(src).unwrap_err();
-            assert_eq!(e.code, "E0055", "{neden}: {src:?} → {}", e.message);
-            assert_eq!(e.span, Some(yer), "{neden}: konum");
+            assert_eq!(e.code, "E0055", "{why}: {src:?} → {}", e.message);
+            assert_eq!(e.span, Some(loc), "{why}: location");
         }
-        assert!(parse("use a//b\n").unwrap_err().message.contains("boş"), "boş parça adıyla anılmalı");
+        assert!(parse("use a//b\n").unwrap_err().message.contains("empty"), "an empty part must be named as such");
     }
 
     #[test]
-    fn use_yanlis_yerde() {
-        let durumlar = [
-            ("fn f() {}\nuse a", "fn'den sonra use"),
-            ("static b[4]\nuse a", "static'ten sonra use"),
-            ("use a\nuse b\nfn f() {}", "iki use satırı"),
-            ("use\nfn f() {}", "boş use"),
-            ("use a,\nfn f() {}", "sonda virgül"),
-            ("use a b\nfn f() {}", "virgülsüz liste"),
-            ("use fn\n", "anahtar kelime dosya adı olamaz"),
-            ("use 3\n", "sayı dosya adı olamaz"),
-            ("use a\n@sys\nfn f() {}", "use @katman'dan önce"),
-            ("fn f() {\n use a\n}", "gövdede use"),
+    fn use_in_the_wrong_place() {
+        let cases = [
+            ("fn f() {}\nuse a", "use after fn"),
+            ("static b[4]\nuse a", "use after static"),
+            ("use a\nuse b\nfn f() {}", "two use lines"),
+            ("use\nfn f() {}", "empty use"),
+            ("use a,\nfn f() {}", "trailing comma"),
+            ("use a b\nfn f() {}", "a list without commas"),
+            ("use fn\n", "a keyword cannot be a file name"),
+            ("use 3\n", "a number cannot be a file name"),
+            ("use a\n@sys\nfn f() {}", "use before @layer"),
+            ("fn f() {\n use a\n}", "use in a body"),
         ];
-        for (src, neden) in durumlar {
+        for (src, why) in cases {
             let e = parse(src).unwrap_err();
-            assert_eq!(e.code, "E0055", "{neden}: {src:?} → {}", e.message);
-            assert!(e.span.is_some(), "{neden}: konum olmalı");
+            assert_eq!(e.code, "E0055", "{why}: {src:?} → {}", e.message);
+            assert!(e.span.is_some(), "{why}: must have a location");
         }
-        assert_eq!(parse("fn f() {}\nuse a").unwrap_err().span, Some(Span::new(2, 1)), "konum `use` olmalı");
+        assert_eq!(parse("fn f() {}\nuse a").unwrap_err().span, Some(Span::new(2, 1)), "located at `use`");
     }
 
     #[test]
-    fn pub_fn_ve_static() {
+    fn pub_fn_and_static() {
         let p = parse("pub fn f() {}\nfn g() {}\npub static t[4]\nstatic u[2]\npub static K: u64 = 1").unwrap();
         let fns: Vec<bool> = p.functions.iter().map(|f| f.public).collect();
-        assert_eq!(fns, vec![true, false], "fn public bayrakları");
+        assert_eq!(fns, vec![true, false], "fn public flags");
         let sts: Vec<bool> = p.statics.iter().map(|s| s.public).collect();
-        assert_eq!(sts, vec![true, false, true], "static public bayrakları");
-        assert_eq!(p.functions[0].span, Span::new(1, 5), "fn konumu `fn` kelimesi olmalı");
-        let d = parse_with("pub sabit N: u32 4\nsabit M: u32 5\nfn main() { }", &SahteHost::default()).unwrap();
+        assert_eq!(sts, vec![true, false, true], "static public flags");
+        assert_eq!(p.functions[0].span, Span::new(1, 5), "the fn location must be the `fn` word");
+        let d = parse_with("pub fixed N: u32 4\nfixed M: u32 5\nfn main() { }", &FakeHost::default()).unwrap();
         let dec: Vec<bool> = d.decls.iter().map(|x| x.public).collect();
-        assert_eq!(dec, vec![true, false], "decl public bayrakları");
+        assert_eq!(dec, vec![true, false], "decl public flags");
     }
 
     #[test]
-    fn pub_yanlis_yerde() {
-        let durumlar = [
-            ("fn f() {\n pub let x = 1\n}", "gövdede pub"),
-            ("pub @sys\nfn f() {}", "pub @katman"),
-            ("pub pub fn f() {}", "çift pub"),
+    fn pub_in_the_wrong_place() {
+        let cases = [
+            ("fn f() {\n pub let x = 1\n}", "pub in a body"),
+            ("pub @sys\nfn f() {}", "pub @layer"),
+            ("pub pub fn f() {}", "double pub"),
             ("pub use a\nfn f() {}", "pub use"),
-            ("pub\nfn f() {}", "satır sonunda pub"),
-            ("pub x\n", "tanınmayan kelime"),
+            ("pub\nfn f() {}", "pub at a line end"),
+            ("pub x\n", "an unrecognised word"),
         ];
-        for (src, neden) in durumlar {
+        for (src, why) in cases {
             let e = parse(src).unwrap_err();
-            assert_eq!(e.code, "E0005", "{neden}: {src:?} → {}", e.message);
+            assert_eq!(e.code, "E0005", "{why}: {src:?} → {}", e.message);
         }
-        assert_eq!(parse("fn pub() {}").unwrap_err().code, "E0005", "pub ad olamaz");
-        assert_eq!(ilk_hata("let use = 1").code, "E0005", "use ad olamaz");
+        assert_eq!(parse("fn pub() {}").unwrap_err().code, "E0005", "pub cannot be a name");
+        assert_eq!(first_err("let use = 1").code, "E0005", "use cannot be a name");
     }
 
     #[test]
     fn pub_main() {
         let e = parse("pub fn main() {\n return 0\n}").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0062", Some(Span::new(1, 8))), "pub main E0062, konum `main`");
+        assert_eq!((e.code, e.span), ("E0062", Some(Span::new(1, 8))), "pub main is E0062, located at `main`");
     }
 
     #[test]
-    fn ilk_degerli_static() {
+    fn initialised_static() {
         let p = parse("static t[4] = [1, 2, 255]\nstatic b[4]\nstatic z[2] = []").unwrap();
         let t = &p.statics[0];
         assert_eq!((t.size, t.ty.is_none(), t.init_expr.is_none()), (Some(4), true, true));
-        let init = t.init.as_ref().expect("ilk değer olmalı");
-        assert_eq!(init.iter().map(|(v, _)| *v).collect::<Vec<_>>(), vec![1, 2, 255], "öğeler sırayla");
-        assert_eq!(init[2].1, Span::new(1, 22), "öğe konumu kendi yeri");
-        assert_eq!(p.statics[1].init, None, "ilk değersiz static");
-        assert_eq!(p.statics[2].init, Some(vec![]), "boş liste geçerli: hepsi sıfır");
-        // Sınır denetimi `lower`'da; ayrıştırıcı büyük sayıyı da okur.
+        let init = t.init.as_ref().expect("there must be an initial value");
+        assert_eq!(init.iter().map(|(v, _)| *v).collect::<Vec<_>>(), vec![1, 2, 255], "items in order");
+        assert_eq!(init[2].1, Span::new(1, 22), "an item's location is its own place");
+        assert_eq!(p.statics[1].init, None, "a static without an initial value");
+        assert_eq!(p.statics[2].init, Some(vec![]), "an empty list is valid: all zero");
+        // The bounds check is in `lower`; the parser also reads a large number.
         assert_eq!(parse("static t[1] = [256]").unwrap().statics[0].init.as_ref().unwrap()[0].0, 256);
         for src in ["static t[4] = [x]", "static t[4] = 1", "static t[4] = [1,", "static t[4] = [1] 2", "static t[4] ="] {
             assert_eq!(parse(src).unwrap_err().code, "E0005", "{src:?}");
@@ -2372,44 +2372,44 @@ mod tests {
     }
 
     #[test]
-    fn turlu_ilk_deger_okunur() {
+    fn typed_initial_value_is_read() {
         let p = parse("static K: [u32; 2] = [1, 2]\nstatic s: u64 = 5 + 1\nstatic n: u64").unwrap();
         match &p.statics[0].init_expr {
             Some(StaticInit::List(v, at)) => {
-                assert_eq!(v.len(), 2, "iki öğe");
-                assert_eq!(*at, Span::new(1, 22), "liste konumu `[` olmalı");
+                assert_eq!(v.len(), 2, "two items");
+                assert_eq!(*at, Span::new(1, 22), "the list location must be `[`");
             }
-            d => panic!("liste ilk değeri bekleniyordu: {d:?}"),
+            d => panic!("expected a list initial value: {d:?}"),
         }
-        assert!(matches!(&p.statics[1].init_expr, Some(StaticInit::Scalar(Expr::Binary { op: BinOp::Add, .. }))), "skaler ifade");
-        assert_eq!(p.statics[2].init_expr, None, "ilk değersiz türlü static");
-        assert!(p.statics.iter().all(|s| s.init.is_none()), "türlü static'te bayt listesi olmaz");
-        assert!(parse("static K: u8 = [1,]").is_ok(), "B1.5: sondaki virgül serbest");
+        assert!(matches!(&p.statics[1].init_expr, Some(StaticInit::Scalar(Expr::Binary { op: BinOp::Add, .. }))), "a scalar expression");
+        assert_eq!(p.statics[2].init_expr, None, "a typed static without an initial value");
+        assert!(p.statics.iter().all(|s| s.init.is_none()), "a typed static has no byte list");
+        assert!(parse("static K: u8 = [1,]").is_ok(), "B1.5: a trailing comma is free");
         assert_eq!(parse("static K: u8 = [1,,]").unwrap_err().code, "E0005");
         assert_eq!(parse("static K: u8 =\n").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn kontrat_provides_ve_libs() {
-        let f = kontrat("contract r {\n    keywords [region]\n    provides [heap, net]\n    libs [mem, a/b]\n    lower(f) { return f }\n}").unwrap();
+    fn contract_provides_and_libs() {
+        let f = contract_file("contract r {\n    keywords [region]\n    provides [heap, net]\n    libs [mem, a/b]\n    lower(f) { return f }\n}").unwrap();
         let c = &f.contract;
         assert_eq!(c.provides.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["heap", "net"]);
-        assert_eq!(c.libs.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["mem", "a/b"], "libs dizinli yol alabilmeli");
-        assert_eq!(c.libs[0].1, Span::new(4, 11), "libs öğesinin konumu kendi yeri olmalı");
-        assert!(kontrat("contract r { libs [] lower(f) { return f } }").unwrap().contract.libs.is_empty());
-        assert_eq!(kontrat("contract r { libs [a//b] lower(f) { return f } }").unwrap_err().code, "E0055");
+        assert_eq!(c.libs.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["mem", "a/b"], "libs must accept a path with directories");
+        assert_eq!(c.libs[0].1, Span::new(4, 11), "a libs item's location must be its own place");
+        assert!(contract_file("contract r { libs [] lower(f) { return f } }").unwrap().contract.libs.is_empty());
+        assert_eq!(contract_file("contract r { libs [a//b] lower(f) { return f } }").unwrap_err().code, "E0055");
     }
 
     #[test]
-    fn profil_ayristirma() {
-        let p = parse_profile("// yorum\nprofile web {\n    contracts [\n        region, types,\n    ]\n    forbid [net] // yorum\n}\n").unwrap();
+    fn profile_parsing() {
+        let p = parse_profile("// comment\nprofile web {\n    contracts [\n        region, types,\n    ]\n    forbid [net] // comment\n}\n").unwrap();
         assert_eq!(p.name, "web");
         assert_eq!(p.name_span, Span::new(2, 9));
         assert_eq!(p.contracts.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["region", "types"]);
         assert_eq!(p.forbid, vec![("net".to_string(), Span::new(6, 13))]);
-        let bos = parse_profile("profile a {}").unwrap();
-        assert!(bos.contracts.is_empty() && bos.forbid.is_empty(), "boş profil geçerli");
-        for kotu in [
+        let empty = parse_profile("profile a {}").unwrap();
+        assert!(empty.contracts.is_empty() && empty.forbid.is_empty(), "an empty profile is valid");
+        for bad in [
             "",
             "contract a {}",
             "profile {}",
@@ -2423,9 +2423,9 @@ mod tests {
             "profile a {}\nprofile b {}",
             "profile a { # }",
         ] {
-            let e = parse_profile(kotu).unwrap_err();
-            assert_eq!(e.code, "E0075", "`{kotu}` E0075 olmalı: {}", e.message);
-            assert!(e.span.is_some(), "`{kotu}`: sözdizimi hatası konumlu olmalı");
+            let e = parse_profile(bad).unwrap_err();
+            assert_eq!(e.code, "E0075", "`{bad}` must be E0075: {}", e.message);
+            assert!(e.span.is_some(), "`{bad}`: a syntax error must have a location");
         }
     }
 }

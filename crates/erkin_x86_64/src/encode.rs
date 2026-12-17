@@ -1,10 +1,10 @@
-//! x86-64 komut kodlayıcı (Intel SDM Cilt 2).
+//! x86-64 instruction encoder (Intel SDM Volume 2).
 //!
-//! Her metot tek bir komut yayar. REX öneki `0100WRXB` biçimindedir: `W` 64 bit
-//! işlenen boyutu, `R` ModRM.reg alanının, `B` ModRM.rm (ya da opcode içi yazmaç)
-//! alanının dördüncü bitidir.
+//! Each method emits a single instruction. The REX prefix has the form `0100WRXB`: `W` is the
+//! 64-bit operand size, `R` is the fourth bit of the ModRM.reg field, `B` the fourth bit of
+//! the ModRM.rm field (or of the register inside the opcode).
 
-/// Genel amaçlı yazmaçlar, donanım numarası sırasıyla.
+/// General-purpose registers, in hardware number order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reg {
     Rax,
@@ -22,26 +22,26 @@ pub enum Reg {
 }
 
 impl Reg {
-    /// Donanım numarası (0..=11).
+    /// Hardware number (0..=11).
     fn num(self) -> u8 {
         self as u8
     }
 
-    /// Numaranın düşük 3 biti (ModRM alanına girer).
+    /// The low 3 bits of the number (they go into the ModRM field).
     fn low(self) -> u8 {
         self.num() & 7
     }
 
-    /// Dördüncü bit: r8..r11 için REX.R / REX.B gerekir.
+    /// The fourth bit: r8..r11 need REX.R / REX.B.
     fn ext(self) -> bool {
         self.num() >= 8
     }
 }
 
-/// İşlenen genişliği: tek tanım çekirdek IR'dadır.
+/// Operand width: the single definition lives in the core IR.
 pub use erkin_core::ir::Width;
 
-/// `setcc` koşulları (düşük bayt: 0F 90+cc).
+/// `setcc` conditions (low byte: 0F 90+cc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cond {
     E,
@@ -54,7 +54,7 @@ pub enum Cond {
     Le,
 }
 
-/// Komut yayıcı: baytlar `code` içinde birikir.
+/// Instruction emitter: bytes accumulate in `code`.
 #[derive(Default)]
 pub struct Asm {
     pub code: Vec<u8>,
@@ -65,7 +65,7 @@ impl Asm {
         Asm { code: Vec::new() }
     }
 
-    /// REX.W (+ gerekirse R, B) önekini yayar.
+    /// Emits the REX.W prefix (+ R, B if needed).
     fn rex_w(&mut self, r: bool, b: bool) {
         self.code.push(0x48 | ((r as u8) << 2) | (b as u8));
     }
@@ -81,14 +81,14 @@ impl Asm {
         self.code.extend_from_slice(&v.to_le_bytes());
     }
 
-    /// `mov dst, src`: REX.W 89 /r (hedef rm, kaynak reg).
+    /// `mov dst, src`: REX.W 89 /r (destination rm, source reg).
     pub fn mov_rr(&mut self, dst: Reg, src: Reg) {
         self.rex_w(src.ext(), dst.ext());
         self.code.push(0x89);
         self.code.push(0xC0 | (src.low() << 3) | dst.low());
     }
 
-    /// `push r64`: 50+rd (r8..r11 için önce REX.B).
+    /// `push r64`: 50+rd (REX.B first for r8..r11).
     pub fn push(&mut self, r: Reg) {
         if r.ext() {
             self.code.push(0x41);
@@ -96,7 +96,7 @@ impl Asm {
         self.code.push(0x50 + r.low());
     }
 
-    /// `pop r64`: 58+rd (r8..r11 için önce REX.B).
+    /// `pop r64`: 58+rd (REX.B first for r8..r11).
     pub fn pop(&mut self, r: Reg) {
         if r.ext() {
             self.code.push(0x41);
@@ -120,8 +120,8 @@ impl Asm {
         self.imm32(d);
     }
 
-    /// `lea dst, [rip+d32]`: REX.W 8D /r, mod=00 rm=101. disp32 sıfırla
-    /// yazılır; alanın `code` içindeki ofsetini döndürür (sonra yamalanır).
+    /// `lea dst, [rip+d32]`: REX.W 8D /r, mod=00 rm=101. disp32 is written as zero;
+    /// returns the field's offset in `code` (patched later).
     pub fn lea_rip(&mut self, dst: Reg) -> usize {
         self.rex_w(dst.ext(), false);
         self.code.push(0x8D);
@@ -131,7 +131,7 @@ impl Asm {
         at
     }
 
-    /// `call rel32`: E8 cd. disp32 alanının ofsetini döndürür.
+    /// `call rel32`: E8 cd. Returns the offset of the disp32 field.
     pub fn call_rel32(&mut self) -> usize {
         self.code.push(0xE8);
         let at = self.code.len();
@@ -171,7 +171,7 @@ impl Asm {
     }
 
 
-    /// `op r/m64, r64` biçimli ALU komutu: REX.W op /r (hedef rm, kaynak reg).
+    /// ALU instruction of the form `op r/m64, r64`: REX.W op /r (destination rm, source reg).
     fn alu_rr(&mut self, op: u8, dst: Reg, src: Reg) {
         self.rex_w(src.ext(), dst.ext());
         self.code.push(op);
@@ -203,7 +203,7 @@ impl Asm {
         self.alu_rr(0x31, dst, src);
     }
 
-    /// `cmp a, b`: REX.W 39 /r (a rm, b reg); bayraklar a − b'ye göre.
+    /// `cmp a, b`: REX.W 39 /r (a rm, b reg); flags according to a − b.
     pub fn cmp_rr(&mut self, a: Reg, b: Reg) {
         self.alu_rr(0x39, a, b);
     }
@@ -213,14 +213,14 @@ impl Asm {
         self.alu_rr(0x85, a, b);
     }
 
-    /// `imul dst, src`: REX.W 0F AF /r (hedef reg, kaynak rm).
+    /// `imul dst, src`: REX.W 0F AF /r (destination reg, source rm).
     pub fn imul_rr(&mut self, dst: Reg, src: Reg) {
         self.rex_w(dst.ext(), src.ext());
         self.code.extend_from_slice(&[0x0F, 0xAF]);
         self.code.push(0xC0 | (dst.low() << 3) | src.low());
     }
 
-    /// REX.W opcode /ext (tek yazmaç işleneni, rm alanında).
+    /// REX.W opcode /ext (a single register operand, in the rm field).
     fn unary(&mut self, op: u8, ext: u8, r: Reg) {
         self.rex_w(false, r.ext());
         self.code.push(op);
@@ -258,12 +258,12 @@ impl Asm {
         self.unary(0xF7, 2, r);
     }
 
-    /// `div r`: REX.W F7 /6 (rdx:rax / r, işaretsiz).
+    /// `div r`: REX.W F7 /6 (rdx:rax / r, unsigned).
     pub fn div(&mut self, r: Reg) {
         self.unary(0xF7, 6, r);
     }
 
-    /// `idiv r`: REX.W F7 /7 (rdx:rax / r, işaretli).
+    /// `idiv r`: REX.W F7 /7 (rdx:rax / r, signed).
     pub fn idiv(&mut self, r: Reg) {
         self.unary(0xF7, 7, r);
     }
@@ -283,7 +283,7 @@ impl Asm {
         self.code.extend_from_slice(&[0x0F, 0x90 + cc, 0xC0]);
     }
 
-    /// `movzx eax, al`: 0F B6 /r (32 bit yazma rax'ın üst yarısını sıfırlar).
+    /// `movzx eax, al`: 0F B6 /r (a 32-bit write zeroes the upper half of rax).
     pub fn movzx_eax_al(&mut self) {
         self.code.extend_from_slice(&[0x0F, 0xB6, 0xC0]);
     }
@@ -293,12 +293,12 @@ impl Asm {
         self.code.extend_from_slice(&[0x31, 0xD2]);
     }
 
-    /// `cqo`: REX.W 99 (rax'ı rdx:rax'e işaretle genişletir).
+    /// `cqo`: REX.W 99 (sign-extends rax into rdx:rax).
     pub fn cqo(&mut self) {
         self.code.extend_from_slice(&[0x48, 0x99]);
     }
 
-    /// `jmp rel32`: E9 cd. disp32 alanının ofsetini döndürür.
+    /// `jmp rel32`: E9 cd. Returns the offset of the disp32 field.
     pub fn jmp_rel32(&mut self) -> usize {
         self.code.push(0xE9);
         let at = self.code.len();
@@ -306,7 +306,7 @@ impl Asm {
         at
     }
 
-    /// `jz rel32`: 0F 84 cd. disp32 alanının ofsetini döndürür.
+    /// `jz rel32`: 0F 84 cd. Returns the offset of the disp32 field.
     pub fn jz_rel32(&mut self) -> usize {
         self.code.extend_from_slice(&[0x0F, 0x84]);
         let at = self.code.len();
@@ -314,8 +314,8 @@ impl Asm {
         at
     }
 
-    /// `rax = [rax]`, genişliğe göre sıfırla genişleterek.
-    /// W8/W16: REX.W 0F B6/B7 /r; W32: 8B /r (üst yarı sıfırlanır); W64: REX.W 8B /r.
+    /// `rax = [rax]`, zero-extended according to the width.
+    /// W8/W16: REX.W 0F B6/B7 /r; W32: 8B /r (upper half zeroed); W64: REX.W 8B /r.
     pub fn load_rax(&mut self, w: Width) {
         match w {
             Width::W8 => self.code.extend_from_slice(&[0x48, 0x0F, 0xB6, 0x00]),
@@ -325,7 +325,7 @@ impl Asm {
         }
     }
 
-    /// `[rax] = rcx` (düşük `w` bit): 88 /r · 66 89 /r · 89 /r · REX.W 89 /r.
+    /// `[rax] = rcx` (the low `w` bits): 88 /r · 66 89 /r · 89 /r · REX.W 89 /r.
     pub fn store_rax_rcx(&mut self, w: Width) {
         match w {
             Width::W8 => self.code.extend_from_slice(&[0x88, 0x08]),
@@ -343,24 +343,24 @@ impl Asm {
         self.imm32(d);
     }
 
-    /// `mov dst, [base+d8]`: REX.W 8B /r, mod=01. `rsp`/`r12` taban olamaz (SIB gerekir).
+    /// `mov dst, [base+d8]`: REX.W 8B /r, mod=01. `rsp`/`r12` cannot be the base (they need a SIB).
     pub fn mov_load_disp8(&mut self, dst: Reg, base: Reg, d: i8) {
-        assert!(base.low() != 4, "SIB gerektiren taban yazmaç desteklenmiyor");
+        assert!(base.low() != 4, "a base register that needs a SIB is not supported");
         self.rex_w(dst.ext(), base.ext());
         self.code.push(0x8B);
         self.code.push(0x40 | (dst.low() << 3) | base.low());
         self.code.push(d as u8);
     }
 
-    /// `mov [base], src`: REX.W 89 /r, mod=00. `rsp`/`rbp`/`r12`/`r13` taban olamaz.
+    /// `mov [base], src`: REX.W 89 /r, mod=00. `rsp`/`rbp`/`r12`/`r13` cannot be the base.
     pub fn mov_store_mem(&mut self, base: Reg, src: Reg) {
-        assert!(base.low() != 4 && base.low() != 5, "SIB/disp gerektiren taban yazmaç desteklenmiyor");
+        assert!(base.low() != 4 && base.low() != 5, "a base register that needs a SIB/disp is not supported");
         self.rex_w(src.ext(), base.ext());
         self.code.push(0x89);
         self.code.push((src.low() << 3) | base.low());
     }
 
-    /// `at`'taki disp32 alanını `target` konumuna göre yamalar:
+    /// Patches the disp32 field at `at` relative to the location `target`:
     /// disp = target − (at + 4).
     pub fn patch_rel32(&mut self, at: usize, target: usize) {
         let disp = (target as i64 - (at as i64 + 4)) as i32;
@@ -372,39 +372,39 @@ impl Asm {
 mod tests {
     use super::*;
 
-    // Beklenen baytlar Intel SDM'den elle türetilmiştir; kodlayıcı çıktısından
-    // kopyalanmamıştır. REX = 0100WRXB, ModRM = mod(2) reg(3) rm(3).
+    // The expected bytes are derived by hand from the Intel SDM; they are not copied from
+    // the encoder's output. REX = 0100WRXB, ModRM = mod(2) reg(3) rm(3).
 
     #[test]
     fn mov_imm64_rax() {
-        // REX.W (48) + B8+rd, ardından 8 bayt küçük-uçlu sabit.
+        // REX.W (48) + B8+rd, then the 8-byte little-endian immediate.
         let mut a = Asm::new();
         a.mov_imm64(Reg::Rax, 0x1122334455667788);
-        assert_eq!(a.code, [0x48, 0xB8, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11], "mov rax, imm64 baytları yanlış");
+        assert_eq!(a.code, [0x48, 0xB8, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11], "wrong bytes for mov rax, imm64");
     }
 
     #[test]
     fn mov_imm64_r8_rex_b() {
-        // r8 için REX.B gerekir: 0100 1001 = 49; opcode B8 + (8 & 7) = B8.
+        // r8 needs REX.B: 0100 1001 = 49; opcode B8 + (8 & 7) = B8.
         let mut a = Asm::new();
         a.mov_imm64(Reg::R8, 1);
-        assert_eq!(a.code, [0x49, 0xB8, 1, 0, 0, 0, 0, 0, 0, 0], "mov r8, imm64 baytları yanlış");
+        assert_eq!(a.code, [0x49, 0xB8, 1, 0, 0, 0, 0, 0, 0, 0], "wrong bytes for mov r8, imm64");
     }
 
     #[test]
-    fn mov_imm64_rdi_opcode_artisi() {
+    fn mov_imm64_rdi_opcode_offset() {
         // rdi = 7 → opcode B8+7 = BF.
         let mut a = Asm::new();
         a.mov_imm64(Reg::Rdi, 0x3C);
-        assert_eq!(a.code, [0x48, 0xBF, 0x3C, 0, 0, 0, 0, 0, 0, 0], "mov rdi, imm64 baytları yanlış");
+        assert_eq!(a.code, [0x48, 0xBF, 0x3C, 0, 0, 0, 0, 0, 0, 0], "wrong bytes for mov rdi, imm64");
     }
 
     #[test]
     fn mov_rr_rdi_rax() {
-        // 89 /r: kaynak reg alanında (rax=0), hedef rm alanında (rdi=7) → 11 000 111 = C7.
+        // 89 /r: source in the reg field (rax=0), destination in the rm field (rdi=7) → 11 000 111 = C7.
         let mut a = Asm::new();
         a.mov_rr(Reg::Rdi, Reg::Rax);
-        assert_eq!(a.code, [0x48, 0x89, 0xC7], "mov rdi, rax baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x89, 0xC7], "wrong bytes for mov rdi, rax");
     }
 
     #[test]
@@ -412,23 +412,23 @@ mod tests {
         // reg = rsp (4), rm = rbp (5) → 11 100 101 = E5.
         let mut a = Asm::new();
         a.mov_rr(Reg::Rbp, Reg::Rsp);
-        assert_eq!(a.code, [0x48, 0x89, 0xE5], "mov rbp, rsp baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x89, 0xE5], "wrong bytes for mov rbp, rsp");
     }
 
     #[test]
     fn mov_rr_r10_rax_rex_b() {
-        // hedef r10 rm alanında → REX.B: 0100 1001 = 49; ModRM 11 000 010 = C2.
+        // destination r10 in the rm field → REX.B: 0100 1001 = 49; ModRM 11 000 010 = C2.
         let mut a = Asm::new();
         a.mov_rr(Reg::R10, Reg::Rax);
-        assert_eq!(a.code, [0x49, 0x89, 0xC2], "mov r10, rax baytları yanlış");
+        assert_eq!(a.code, [0x49, 0x89, 0xC2], "wrong bytes for mov r10, rax");
     }
 
     #[test]
     fn mov_rr_rdi_r10_rex_r() {
-        // kaynak r10 reg alanında → REX.R: 0100 1100 = 4C; ModRM 11 010 111 = D7.
+        // source r10 in the reg field → REX.R: 0100 1100 = 4C; ModRM 11 010 111 = D7.
         let mut a = Asm::new();
         a.mov_rr(Reg::Rdi, Reg::R10);
-        assert_eq!(a.code, [0x4C, 0x89, 0xD7], "mov rdi, r10 baytları yanlış");
+        assert_eq!(a.code, [0x4C, 0x89, 0xD7], "wrong bytes for mov rdi, r10");
     }
 
     #[test]
@@ -436,69 +436,69 @@ mod tests {
         let mut a = Asm::new();
         a.push(Reg::Rax);
         a.push(Reg::Rbp);
-        assert_eq!(a.code, [0x50, 0x55], "push rax / push rbp baytları yanlış");
+        assert_eq!(a.code, [0x50, 0x55], "wrong bytes for push rax / push rbp");
     }
 
     #[test]
     fn push_r8_rex_b() {
         let mut a = Asm::new();
         a.push(Reg::R8);
-        assert_eq!(a.code, [0x41, 0x50], "push r8 baytları yanlış");
+        assert_eq!(a.code, [0x41, 0x50], "wrong bytes for push r8");
     }
 
     #[test]
     fn pop_rdi() {
         let mut a = Asm::new();
         a.pop(Reg::Rdi);
-        assert_eq!(a.code, [0x5F], "pop rdi baytı yanlış");
+        assert_eq!(a.code, [0x5F], "wrong byte for pop rdi");
     }
 
     #[test]
     fn pop_r10_rex_b() {
         let mut a = Asm::new();
         a.pop(Reg::R10);
-        assert_eq!(a.code, [0x41, 0x5A], "pop r10 baytları yanlış");
+        assert_eq!(a.code, [0x41, 0x5A], "wrong bytes for pop r10");
     }
 
     #[test]
     fn mov_load_rbp_rax() {
-        // 8B /r, mod=10 reg=rax(0) rm=rbp(5) → 10 000 101 = 85, ardından disp32.
+        // 8B /r, mod=10 reg=rax(0) rm=rbp(5) → 10 000 101 = 85, then disp32.
         let mut a = Asm::new();
         a.mov_load_rbp(Reg::Rax, 16);
-        assert_eq!(a.code, [0x48, 0x8B, 0x85, 16, 0, 0, 0], "mov rax, [rbp+16] baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x8B, 0x85, 16, 0, 0, 0], "wrong bytes for mov rax, [rbp+16]");
     }
 
     #[test]
-    fn mov_load_rbp_negatif_disp() {
-        // -8 → F8 FF FF FF (ikinin tümleyeni, küçük-uçlu).
+    fn mov_load_rbp_negative_disp() {
+        // -8 → F8 FF FF FF (two's complement, little-endian).
         let mut a = Asm::new();
         a.mov_load_rbp(Reg::Rax, -8);
-        assert_eq!(a.code, [0x48, 0x8B, 0x85, 0xF8, 0xFF, 0xFF, 0xFF], "mov rax, [rbp-8] baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x8B, 0x85, 0xF8, 0xFF, 0xFF, 0xFF], "wrong bytes for mov rax, [rbp-8]");
     }
 
     #[test]
     fn mov_store_rbp_rax() {
         let mut a = Asm::new();
         a.mov_store_rbp(-8, Reg::Rax);
-        assert_eq!(a.code, [0x48, 0x89, 0x85, 0xF8, 0xFF, 0xFF, 0xFF], "mov [rbp-8], rax baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x89, 0x85, 0xF8, 0xFF, 0xFF, 0xFF], "wrong bytes for mov [rbp-8], rax");
     }
 
     #[test]
-    fn lea_rip_rax_ofset_dondurur() {
-        // 8D /r, mod=00 reg=rax(0) rm=101 (RIP göreli) → 05; disp32 sıfır, ofset 3.
+    fn lea_rip_rax_returns_offset() {
+        // 8D /r, mod=00 reg=rax(0) rm=101 (RIP relative) → 05; disp32 zero, offset 3.
         let mut a = Asm::new();
         let off = a.lea_rip(Reg::Rax);
-        assert_eq!(a.code, [0x48, 0x8D, 0x05, 0, 0, 0, 0], "lea rax, [rip+0] baytları yanlış");
-        assert_eq!(off, 3, "disp32 alanının ofseti 3 olmalı");
+        assert_eq!(a.code, [0x48, 0x8D, 0x05, 0, 0, 0, 0], "wrong bytes for lea rax, [rip+0]");
+        assert_eq!(off, 3, "the offset of the disp32 field must be 3");
     }
 
     #[test]
-    fn call_rel32_ofset_dondurur() {
+    fn call_rel32_returns_offset() {
         let mut a = Asm::new();
-        a.push(Reg::Rax); // 1 bayt öne it
+        a.push(Reg::Rax); // shift by 1 byte
         let off = a.call_rel32();
-        assert_eq!(a.code, [0x50, 0xE8, 0, 0, 0, 0], "call rel32 baytları yanlış");
-        assert_eq!(off, 2, "disp32 alanının ofseti 2 olmalı");
+        assert_eq!(a.code, [0x50, 0xE8, 0, 0, 0, 0], "wrong bytes for call rel32");
+        assert_eq!(off, 2, "the offset of the disp32 field must be 2");
     }
 
     #[test]
@@ -506,7 +506,7 @@ mod tests {
         // 81 /5 id: ModRM 11 101 100 = EC.
         let mut a = Asm::new();
         a.sub_rsp_imm32(0x20);
-        assert_eq!(a.code, [0x48, 0x81, 0xEC, 0x20, 0, 0, 0], "sub rsp, imm32 baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x81, 0xEC, 0x20, 0, 0, 0], "wrong bytes for sub rsp, imm32");
     }
 
     #[test]
@@ -514,7 +514,7 @@ mod tests {
         // 81 /0 id: ModRM 11 000 100 = C4.
         let mut a = Asm::new();
         a.add_rsp_imm32(0x18);
-        assert_eq!(a.code, [0x48, 0x81, 0xC4, 0x18, 0, 0, 0], "add rsp, imm32 baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x81, 0xC4, 0x18, 0, 0, 0], "wrong bytes for add rsp, imm32");
     }
 
     #[test]
@@ -523,35 +523,35 @@ mod tests {
         a.leave();
         a.ret();
         a.syscall();
-        assert_eq!(a.code, [0xC9, 0xC3, 0x0F, 0x05], "leave/ret/syscall baytları yanlış");
+        assert_eq!(a.code, [0xC9, 0xC3, 0x0F, 0x05], "wrong bytes for leave/ret/syscall");
     }
 
     #[test]
-    fn patch_rel32_geri_atlama() {
-        // at=1, hedef=0 → disp = 0 - (1+4) = -5 → FB FF FF FF.
+    fn patch_rel32_backward_jump() {
+        // at=1, target=0 → disp = 0 - (1+4) = -5 → FB FF FF FF.
         let mut a = Asm::new();
         a.code.extend_from_slice(&[0xE8, 0, 0, 0, 0]);
         a.patch_rel32(1, 0);
-        assert_eq!(a.code, [0xE8, 0xFB, 0xFF, 0xFF, 0xFF], "geri atlama yaması yanlış");
+        assert_eq!(a.code, [0xE8, 0xFB, 0xFF, 0xFF, 0xFF], "wrong backward jump patch");
     }
 
     #[test]
-    fn patch_rel32_ileri_atlama() {
-        // at=1, hedef=0x20 → disp = 0x20 - 5 = 0x1B.
+    fn patch_rel32_forward_jump() {
+        // at=1, target=0x20 → disp = 0x20 - 5 = 0x1B.
         let mut a = Asm::new();
         a.code.extend_from_slice(&[0xE8, 0, 0, 0, 0]);
         a.patch_rel32(1, 0x20);
-        assert_eq!(a.code, [0xE8, 0x1B, 0, 0, 0], "ileri atlama yaması yanlış");
+        assert_eq!(a.code, [0xE8, 0x1B, 0, 0, 0], "wrong forward jump patch");
     }
 
-    // ---- M2 Görev 3 ekleri ----
+    // ---- M2 task 3 additions ----
 
     #[test]
     fn mov_rr_rax_rsp() {
-        // 89 /r: kaynak rsp reg alanında (4), hedef rax rm alanında (0) → 11 100 000 = E0.
+        // 89 /r: source rsp in the reg field (4), destination rax in the rm field (0) → 11 100 000 = E0.
         let mut a = Asm::new();
         a.mov_rr(Reg::Rax, Reg::Rsp);
-        assert_eq!(a.code, [0x48, 0x89, 0xE0], "mov rax, rsp baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x89, 0xE0], "wrong bytes for mov rax, rsp");
     }
 
     #[test]
@@ -559,13 +559,13 @@ mod tests {
         // 8D /r, mod=00 reg=rcx(1) rm=101 → 00 001 101 = 0D.
         let mut a = Asm::new();
         let off = a.lea_rip(Reg::Rcx);
-        assert_eq!(a.code, [0x48, 0x8D, 0x0D, 0, 0, 0, 0], "lea rcx, [rip+0] baytları yanlış");
-        assert_eq!(off, 3, "disp32 ofseti 3 olmalı");
+        assert_eq!(a.code, [0x48, 0x8D, 0x0D, 0, 0, 0, 0], "wrong bytes for lea rcx, [rip+0]");
+        assert_eq!(off, 3, "the disp32 offset must be 3");
     }
 
     #[test]
-    fn aritmetik_rr() {
-        // op r/m64, r64: hedef rm (rax=0), kaynak reg (rcx=1) → ModRM 11 001 000 = C8.
+    fn arithmetic_rr() {
+        // op r/m64, r64: destination rm (rax=0), source reg (rcx=1) → ModRM 11 001 000 = C8.
         let mut a = Asm::new();
         a.add_rr(Reg::Rax, Reg::Rcx);
         a.sub_rr(Reg::Rax, Reg::Rcx);
@@ -575,28 +575,28 @@ mod tests {
         assert_eq!(
             a.code,
             [0x48, 0x01, 0xC8, 0x48, 0x29, 0xC8, 0x48, 0x21, 0xC8, 0x48, 0x09, 0xC8, 0x48, 0x31, 0xC8],
-            "add/sub/and/or/xor rax, rcx baytları yanlış"
+            "wrong bytes for add/sub/and/or/xor rax, rcx"
         );
     }
 
     #[test]
-    fn add_rr_genis_yazmac_rex() {
+    fn add_rr_extended_register_rex() {
         // add r8, r9: REX.W+R+B = 0100 1101 = 4D; 01 /r; ModRM 11 001 000 = C8.
         let mut a = Asm::new();
         a.add_rr(Reg::R8, Reg::R9);
-        assert_eq!(a.code, [0x4D, 0x01, 0xC8], "add r8, r9 baytları yanlış");
+        assert_eq!(a.code, [0x4D, 0x01, 0xC8], "wrong bytes for add r8, r9");
     }
 
     #[test]
     fn imul_rr() {
-        // 0F AF /r: hedef reg (rax=0), kaynak rm (rcx=1) → 11 000 001 = C1.
+        // 0F AF /r: destination reg (rax=0), source rm (rcx=1) → 11 000 001 = C1.
         let mut a = Asm::new();
         a.imul_rr(Reg::Rax, Reg::Rcx);
-        assert_eq!(a.code, [0x48, 0x0F, 0xAF, 0xC1], "imul rax, rcx baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x0F, 0xAF, 0xC1], "wrong bytes for imul rax, rcx");
     }
 
     #[test]
-    fn kaydirmalar_cl() {
+    fn shifts_cl() {
         // D3 /4 shl, /5 shr, /7 sar; rm = rax → 11 100 000 = E0, 11 101 000 = E8, 11 111 000 = F8.
         let mut a = Asm::new();
         a.shl_cl(Reg::Rax);
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(
             a.code,
             [0x48, 0xD3, 0xE0, 0x48, 0xD3, 0xE8, 0x48, 0xD3, 0xF8],
-            "shl/shr/sar rax, cl baytları yanlış"
+            "wrong bytes for shl/shr/sar rax, cl"
         );
     }
 
@@ -614,7 +614,7 @@ mod tests {
         // C1 /4 ib, rm = rcx → 11 100 001 = E1.
         let mut a = Asm::new();
         a.shl_imm8(Reg::Rcx, 3);
-        assert_eq!(a.code, [0x48, 0xC1, 0xE1, 0x03], "shl rcx, 3 baytları yanlış");
+        assert_eq!(a.code, [0x48, 0xC1, 0xE1, 0x03], "wrong bytes for shl rcx, 3");
     }
 
     #[test]
@@ -623,7 +623,7 @@ mod tests {
         let mut a = Asm::new();
         a.neg(Reg::Rax);
         a.not(Reg::Rax);
-        assert_eq!(a.code, [0x48, 0xF7, 0xD8, 0x48, 0xF7, 0xD0], "neg/not rax baytları yanlış");
+        assert_eq!(a.code, [0x48, 0xF7, 0xD8, 0x48, 0xF7, 0xD0], "wrong bytes for neg/not rax");
     }
 
     #[test]
@@ -631,11 +631,11 @@ mod tests {
         // 39 /r: cmp r/m64, r64 → rm=rax, reg=rcx → C8.
         let mut a = Asm::new();
         a.cmp_rr(Reg::Rax, Reg::Rcx);
-        assert_eq!(a.code, [0x48, 0x39, 0xC8], "cmp rax, rcx baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x39, 0xC8], "wrong bytes for cmp rax, rcx");
     }
 
     #[test]
-    fn setcc_kosullari() {
+    fn setcc_conditions() {
         // 0F 90+cc /0, rm = al → ModRM 11 000 000 = C0.
         // cc: E=4, Ne=5, B=2, Be=6, A=7, Ae=3, L=C, Le=E.
         let beklenen: [(Cond, u8); 8] = [
@@ -651,7 +651,7 @@ mod tests {
         for (c, op) in beklenen {
             let mut a = Asm::new();
             a.setcc(c);
-            assert_eq!(a.code, [0x0F, op, 0xC0], "setcc {c:?} baytları yanlış");
+            assert_eq!(a.code, [0x0F, op, 0xC0], "wrong bytes for setcc {c:?}");
         }
     }
 
@@ -659,16 +659,16 @@ mod tests {
     fn movzx_eax_al() {
         let mut a = Asm::new();
         a.movzx_eax_al();
-        assert_eq!(a.code, [0x0F, 0xB6, 0xC0], "movzx eax, al baytları yanlış");
+        assert_eq!(a.code, [0x0F, 0xB6, 0xC0], "wrong bytes for movzx eax, al");
     }
 
     #[test]
-    fn bolme_hazirligi() {
+    fn division_setup() {
         // xor edx, edx: 31 /r, 11 010 010 = D2. cqo: REX.W 99.
         let mut a = Asm::new();
         a.xor_edx_edx();
         a.cqo();
-        assert_eq!(a.code, [0x31, 0xD2, 0x48, 0x99], "xor edx,edx / cqo baytları yanlış");
+        assert_eq!(a.code, [0x31, 0xD2, 0x48, 0x99], "wrong bytes for xor edx,edx / cqo");
     }
 
     #[test]
@@ -677,7 +677,7 @@ mod tests {
         let mut a = Asm::new();
         a.div(Reg::Rcx);
         a.idiv(Reg::Rcx);
-        assert_eq!(a.code, [0x48, 0xF7, 0xF1, 0x48, 0xF7, 0xF9], "div/idiv rcx baytları yanlış");
+        assert_eq!(a.code, [0x48, 0xF7, 0xF1, 0x48, 0xF7, 0xF9], "wrong bytes for div/idiv rcx");
     }
 
     #[test]
@@ -685,24 +685,24 @@ mod tests {
         // 85 /r: test r/m64, r64 → 11 000 000 = C0.
         let mut a = Asm::new();
         a.test_rr(Reg::Rax, Reg::Rax);
-        assert_eq!(a.code, [0x48, 0x85, 0xC0], "test rax, rax baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x85, 0xC0], "wrong bytes for test rax, rax");
     }
 
     #[test]
-    fn jmp_jz_rel32_ofset_dondurur() {
+    fn jmp_jz_rel32_return_offsets() {
         let mut a = Asm::new();
         let j = a.jmp_rel32();
-        assert_eq!(a.code, [0xE9, 0, 0, 0, 0], "jmp rel32 baytları yanlış");
-        assert_eq!(j, 1, "jmp disp32 ofseti 1 olmalı");
+        assert_eq!(a.code, [0xE9, 0, 0, 0, 0], "wrong bytes for jmp rel32");
+        assert_eq!(j, 1, "the jmp disp32 offset must be 1");
         let z = a.jz_rel32();
-        assert_eq!(&a.code[5..], [0x0F, 0x84, 0, 0, 0, 0], "jz rel32 baytları yanlış");
-        assert_eq!(z, 7, "jz disp32 ofseti 7 olmalı");
+        assert_eq!(&a.code[5..], [0x0F, 0x84, 0, 0, 0, 0], "wrong bytes for jz rel32");
+        assert_eq!(z, 7, "the jz disp32 offset must be 7");
     }
 
     #[test]
-    fn yukleme_genislikleri() {
+    fn load_widths() {
         // movzx rax, byte [rax]: REX.W 0F B6 /r, mod=00 reg=0 rm=0 → 00.
-        // movzx rax, word [rax]: REX.W 0F B7 00. mov eax,[rax]: 8B 00 (32 bit yazma üst yarıyı sıfırlar).
+        // movzx rax, word [rax]: REX.W 0F B7 00. mov eax,[rax]: 8B 00 (a 32-bit write zeroes the upper half).
         // mov rax,[rax]: REX.W 8B 00.
         let beklenen: [(Width, &[u8]); 4] = [
             (Width::W8, &[0x48, 0x0F, 0xB6, 0x00]),
@@ -713,14 +713,14 @@ mod tests {
         for (w, b) in beklenen {
             let mut a = Asm::new();
             a.load_rax(w);
-            assert_eq!(a.code, b, "load_rax({w:?}) baytları yanlış");
+            assert_eq!(a.code, b, "wrong bytes for load_rax({w:?})");
         }
     }
 
     #[test]
-    fn saklama_genislikleri() {
+    fn store_widths() {
         // mov [rax], cl: 88 /r, mod=00 reg=cl(1) rm=rax(0) → 00 001 000 = 08.
-        // 16 bit: 66 öneki + 89 08. 32 bit: 89 08. 64 bit: REX.W 89 08.
+        // 16 bit: 66 prefix + 89 08. 32 bit: 89 08. 64 bit: REX.W 89 08.
         let beklenen: [(Width, &[u8]); 4] = [
             (Width::W8, &[0x88, 0x08]),
             (Width::W16, &[0x66, 0x89, 0x08]),
@@ -730,7 +730,7 @@ mod tests {
         for (w, b) in beklenen {
             let mut a = Asm::new();
             a.store_rax_rcx(w);
-            assert_eq!(a.code, b, "store_rax_rcx({w:?}) baytları yanlış");
+            assert_eq!(a.code, b, "wrong bytes for store_rax_rcx({w:?})");
         }
     }
 
@@ -739,7 +739,7 @@ mod tests {
         // 8D /r, mod=10 reg=rax rm=rbp → 10 000 101 = 85, disp32.
         let mut a = Asm::new();
         a.lea_rbp(Reg::Rax, -16);
-        assert_eq!(a.code, [0x48, 0x8D, 0x85, 0xF0, 0xFF, 0xFF, 0xFF], "lea rax, [rbp-16] baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x8D, 0x85, 0xF0, 0xFF, 0xFF, 0xFF], "wrong bytes for lea rax, [rbp-16]");
     }
 
     #[test]
@@ -747,7 +747,7 @@ mod tests {
         // 8B /r, mod=01 reg=rax rm=rax → 01 000 000 = 40, disp8.
         let mut a = Asm::new();
         a.mov_load_disp8(Reg::Rax, Reg::Rax, 8);
-        assert_eq!(a.code, [0x48, 0x8B, 0x40, 0x08], "mov rax, [rax+8] baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x8B, 0x40, 0x08], "wrong bytes for mov rax, [rax+8]");
     }
 
     #[test]
@@ -755,6 +755,6 @@ mod tests {
         // 89 /r, mod=00 reg=rax(0) rm=rcx(1) → 00 000 001 = 01.
         let mut a = Asm::new();
         a.mov_store_mem(Reg::Rcx, Reg::Rax);
-        assert_eq!(a.code, [0x48, 0x89, 0x01], "mov [rcx], rax baytları yanlış");
+        assert_eq!(a.code, [0x48, 0x89, 0x01], "wrong bytes for mov [rcx], rax");
     }
 }

@@ -1,7 +1,7 @@
 @metal
 use b
 
-// `gizli` `b` dosyasına özel: E0059, 6:12.
+// `hidden` is private to the `b` file: E0059, 6:12.
 fn main() {
-    return gizli()
+    return hidden()
 }

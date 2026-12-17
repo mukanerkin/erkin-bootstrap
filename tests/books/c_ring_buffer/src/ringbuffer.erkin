@@ -1,57 +1,57 @@
-// ringbuffer — C kitabı Kısım 11 `ringbuffer.h` + `ringbuffer.c`'nin Erkin sürümü.
-// Sabit kapasiteli halka tampon (FIFO). Dinamik bellek yok: depolama çağıranın (yığın/static).
+// ringbuffer — an Erkin port of `ringbuffer.h` + `ringbuffer.c` from Part 11 of the C book.
+// A fixed-capacity ring buffer (FIFO). No dynamic memory: the storage is the caller's (stack/static).
 //
-// Uyarlama: `#define RB_KAPASITE 8` değer döndüren fonksiyon (`rb_kapasite`); yapıdaki dizi
-// boyutu literal 8 (tür içinde sabit adı yok). `int` → `i32`, `size_t` → `u64`, `bool` → 1/0.
-// `rb_al`'daki `cikan == NULL` denetimi aynen korunur.
+// Adaptation: `#define RB_KAPASITE 8` (the book's capacity macro) is a function returning a value
+// (`rb_capacity`); the array size in the struct is the literal 8 (no constant name inside a type).
+// `int` → `i32`, `size_t` → `u64`, `bool` → 1/0. The `out == NULL` check in `rb_pop` is kept as is.
 @sys
 
-pub fn rb_kapasite() -> u64 {
+pub fn rb_capacity() -> u64 {
     return 8
 }
 
 pub struct RingBuffer {
-    veri: [i32; 8],
-    bas: u64,
-    adet: u64
+    data: [i32; 8],
+    head: u64,
+    count: u64
 }
 
-pub fn rb_baslat(rb: *RingBuffer) -> u64 {
-    rb.bas = 0
-    rb.adet = 0
+pub fn rb_init(rb: *RingBuffer) -> u64 {
+    rb.head = 0
+    rb.count = 0
     return 0
 }
 
-pub fn rb_bos(rb: *RingBuffer) -> u64 {
-    return rb.adet == 0
+pub fn rb_empty(rb: *RingBuffer) -> u64 {
+    return rb.count == 0
 }
 
-pub fn rb_dolu(rb: *RingBuffer) -> u64 {
-    return rb.adet == rb_kapasite()
+pub fn rb_full(rb: *RingBuffer) -> u64 {
+    return rb.count == rb_capacity()
 }
 
-pub fn rb_adet(rb: *RingBuffer) -> u64 {
-    return rb.adet
+pub fn rb_count(rb: *RingBuffer) -> u64 {
+    return rb.count
 }
 
-// Doluysa 0 (eklenmez), yoksa 1.
-pub fn rb_ekle(rb: *RingBuffer, deger: i32) -> u64 {
-    if rb_dolu(rb) {
+// 0 if full (nothing is added), otherwise 1.
+pub fn rb_push(rb: *RingBuffer, value: i32) -> u64 {
+    if rb_full(rb) {
         return 0
     }
-    let son: u64 = (rb.bas + rb.adet) % rb_kapasite()
-    rb.veri[son] = deger
-    rb.adet = rb.adet + 1
+    let tail: u64 = (rb.head + rb.count) % rb_capacity()
+    rb.data[tail] = value
+    rb.count = rb.count + 1
     return 1
 }
 
-// Boşsa (ya da `cikan` 0 ise) 0; yoksa en eski değeri `cikan`'a yazar, 1.
-pub fn rb_al(rb: *RingBuffer, cikan: *i32) -> u64 {
-    if rb_bos(rb) || cikan == 0 {
+// 0 if empty (or `out` is 0); otherwise writes the oldest value to `out` and returns 1.
+pub fn rb_pop(rb: *RingBuffer, out: *i32) -> u64 {
+    if rb_empty(rb) || out == 0 {
         return 0
     }
-    cikan[0] = rb.veri[rb.bas]
-    rb.bas = (rb.bas + 1) % rb_kapasite()
-    rb.adet = rb.adet - 1
+    out[0] = rb.data[rb.head]
+    rb.head = (rb.head + 1) % rb_capacity()
+    rb.count = rb.count - 1
     return 1
 }

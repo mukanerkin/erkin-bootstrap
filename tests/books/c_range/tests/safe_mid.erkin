@@ -1,28 +1,28 @@
 // expected-exit: 0
-// `guvenli_orta`: normal, sıfır ve 32 bitte taşma senaryoları (naif (a + b) / 2 taşardı).
+// `safe_mid`: normal, zero and 32-bit overflow scenarios (the naive (a + b) / 2 would overflow).
 @sys
 use range
 
 fn main() -> u64 {
-    if guvenli_orta(4, 8) != 6 {
+    if safe_mid(4, 8) != 6 {
         return 1
     }
-    if guvenli_orta(0, 0) != 0 {
+    if safe_mid(0, 0) != 0 {
         return 2
     }
-    if guvenli_orta(2147483647, 2147483647) != 2147483647 {
+    if safe_mid(2147483647, 2147483647) != 2147483647 {
         return 3
     }
-    if guvenli_orta(2147483646, 2147483647) != 2147483646 {
+    if safe_mid(2147483646, 2147483647) != 2147483646 {
         return 4
     }
-    if guvenli_orta(-2147483648, -2147483648) != -2147483648 {
+    if safe_mid(-2147483648, -2147483648) != -2147483648 {
         return 5
     }
-    if guvenli_orta(8, 4) != 6 {
+    if safe_mid(8, 4) != 6 {
         return 6
     }
-    if guvenli_orta(-3, 4) != 0 {
+    if safe_mid(-3, 4) != 0 {
         return 7
     }
     return 0

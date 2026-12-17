@@ -1,12 +1,12 @@
 @sys
 
-static dizi[64]
+static table[64]
 
-// Bu dosyaya özel; içte `$dizi$eleman` adını taşır.
-fn eleman(i) {
-    return load64(dizi + i)
+// Private to this file; internally it carries the name `$array$element`.
+fn element(i) {
+    return load64(table + i)
 }
 
-pub fn dizi_oku(i) {
-    return eleman(i)
+pub fn array_read(i) {
+    return element(i)
 }

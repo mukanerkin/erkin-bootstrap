@@ -1,32 +1,35 @@
-// c_reverse — C kitabı Kısım 2 mini-projesi `tersle.c`'nin Erkin sürümü.
-// Bir tamsayı dizisini yerinde (ek dizi açmadan), iki uçtan ortaya takasla ters çevirir.
+// c_reverse — an Erkin port of `tersle.c`, the Part 2 mini-project of the C book.
+// Reverses an integer array in place (without an extra array) by swapping from both ends inward.
 //
-// Uyarlama: C `int` → `i32`, `size_t` → `u64`. Dizinin ilk değeri tek tek atanır (yerel dizi
-// için ilk değer listesi yok). Tuzak aynıdır: Erkin'de `-` ve `<` işaretsizdir, `n - 1` boş
-// dizide 2^64 - 1 olur; bu yüzden `n == 0` denetimi C'deki gibi önce yapılır.
+// The printed labels (`önce:`, `sonra:`) are reference output from the (Turkish) book; they are
+// kept verbatim.
+//
+// Adaptation: C `int` → `i32`, `size_t` → `u64`. The array's initial values are assigned one by
+// one (there is no initializer list for a local array). The trap is the same: in Erkin `-` and `<`
+// are unsigned, and `n - 1` on an empty array is 2^64 - 1; so the `n == 0` check comes first, as in C.
 @sys
 use io
 
-// Diziyi yerinde ters çevirir. Sözleşme: `dizi` en az `n` eleman içerir; `n == 0` güvenli.
-fn ters_cevir(dizi: *i32, n: u64) -> u64 {
+// Reverses the array in place. Contract: `arr` holds at least `n` elements; `n == 0` is safe.
+fn reverse(arr: *i32, n: u64) -> u64 {
     if n == 0 {
         return 0
     }
-    let sol: u64 = 0
-    let sag: u64 = n - 1
-    while sol < sag {
-        let gecici: i32 = dizi[sol]
-        dizi[sol] = dizi[sag]
-        dizi[sag] = gecici
-        sol = sol + 1
-        sag = sag - 1
+    let left: u64 = 0
+    let right: u64 = n - 1
+    while left < right {
+        let tmp: i32 = arr[left]
+        arr[left] = arr[right]
+        arr[right] = tmp
+        left = left + 1
+        right = right - 1
     }
     return 0
 }
 
-fn yazdir(dizi: *i32, n: u64) -> u64 {
+fn print_array(arr: *i32, n: u64) -> u64 {
     for i in 0..n {
-        print_i64(dizi[i])
+        print_i64(arr[i])
         print(" ")
     }
     newline()
@@ -43,9 +46,9 @@ fn main() -> u64 {
     v[5] = 6
     let n: u64 = 6
     print("önce:  ")
-    yazdir(&v, n)
-    ters_cevir(&v, n)
+    print_array(&v, n)
+    reverse(&v, n)
     print("sonra: ")
-    yazdir(&v, n)
+    print_array(&v, n)
     return 0
 }

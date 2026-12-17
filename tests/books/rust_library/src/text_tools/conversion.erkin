@@ -1,57 +1,58 @@
-// metin_araclari/donusum — Rust kitabı Kısım 7 `src/donusum.rs`'in Erkin sürümü: metin dönüştürme.
+// text_tools/conversion — an Erkin port of `src/donusum.rs` from Part 7 of the Rust book: text
+// conversion.
 //
-// Uyarlama: Rust `String` döndürür; Erkin'de yığın yok, sonuç çağıranın verdiği `out` tamponuna
-// NUL'lu yazılır ve bayt uzunluğu döner. Tampon en az `2 × str_len(metin) + 1` bayt olmalı
-// (büyük/küçük harf eşlemesi bir karakteri en çok iki katına çıkarır: `ŉ` → `ʼN`, `İ` → `i̇`).
+// Adaptation: Rust returns a `String`; Erkin has no heap, so the result is written NUL-terminated
+// to the caller's `out` buffer and the byte length is returned. The buffer must hold at least
+// `2 × str_len(input) + 1` bytes (case mapping at most doubles a character: `ŉ` → `ʼN`, `İ` → `i̇`).
 @sys
 use text_tools/utf8
 
-// Her kelimenin ilk harfini büyük, kalanını küçük yapar; kelimeler tek boşlukla birleşir
-// (`split_whitespace().map(...).join(" ")`).
-pub fn donusum_baslik_yap(metin: *u8, out: *u8) -> u64 {
+// Upper-cases the first letter of each word and lower-cases the rest; words are joined with a
+// single space (`split_whitespace().map(...).join(" ")`).
+pub fn conversion_title_case(input: *u8, out: *u8) -> u64 {
     let o: u64 = 0
     let i: u64 = 0
-    let icinde: u64 = 0
-    let kelime_sayisi: u64 = 0
+    let in_word: u64 = 0
+    let word_count: u64 = 0
     let cp: u64 = 0
-    let k: u64 = utf8_coz(metin, i, &cp)
+    let k: u64 = utf8_decode(input, i, &cp)
     while k != 0 {
-        if utf8_bosluk_mu(cp) {
-            icinde = 0
-        } else if icinde == 0 {
-            icinde = 1
-            if kelime_sayisi > 0 {
+        if utf8_is_space(cp) {
+            in_word = 0
+        } else if in_word == 0 {
+            in_word = 1
+            if word_count > 0 {
                 out[o] = 32
                 o = o + 1
             }
-            kelime_sayisi = kelime_sayisi + 1
-            o = o + utf8_buyuk_yaz(cp, out + o)
+            word_count = word_count + 1
+            o = o + utf8_write_upper(cp, out + o)
         } else {
-            o = o + utf8_kucuk_yaz(cp, out + o)
+            o = o + utf8_write_lower(cp, out + o)
         }
         i = i + k
-        k = utf8_coz(metin, i, &cp)
+        k = utf8_decode(input, i, &cp)
     }
     out[o] = 0
     return o
 }
 
-// Metni karakter (kod noktası) bazında tersine çevirir (`chars().rev().collect()`).
-pub fn donusum_ters_cevir(metin: *u8, out: *u8) -> u64 {
-    // Önce toplam uzunluk; sonra her karakter sondan başa doğru yerine kopyalanır.
+// Reverses the text by character (code point) (`chars().rev().collect()`).
+pub fn conversion_reverse(input: *u8, out: *u8) -> u64 {
+    // First the total length; then each character is copied into place from the end backwards.
     let n: u64 = 0
-    while metin[n] != 0 {
+    while input[n] != 0 {
         n = n + 1
     }
     let i: u64 = 0
     let cp: u64 = 0
-    let k: u64 = utf8_coz(metin, i, &cp)
+    let k: u64 = utf8_decode(input, i, &cp)
     while k != 0 {
         for j in 0..k {
-            out[n - i - k + j] = metin[i + j]
+            out[n - i - k + j] = input[i + j]
         }
         i = i + k
-        k = utf8_coz(metin, i, &cp)
+        k = utf8_decode(input, i, &cp)
     }
     out[n] = 0
     return n
