@@ -1,20 +1,20 @@
-//! M5 Görev 3: `uncle`'ın çok dosyalı projeleri. Her sınama geçici bir dizinde gerçek bir
-//! proje kurar (`src/config.erkin`, giriş dosyası ve öteki `src/*.erkin` dosyaları) ve
-//! `uncle` ikilisini koşturur.
+//! M5 Task 3: `uncle` with multi-file projects. Each test builds a real project in a temporary directory
+//! (`src/config.erkin`, the entry file and the other `src/*.erkin` files) and
+//! runs the `uncle` binary.
 //!
-//! Teşhis konumları kaynaktan elle sayıldı: `FnDef` konumu `fn` kelimesi, çağrı konumu
-//! fonksiyon adının başı, `use` adının konumu adın başı.
+//! Diagnostic positions were counted by hand from the source: the `FnDef` position is the `fn` word, the call position
+//! is the start of the function name, the position of a `use` name is the start of the name.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Depo kökü (`crates/uncle` iki seviye yukarıda).
+/// Root of the repository (`crates/uncle` is two levels up).
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
+    // The counter keeps the directories of two tests that pick the same label apart.
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("uncle-m5k-{}-{}-{}", std::process::id(), n, tag));
@@ -24,16 +24,16 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn contracts_dir() -> PathBuf {
-    std::fs::canonicalize(root().join("contracts")).expect("depo kökünde contracts/ olmalı")
+    std::fs::canonicalize(root().join("contracts")).expect("contracts/ must exist at the repo root")
 }
 
-/// Kurulum dizini depodaki `contracts/`; kullanıcı dizini boş bir geçici dizin.
-fn uncle(alt: &str, dir: &Path) -> Output {
+/// The install directory is the repo's `contracts/`; the user directory is an empty temporary directory.
+fn uncle(sub: &str, dir: &Path) -> Output {
     let home = temp_dir("home");
     Command::new(env!("CARGO_BIN_EXE_uncle"))
         .env("UNCLE_CONTRACTS_DIR", contracts_dir())
         .env("ERKIN_HOME", home)
-        .arg(alt)
+        .arg(sub)
         .arg(dir)
         .output()
         .unwrap()
@@ -43,187 +43,187 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `p` adlı proje kurar: `dosyalar` (`src/` altına göreli ad, içerik) ve config.
-fn proje(tag: &str, katman: &str, kontratlar: &str, dosyalar: &[(&str, &str)]) -> PathBuf {
+/// Builds project `p`: `files` (name relative to `src/`, content) and config.
+fn project(tag: &str, layer: &str, contracts_list: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = temp_dir(tag).join("p");
     std::fs::create_dir_all(dir.join("src/contracts")).unwrap();
-    let config = format!("layer = {katman}\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {kontratlar}\n");
+    let config = format!("layer = {layer}\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {contracts_list}\n");
     std::fs::write(dir.join("src/config.erkin"), config).unwrap();
-    for (ad, icerik) in dosyalar {
-        let yol = dir.join(ad);
-        std::fs::create_dir_all(yol.parent().unwrap()).unwrap();
-        std::fs::write(yol, icerik).unwrap();
+    for (name, content) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
     }
     dir
 }
 
-/// Projeyi koşturur; derleme teşhisi varsa iletisiyle düşer.
-fn kos(dir: &Path) -> i32 {
+/// Runs the project; if there is a compile diagnostic it fails with its message.
+fn run_exit(dir: &Path) -> i32 {
     let o = uncle("run", dir);
-    assert!(o.status.code() != Some(2) || o.stderr.is_empty(), "derleme teşhisi: {}", out(&o));
-    o.status.code().expect("sinyalle ölmemeli")
+    assert!(o.status.code() != Some(2) || o.stderr.is_empty(), "compile diagnostic: {}", out(&o));
+    o.status.code().expect("must not die by a signal")
 }
 
-/// Derleme teşhis vermeli: çıkış 2, stdout boş, çıktı dosyası yazılmamış.
-fn teshis(dir: &Path) -> String {
+/// The build must give a diagnostic: exit 2, empty stdout, no output file written.
+fn expect_diag(dir: &Path) -> String {
     let o = uncle("compile", dir);
-    assert_eq!(o.status.code(), Some(2), "teşhis bekleniyordu: {}", out(&o));
-    assert!(o.stdout.is_empty(), "teşhiste stdout boş olmalı: {}", out(&o));
-    assert!(!dir.join("target/p").exists(), "teşhiste çıktı yazılmamalı");
+    assert_eq!(o.status.code(), Some(2), "a diagnostic was expected: {}", out(&o));
+    assert!(o.stdout.is_empty(), "stdout must be empty on a diagnostic: {}", out(&o));
+    assert!(!dir.join("target/p").exists(), "no output must be written on a diagnostic");
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// Teşhis kodu ve `--> <dizin>/src/<yol>` konumu tam olarak.
-fn konumda(err: &str, kod: &str, dir: &Path, yer: &str) {
-    assert!(err.starts_with(&format!("error[{kod}]")), "{kod} bekleniyordu: {err}");
-    let want = format!("  --> {}/src/{yer}\n", dir.display());
-    assert!(err.contains(&want), "konum `{want}` bekleniyordu: {err}");
+/// The diagnostic code and the exact `--> <dir>/src/<path>` position.
+fn at_position(err: &str, code: &str, dir: &Path, place: &str) {
+    assert!(err.starts_with(&format!("error[{code}]")), "{code} was expected: {err}");
+    let want = format!("  --> {}/src/{place}\n", dir.display());
+    assert!(err.contains(&want), "the position `{want}` was expected: {err}");
 }
 
 #[test]
-fn iki_dosya_pub_cagri() {
-    let dir = proje(
+fn two_files_pub_call() {
+    let dir = project(
         "pub",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "@metal\n\npub fn ikiye(x) {\n    return x * 2\n}\n"),
-            ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return ikiye(21)\n}\n"),
+            ("src/a.erkin", "@metal\n\npub fn twice(x) {\n    return x * 2\n}\n"),
+            ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return twice(21)\n}\n"),
         ],
     );
-    assert_eq!(kos(&dir), 42, "a'nın pub fonksiyonu çağrılmalı");
+    assert_eq!(run_exit(&dir), 42, "the pub function of a must be called");
     let o = uncle("check", &dir);
-    assert_eq!(o.status.code(), Some(0), "check geçmeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(0), "check must pass: {}", out(&o));
 }
 
 #[test]
-fn ayni_ozel_ad_iki_dosyada() {
-    // İki dosyada aynı adlı özel fn ve static; her dosya kendininkini görür: 30 + 12.
-    let a = "static s[8]\n\npub fn a_deger() {\n    store64(s, 30)\n    return yardimci() + load64(s)\n}\n\nfn yardimci() {\n    return 0\n}\n";
-    let b = "static s[8]\n\npub fn b_deger() {\n    store64(s, 2)\n    return yardimci() + load64(s)\n}\n\nfn yardimci() {\n    return 10\n}\n";
+fn same_private_name_in_two_files() {
+    // The same private fn and static in two files; each file sees its own: 30 + 12.
+    let a = "static s[8]\n\npub fn a_deger() {\n    store64(s, 30)\n    return helper() + load64(s)\n}\n\nfn helper() {\n    return 0\n}\n";
+    let b = "static s[8]\n\npub fn b_deger() {\n    store64(s, 2)\n    return helper() + load64(s)\n}\n\nfn helper() {\n    return 10\n}\n";
     let p = "use a, b\n\nfn main() {\n    return a_deger() + b_deger()\n}\n";
-    let dir = proje("ozel", "metal", "[]", &[("src/a.erkin", a), ("src/b.erkin", b), ("src/p.erkin", p)]);
-    assert_eq!(kos(&dir), 42, "her dosya kendi özel adını görmeli");
+    let dir = project("private", "metal", "[]", &[("src/a.erkin", a), ("src/b.erkin", b), ("src/p.erkin", p)]);
+    assert_eq!(run_exit(&dir), 42, "each file must see its own private name");
 }
 
 #[test]
-fn use_dongusu_serbest() {
-    // a b'yi, b a'yı kullanır; özyineleme dosyalar arasında: f(3) = g(2)+1 = f(1)+2 = g(0)+3 = 3.
+fn use_cycle_is_allowed() {
+    // a uses b and b uses a; recursion across files: f(3) = g(2)+1 = f(1)+2 = g(0)+3 = 3.
     let a = "use b\n\npub fn f(n) {\n    if n == 0 {\n        return 0\n    }\n    return g(n - 1) + 1\n}\n";
     let b = "use a\n\npub fn g(n) {\n    if n == 0 {\n        return 0\n    }\n    return f(n - 1) + 1\n}\n";
     let p = "use a\n\nfn main() {\n    return f(3)\n}\n";
-    let dir = proje("dongu", "metal", "[]", &[("src/a.erkin", a), ("src/b.erkin", b), ("src/p.erkin", p)]);
-    assert_eq!(kos(&dir), 3);
+    let dir = project("cycle", "metal", "[]", &[("src/a.erkin", a), ("src/b.erkin", b), ("src/p.erkin", p)]);
+    assert_eq!(run_exit(&dir), 3);
 }
 
 #[test]
-fn use_edilmemis_e0058() {
-    let dir = proje(
+fn not_used_e0058() {
+    let dir = project(
         "e58",
         "metal",
         "[]",
         &[("src/a.erkin", "pub fn f() {\n    return 1\n}\n"), ("src/p.erkin", "fn main() {\n    return f()\n}\n")],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0058", &dir, "p.erkin:2:12");
-    assert!(err.contains("`use a` ekle"), "ipucu bekleniyordu: {err}");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0058", &dir, "p.erkin:2:12");
+    assert!(err.contains("add `use a`"), "a hint was expected: {err}");
 }
 
 #[test]
-fn ozel_ad_e0059() {
-    let dir = proje(
+fn private_name_e0059() {
+    let dir = project(
         "e59",
         "metal",
         "[]",
-        &[("src/a.erkin", "fn gizli() {\n    return 1\n}\n"), ("src/p.erkin", "use a\n\nfn main() {\n    return gizli()\n}\n")],
+        &[("src/a.erkin", "fn hidden() {\n    return 1\n}\n"), ("src/p.erkin", "use a\n\nfn main() {\n    return hidden()\n}\n")],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0059", &dir, "p.erkin:4:12");
-    assert!(err.contains("`gizli` `a` dosyasına özel"), "{err}");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0059", &dir, "p.erkin:4:12");
+    assert!(err.contains("`hidden` is private to the file `a`"), "{err}");
 }
 
 #[test]
-fn ozel_static_e0059() {
-    let dir = proje(
+fn private_static_e0059() {
+    let dir = project(
         "e59s",
         "metal",
         "[]",
-        &[("src/a.erkin", "static tablo[8]\n"), ("src/p.erkin", "use a\n\nfn main() {\n    return load8(tablo)\n}\n")],
+        &[("src/a.erkin", "static table[8]\n"), ("src/p.erkin", "use a\n\nfn main() {\n    return load8(table)\n}\n")],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0059", &dir, "p.erkin:4:18");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0059", &dir, "p.erkin:4:18");
 }
 
 #[test]
-fn pub_cakisma_e0060() {
-    let dir = proje(
+fn pub_clash_e0060() {
+    let dir = project(
         "e60",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "pub fn ortak() {\n    return 1\n}\n"),
-            ("src/b.erkin", "pub fn ortak() {\n    return 2\n}\n"),
+            ("src/a.erkin", "pub fn shared() {\n    return 1\n}\n"),
+            ("src/b.erkin", "pub fn shared() {\n    return 2\n}\n"),
             ("src/p.erkin", "fn main() {\n    return 0\n}\n"),
         ],
     );
-    let err = teshis(&dir);
-    // Sıra belirlenimci: giriş 0, sonra ada göre a, b; ikinci tanım raporlanır, ilki mesajda.
-    konumda(&err, "E0060", &dir, "b.erkin:1:5");
-    assert!(err.contains("src/a.erkin:1:5"), "öteki konum bekleniyordu: {err}");
+    let err = expect_diag(&dir);
+    // The order is deterministic: entry 0, then a, b by name; the second definition is reported, the first is in the message.
+    at_position(&err, "E0060", &dir, "b.erkin:1:5");
+    assert!(err.contains("src/a.erkin:1:5"), "the other position was expected: {err}");
 }
 
 #[test]
-fn belirsiz_ad_e0061() {
-    let dir = proje(
+fn ambiguous_name_e0061() {
+    let dir = project(
         "e61",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "pub fn ortak() {\n    return 1\n}\n"),
-            ("src/p.erkin", "use a\n\nfn ortak() {\n    return 2\n}\n\nfn main() {\n    return ortak()\n}\n"),
+            ("src/a.erkin", "pub fn shared() {\n    return 1\n}\n"),
+            ("src/p.erkin", "use a\n\nfn shared() {\n    return 2\n}\n\nfn main() {\n    return shared()\n}\n"),
         ],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0061", &dir, "p.erkin:3:1");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0061", &dir, "p.erkin:3:1");
     assert!(err.contains("`a`"), "{err}");
 }
 
 #[test]
-fn olmayan_dosya_e0056() {
-    let dir = proje("e56", "metal", "[]", &[("src/p.erkin", "use a, yok\n\nfn main() {\n    return 0\n}\n"), ("src/a.erkin", "\n")]);
-    let err = teshis(&dir);
-    konumda(&err, "E0056", &dir, "p.erkin:1:8");
-    assert!(err.contains("src/yok.erkin"), "aranan yol bekleniyordu: {err}");
+fn missing_file_e0056() {
+    let dir = project("e56", "metal", "[]", &[("src/p.erkin", "use a, missing\n\nfn main() {\n    return 0\n}\n"), ("src/a.erkin", "\n")]);
+    let err = expect_diag(&dir);
+    at_position(&err, "E0056", &dir, "p.erkin:1:8");
+    assert!(err.contains("src/missing.erkin"), "the searched path was expected: {err}");
 }
 
 #[test]
-fn kendini_use_e0057() {
-    let dir = proje("e57", "metal", "[]", &[("src/p.erkin", "use p\n\nfn main() {\n    return 0\n}\n")]);
-    let err = teshis(&dir);
-    konumda(&err, "E0057", &dir, "p.erkin:1:5");
+fn use_self_e0057() {
+    let dir = project("e57", "metal", "[]", &[("src/p.erkin", "use p\n\nfn main() {\n    return 0\n}\n")]);
+    let err = expect_diag(&dir);
+    at_position(&err, "E0057", &dir, "p.erkin:1:5");
 }
 
 #[test]
-fn main_baska_dosyada_e0062() {
-    let dir = proje(
+fn main_in_other_file_e0062() {
+    let dir = project(
         "e62",
         "metal",
         "[]",
         &[("src/a.erkin", "\nfn main() {\n    return 1\n}\n"), ("src/p.erkin", "fn main() {\n    return 0\n}\n")],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0062", &dir, "a.erkin:2:1");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0062", &dir, "a.erkin:2:1");
 
-    let dir = proje("e62p", "metal", "[]", &[("src/p.erkin", "pub fn main() {\n    return 0\n}\n")]);
-    let err = teshis(&dir);
-    // Ayrıştırıcı reddeder, konum `main` adı (Görev 1).
-    konumda(&err, "E0062", &dir, "p.erkin:1:8");
+    let dir = project("e62p", "metal", "[]", &[("src/p.erkin", "pub fn main() {\n    return 0\n}\n")]);
+    let err = expect_diag(&dir);
+    // The parser rejects it, the position is the `main` name (Task 1).
+    at_position(&err, "E0062", &dir, "p.erkin:1:8");
 }
 
 #[test]
-fn main_baska_dosyadan_gorunmez() {
-    // Giriş dosyası `use` edilebilir ama `main`'i başka dosyaya açılmaz.
-    let dir = proje(
+fn main_not_visible_from_other_file() {
+    // The entry file can be `use`d but its `main` is not exposed to other files.
+    let dir = project(
         "e62g",
         "metal",
         "[]",
@@ -232,93 +232,93 @@ fn main_baska_dosyadan_gorunmez() {
             ("src/p.erkin", "fn main() {\n    return 0\n}\n"),
         ],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0059", &dir, "a.erkin:4:12");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0059", &dir, "a.erkin:4:12");
 }
 
 #[test]
-fn taninmayan_dosya_e0063() {
-    let giris = ("src/p.erkin", "fn main() {\n    return 0\n}\n");
-    let dir = proje("e63t", "metal", "[]", &[giris, ("src/notlar.txt", "not\n")]);
-    let err = teshis(&dir);
-    assert!(err.starts_with("error[E0063]") && err.contains("notlar.txt"), "{err}");
+fn unrecognised_file_e0063() {
+    let entry = ("src/p.erkin", "fn main() {\n    return 0\n}\n");
+    let dir = project("e63t", "metal", "[]", &[entry, ("src/notes.txt", "not\n")]);
+    let err = expect_diag(&dir);
+    assert!(err.starts_with("error[E0063]") && err.contains("notes.txt"), "{err}");
 
-    // B1: alt dizin serbest; adı tanımlayıcı olmayan dizin hâlâ E0063.
-    let dir = proje("e63d", "metal", "[]", &[giris, ("src/alt-dizin/x.erkin", "\n")]);
-    let err = teshis(&dir);
-    assert!(err.starts_with("error[E0063]") && err.contains("`src/alt-dizin`"), "{err}");
+    // B1: a subdirectory is free; a directory whose name is not an identifier is still E0063.
+    let dir = project("e63d", "metal", "[]", &[entry, ("src/sub-dizin/x.erkin", "\n")]);
+    let err = expect_diag(&dir);
+    assert!(err.starts_with("error[E0063]") && err.contains("`src/sub-dizin`"), "{err}");
 
-    let dir = proje("e63a", "metal", "[]", &[giris, ("src/kötü-ad.erkin", "\n")]);
-    let err = teshis(&dir);
-    assert!(err.starts_with("error[E0063]") && err.contains("kötü-ad.erkin"), "{err}");
+    let dir = project("e63a", "metal", "[]", &[entry, ("src/bad-name.erkin", "\n")]);
+    let err = expect_diag(&dir);
+    assert!(err.starts_with("error[E0063]") && err.contains("bad-name.erkin"), "{err}");
 
-    // `src/contracts/` ve `config.erkin` tanınır; `.erkin` dosyası da.
-    let dir = proje("e63ok", "metal", "[]", &[giris, ("src/contracts/benim.erkin", "\n")]);
-    assert_eq!(kos(&dir), 0);
+    // `src/contracts/` and `config.erkin` are recognised; so is an `.erkin` file.
+    let dir = project("e63ok", "metal", "[]", &[entry, ("src/contracts/mine.erkin", "\n")]);
+    assert_eq!(run_exit(&dir), 0);
 }
 
 #[test]
-fn teshis_dogru_dosyada() {
-    let giris = ("src/p.erkin", "use b\n\nfn main() {\n    return f()\n}\n");
-    // Sözdizimi hatası b'de.
-    let dir = proje("yol1", "metal", "[]", &[giris, ("src/b.erkin", "pub fn f() {\n    return )\n}\n")]);
-    let err = teshis(&dir);
-    konumda(&err, "E0005", &dir, "b.erkin:2:12");
+fn diagnostic_in_the_right_file() {
+    let entry = ("src/p.erkin", "use b\n\nfn main() {\n    return f()\n}\n");
+    // A syntax error in b.
+    let dir = project("yol1", "metal", "[]", &[entry, ("src/b.erkin", "pub fn f() {\n    return )\n}\n")]);
+    let err = expect_diag(&dir);
+    at_position(&err, "E0005", &dir, "b.erkin:2:12");
 
-    // İndirme hatası (tanımsız ad) b'de.
-    let dir = proje("yol2", "metal", "[]", &[giris, ("src/b.erkin", "pub fn f() {\n    return yok\n}\n")]);
-    let err = teshis(&dir);
-    konumda(&err, "E0007", &dir, "b.erkin:2:12");
+    // A lowering error (undefined name) in b.
+    let dir = project("yol2", "metal", "[]", &[entry, ("src/b.erkin", "pub fn f() {\n    return missing\n}\n")]);
+    let err = expect_diag(&dir);
+    at_position(&err, "E0007", &dir, "b.erkin:2:12");
 
-    // `program` kancası (types) teşhisi b'de.
-    let giris_turlu = ("src/p.erkin", "use b\n\nfn main() -> u64 {\n    return f()\n}\n");
+    // A `program` hook (types) diagnostic in b.
+    let entry_typed = ("src/p.erkin", "use b\n\nfn main() -> u64 {\n    return f()\n}\n");
     let b = ("src/b.erkin", "pub fn f() -> u64 {\n    let x: yokturu = 1\n    return x\n}\n");
-    let dir = proje("yol3", "sys", "[types]", &[giris_turlu, b]);
-    let err = teshis(&dir);
-    assert!(err.contains(&format!("  --> {}/src/b.erkin:2:", dir.display())), "yol b olmalı: {err}");
+    let dir = project("yol3", "sys", "[types]", &[entry_typed, b]);
+    let err = expect_diag(&dir);
+    assert!(err.contains(&format!("  --> {}/src/b.erkin:2:", dir.display())), "the path must be b: {err}");
 
-    // Kontrat genişletmesinin teşhisi b'de (`while` koşulu eksik).
-    let dir = proje("yol4", "metal", "[while]", &[giris, ("src/b.erkin", "pub fn f() {\n    while {\n    }\n    return 0\n}\n")]);
-    let err = teshis(&dir);
-    assert!(err.contains(&format!("  --> {}/src/b.erkin:2:", dir.display())), "yol b olmalı: {err}");
+    // A contract expansion diagnostic in b (the `while` condition is missing).
+    let dir = project("yol4", "metal", "[while]", &[entry, ("src/b.erkin", "pub fn f() {\n    while {\n    }\n    return 0\n}\n")]);
+    let err = expect_diag(&dir);
+    assert!(err.contains(&format!("  --> {}/src/b.erkin:2:", dir.display())), "the path must be b: {err}");
 }
 
 #[test]
-fn ic_onek_gorunmez() {
-    // Özel ad içte yeniden adlandırılır; kullanıcı teşhiste kendi adını görür.
-    let dir = proje(
+fn internal_prefix_not_visible() {
+    // A private name is renamed internally; the user sees their own name in the diagnostic.
+    let dir = project(
         "onek",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "pub fn f() {\n    return yardimci(1, 2)\n}\n\nfn yardimci(x) {\n    return x\n}\n"),
+            ("src/a.erkin", "pub fn f() {\n    return helper(1, 2)\n}\n\nfn helper(x) {\n    return x\n}\n"),
             ("src/p.erkin", "use a\n\nfn main() {\n    return f()\n}\n"),
         ],
     );
-    let err = teshis(&dir);
-    konumda(&err, "E0009", &dir, "a.erkin:2:12");
-    assert!(err.contains("`yardimci`") && !err.contains('$'), "iç önek görünmemeli: {err}");
+    let err = expect_diag(&dir);
+    at_position(&err, "E0009", &dir, "a.erkin:2:12");
+    assert!(err.contains("`helper`") && !err.contains('$'), "the internal prefix must not show: {err}");
 
-    // `program` kancasının (types) teşhisinde de.
-    let dir = proje(
+    // In the diagnostic of the `program` hook (types) too.
+    let dir = project(
         "onek2",
         "sys",
         "[types]",
         &[
-            ("src/a.erkin", "pub fn f() -> u64 {\n    return gizli()\n}\n\nfn gizli() {\n    return 1\n}\n"),
+            ("src/a.erkin", "pub fn f() -> u64 {\n    return hidden()\n}\n\nfn hidden() {\n    return 1\n}\n"),
             ("src/p.erkin", "use a\n\nfn main() -> u64 {\n    return f()\n}\n"),
         ],
     );
-    let err = teshis(&dir);
-    assert!(err.contains("`gizli`") && !err.contains('$'), "iç önek görünmemeli: {err}");
+    let err = expect_diag(&dir);
+    assert!(err.contains("`hidden`") && !err.contains('$'), "the internal prefix must not show: {err}");
     assert!(err.contains(&format!("  --> {}/src/a.erkin:5:1", dir.display())), "{err}");
 }
 
 #[test]
-fn yerel_ad_baska_dosyanin_pub_adini_ezmez() {
-    // b `a`yı `use` etmez; yereli `f` a'nın pub `f`'i ile çakışmaz.
-    let dir = proje(
-        "yerel",
+fn local_name_does_not_shadow_other_files_pub_name() {
+    // b does not `use` a; its local `f` does not clash with a's pub `f`.
+    let dir = project(
+        "local",
         "metal",
         "[]",
         &[
@@ -327,49 +327,49 @@ fn yerel_ad_baska_dosyanin_pub_adini_ezmez() {
             ("src/p.erkin", "use a, b\n\nfn main() {\n    return f() + g()\n}\n"),
         ],
     );
-    assert_eq!(kos(&dir), 42);
+    assert_eq!(run_exit(&dir), 42);
 }
 
 #[test]
-fn dosya_basina_katman() {
-    let giris = ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return f()\n}\n");
+fn layer_per_file() {
+    let entry = ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return f()\n}\n");
     let a = ("src/a.erkin", "@sys\n\npub fn f() {\n    return 7\n}\n");
-    let dir = proje("katman1", "metal", "[]", &[giris, a]);
-    let err = teshis(&dir);
-    konumda(&err, "E0011", &dir, "a.erkin:1:1");
+    let dir = project("layer1", "metal", "[]", &[entry, a]);
+    let err = expect_diag(&dir);
+    at_position(&err, "E0011", &dir, "a.erkin:1:1");
 
-    let dir = proje("katman2", "sys", "[]", &[giris, a]);
-    assert_eq!(kos(&dir), 7, "config sys, dosyalar metal ve sys: derlenmeli");
+    let dir = project("layer2", "sys", "[]", &[entry, a]);
+    assert_eq!(run_exit(&dir), 7, "config sys, files metal ve sys: derlenmeli");
 }
 
 #[test]
-fn test_dosyasi_use() {
-    let dir = proje(
+fn test_file_use() {
+    let dir = project(
         "test",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "pub fn ikiye(x) {\n    return yardimci(x)\n}\n\nfn yardimci(x) {\n    return x * 2\n}\n"),
-            ("src/p.erkin", "use a\n\npub fn bir() {\n    return 1\n}\n\nfn main() {\n    return ikiye(5)\n}\n"),
-            // Test dosyası src'deki modülle aynı adı taşıyabilir; kendi özel `yardimci`'si a'nınkiyle çakışmaz.
-            ("tests/a.erkin", "// expected-exit: 43\nuse a, p\n\nfn main() {\n    return ikiye(21) + yardimci()\n}\n\nfn yardimci() {\n    return bir() - 0\n}\n"),
+            ("src/a.erkin", "pub fn twice(x) {\n    return helper(x)\n}\n\nfn helper(x) {\n    return x * 2\n}\n"),
+            ("src/p.erkin", "use a\n\npub fn one() {\n    return 1\n}\n\nfn main() {\n    return twice(5)\n}\n"),
+            // A test file may carry the same name as a module in src; its own private `helper` does not clash with a's.
+            ("tests/a.erkin", "// expected-exit: 43\nuse a, p\n\nfn main() {\n    return twice(21) + helper()\n}\n\nfn helper() {\n    return one() - 0\n}\n"),
             ("tests/b.erkin", "// expected-exit: 0\n\nfn main() {\n    return 0\n}\n"),
         ],
     );
     let o = uncle("test", &dir);
     let s = out(&o);
-    assert_eq!(o.status.code(), Some(0), "testler geçmeli: {s}");
+    assert_eq!(o.status.code(), Some(0), "the tests must pass: {s}");
     assert!(s.contains("ok   a") && s.contains("ok   b") && s.contains("2/2 passed"), "{s}");
 }
 
 #[test]
-fn test_dosyasi_teshisi_dogru_dosyada() {
-    let dir = proje(
+fn test_file_diagnostic_in_the_right_file() {
+    let dir = project(
         "testyol",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "pub fn f() {\n    return yok\n}\n"),
+            ("src/a.erkin", "pub fn f() {\n    return missing\n}\n"),
             ("src/p.erkin", "fn main() {\n    return 0\n}\n"),
             ("tests/t.erkin", "// expected-exit: 0\nuse a\n\nfn main() {\n    return f()\n}\n"),
         ],
@@ -377,27 +377,27 @@ fn test_dosyasi_teshisi_dogru_dosyada() {
     let o = uncle("test", &dir);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
-    konumda(&err, "E0007", &dir, "a.erkin:2:12");
+    at_position(&err, "E0007", &dir, "a.erkin:2:12");
 }
 
 #[test]
-fn ilk_degerli_static_uctan_uca() {
-    let dir = proje("init", "metal", "[]", &[("src/p.erkin", "static t[4] = [5, 6, 7, 8]\n\nfn main() {\n    return load8(t + 3)\n}\n")]);
-    assert_eq!(kos(&dir), 8);
-    // Başka dosyada özel ilk değerli static.
-    let dir = proje(
+fn static_with_initial_value_end_to_end() {
+    let dir = project("init", "metal", "[]", &[("src/p.erkin", "static t[4] = [5, 6, 7, 8]\n\nfn main() {\n    return load8(t + 3)\n}\n")]);
+    assert_eq!(run_exit(&dir), 8);
+    // A private static with an initial value in another file.
+    let dir = project(
         "init2",
         "metal",
         "[]",
         &[
-            ("src/a.erkin", "static t[4] = [1, 2, 3]\n\npub fn oku(i) {\n    return load8(t + i)\n}\n"),
-            ("src/p.erkin", "use a\n\nstatic t[2] = [40, 0]\n\nfn main() {\n    return load8(t) + oku(1) + oku(3)\n}\n"),
+            ("src/a.erkin", "static t[4] = [1, 2, 3]\n\npub fn read_at(i) {\n    return load8(t + i)\n}\n"),
+            ("src/p.erkin", "use a\n\nstatic t[2] = [40, 0]\n\nfn main() {\n    return load8(t) + read_at(1) + read_at(3)\n}\n"),
         ],
     );
-    assert_eq!(kos(&dir), 42);
+    assert_eq!(run_exit(&dir), 42);
 }
 
-/// FNV-1a 64; ikililerin özdeşliğini karşılaştırmak için.
+/// FNV-1a 64; for comparing the identity of binaries.
 fn fnv(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
@@ -407,8 +407,8 @@ fn fnv(bytes: &[u8]) -> u64 {
     h
 }
 
-/// `tests/<yol>` projesini geçici dizine kopyalayıp derler; ikilinin (uzunluk, FNV-1a) çifti.
-fn derle_ozet(yol: &str) -> (usize, u64) {
+/// Copies project `tests/<path>` to a temporary directory and builds it; the (length, FNV-1a) pair of the binary.
+fn compile_digest(path: &str) -> (usize, u64) {
     fn rec(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for e in std::fs::read_dir(from).unwrap() {
@@ -421,26 +421,26 @@ fn derle_ozet(yol: &str) -> (usize, u64) {
             if f.is_dir() { rec(&f, &t) } else { std::fs::copy(&f, &t).map(|_| ()).unwrap() }
         }
     }
-    let ad = Path::new(yol).file_name().unwrap().to_str().unwrap().to_string();
-    let to = temp_dir("bayt").join(&ad);
-    rec(&root().join("tests").join(yol), &to);
+    let name = Path::new(path).file_name().unwrap().to_str().unwrap().to_string();
+    let to = temp_dir("bytes").join(&name);
+    rec(&root().join("tests").join(path), &to);
     let o = uncle("compile", &to);
-    assert_eq!(o.status.code(), Some(0), "{yol} derlenmeli: {}", out(&o));
-    let bytes = std::fs::read(to.join("target").join(&ad)).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{path} derlenmeli: {}", out(&o));
+    let bytes = std::fs::read(to.join("target").join(&name)).unwrap();
     (bytes.len(), fnv(&bytes))
 }
 
 #[test]
-fn tek_dosya_bayt_ozdes() {
-    // Beklenen değerler M5 Görev 3'ten önceki uncle (`main` 7967b7d) ile ölçüldü: tek dosyalı
-    // projede birleştirme hiçbir şeyi değiştirmemeli.
-    let beklenen: &[(&str, (usize, u64))] = &[
+fn single_file_byte_identical() {
+    // The expected values were measured with the uncle from before M5 Task 3 (`main` 7967b7d): merging must
+    // change nothing in a single-file project.
+    let expected: &[(&str, (usize, u64))] = &[
         ("m3/loop", (4096, 17943029532819810965)),
         ("m4/buffer", (4096, 9909908698552910633)),
         ("m42/basic/mixed", (4096, 8678669531677028995)),
         ("m43/sha256", (12350, 14114965008305709718)),
     ];
-    for (yol, want) in beklenen {
-        assert_eq!(derle_ozet(yol), *want, "{yol}: ikili değişmemeli");
+    for (path, want) in expected {
+        assert_eq!(compile_digest(path), *want, "{path}: the binary must not change");
     }
 }
