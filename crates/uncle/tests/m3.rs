@@ -182,7 +182,7 @@ fn byte_identical_unused_contract_stays_out_of_binary() {
     let source = "@metal\nfn fib(n) {\n    let a = 0\n    let b = 1\n    label top\n    if n == 0 {\n        return a\n    }\n    let t = a + b\n    a = b\n    b = t\n    n = n - 1\n    goto top\n}\nfn main() {\n    return fib(10)\n}\n";
     let mut binaries = Vec::new();
     for list in ["[]", "[while, for]"] {
-        let dir = temp_dir("bayt").join("p");
+        let dir = temp_dir("bytes").join("p");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/config.erkin"), format!("layer = metal\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {list}\n")).unwrap();
         std::fs::write(dir.join("src/p.erkin"), source).unwrap();

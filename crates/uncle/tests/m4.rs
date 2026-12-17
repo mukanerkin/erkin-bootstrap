@@ -212,7 +212,7 @@ fn byte_identical_m4() {
     let contract = "@metal\ncontract same {\n    program(p) {\n        walk(p)\n        return 0\n    }\n    fn walk(h) {\n        let n = meta.child_count(h)\n        let i = 0\n        label top\n        if i < n {\n            let c = meta.child(h, i)\n            walk(c)\n            meta.replace(c, c)\n            i = i + 1\n            goto top\n        }\n        return 0\n    }\n}\n";
     let mut binaries = Vec::new();
     for list in ["[]", "[same]"] {
-        let dir = temp_dir("bayt").join("p");
+        let dir = temp_dir("bytes").join("p");
         std::fs::create_dir_all(dir.join("src/contracts")).unwrap();
         std::fs::write(dir.join("src/config.erkin"), format!("layer = metal\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {list}\n")).unwrap();
         std::fs::write(dir.join("src/contracts/same.erkin"), contract).unwrap();
