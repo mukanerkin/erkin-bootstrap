@@ -1,7 +1,7 @@
 @metal
 
-// Projenin varsayılan girişi: en kısa sarma örneği. Testler bunun yerine `vakalar/`
-// altındaki dosyalardan birini koyar.
+// The project's default entry: the shortest wrapping example. Tests put one of the files under
+// `cases/` in its place.
 fn main() {
     let x: u8 = 0
     x = x - 1                  // 0 − 1 → & 0xFF = 255

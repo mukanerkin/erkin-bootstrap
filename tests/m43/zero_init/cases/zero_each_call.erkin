@@ -1,28 +1,28 @@
 @metal
 
-// Yapı ve dizi yereli her çağrıda sıfırlı gelir: eski değeri döndürüp yenisini yazar.
+// Struct and array locals arrive zeroed on every call: returns the old value and writes a new one.
 struct S { a: u8, b: u32 }
 
-fn yapi() -> u32 {
+fn struct_local() -> u32 {
     let h: S
-    let eski: u32 = h.b + h.a
+    let old: u32 = h.b + h.a
     h.a = 9
     h.b = 1000
-    return eski
+    return old
 }
 
-fn dizi() -> u32 {
+fn array_local() -> u32 {
     let d: [u32; 4]
-    let eski: u32 = d[0] + d[3]
+    let old: u32 = d[0] + d[3]
     d[0] = 7
     d[3] = 8
-    return eski
+    return old
 }
 
 fn main() {
-    if yapi() != 0 { return 1 }
-    if yapi() != 0 { return 2 }                   // ikinci çağrı da 0 görür
-    if dizi() != 0 { return 3 }
-    if dizi() != 0 { return 4 }
+    if struct_local() != 0 { return 1 }
+    if struct_local() != 0 { return 2 }                   // the second call sees 0 too
+    if array_local() != 0 { return 3 }
+    if array_local() != 0 { return 4 }
     return 0
 }

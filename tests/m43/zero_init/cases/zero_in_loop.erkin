@@ -1,7 +1,7 @@
 @metal
 
-// Döngü gövdesindeki yapı/dizi yereli ve değersiz skaler her turda yeniden sıfırlanır
-// (çekirdeğin `let ad[N]` ve `let x = 0` kuralı).
+// A struct/array local and a scalar without a value in a loop body are zeroed again on every iteration
+// (the core's `let name[N]` and `let x = 0` rule).
 struct S { a: u8, b: u32 }
 
 fn main() {

@@ -1,17 +1,17 @@
 @sys
 use point, calc
 
-// M5 bitiş ölçütü 1: üç dosya, `use`, `pub`, üç dosyada aynı adlı özel `fn yardimci` ve iki
-// dosyada aynı adlı özel `static sayac`, `@metal` ve `@sys` dosyaları, başka dosyanın
-// `pub struct`'ı. Beklenen çıkış: 21 + 21 + yardimci(0) = 42.
+// M5 exit criterion 1: three files, `use`, `pub`, a private `fn helper` with the same name in three
+// files and a private `static counter` with the same name in two files, `@metal` and `@sys` files,
+// another file's `pub struct`. Expected exit: 21 + 21 + helper(0) = 42.
 
-fn yardimci(x: u64) -> u64 {
+fn helper(x: u64) -> u64 {
     return x
 }
 
 fn main() -> u64 {
-    let n: Nokta
+    let n: Point
     n.x = 3
     n.y = 4
-    return nokta_deger() + hesap_deger(&n) + yardimci(0)
+    return point_value() + calc_value(&n) + helper(0)
 }

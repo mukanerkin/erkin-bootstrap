@@ -2,10 +2,10 @@
 
 @metal
 
-fn ikinci(a, b) {
+fn second(a, b) {
     return b
 }
 
 fn main() {
-    return ikinci(3, 7)
+    return second(3, 7)
 }

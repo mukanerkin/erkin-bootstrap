@@ -1,25 +1,26 @@
-// siralama — Ada kitabı Kısım 8 `siralama.ads` + `siralama.adb`'nin Erkin sürümü: sözleşmeli
-// kabarcık sıralaması ve ikili arama.
+// sorting — an Erkin port of `siralama.ads` + `siralama.adb` from Part 8 of the Ada book: a bubble
+// sort and a binary search with contracts.
 //
-// Uyarlama:
-// - `Tamsayi_Dizisi` (Positive range <>, 1 tabanlı) → `d: *i32` + eleman sayısı `n`; Ada indeksi
-//   `I` Erkin'de `d[I - 1]`. Konum Ada'daki gibi 1 tabanlıdır.
-// - `out` parametreleri (`Bulundu`, `Konum`) → işaretçi.
-// - `with Pre`/`with Post` (GNAT `-gnata` ile çalışma anında denetlenir) elle denetlenir: bozulursa
-//   stderr'e GNAT'ın `Assertion_Error` mesajı biçiminde yazılır ve program 1 ile biter
-//   (yakalanmamış istisna). Kanıt yok, yalnız çalışma anı denetimi.
+// Adaptation:
+// - `Tamsayi_Dizisi` (the book's integer array type; Positive range <>, 1-based) → `d: *i32` + the
+//   element count `n`; Ada index `I` is `d[I - 1]` in Erkin. The position is 1-based as in Ada.
+// - `out` parameters (`Bulundu` found, `Konum` position) → pointers.
+// - `with Pre`/`with Post` (checked at run time by GNAT with `-gnata`) are checked by hand: on a
+//   violation, a message in the form of GNAT's `Assertion_Error` goes to stderr and the program
+//   ends with 1 (an unhandled exception). No proof, only run-time checks. The messages name the
+//   book's file `siralama.ads`: reference data, kept verbatim.
 @sys
 use io
 
-fn sozlesme_bozuldu(neresi: *u8) -> u64 {
+fn contract_violated(where: *u8) -> u64 {
     eprint("\nraised ADA.ASSERTIONS.ASSERTION_ERROR : failed ")
-    eprint(neresi)
+    eprint(where)
     eprint("\n")
     syscall(60, 1)
     return 0
 }
 
-pub fn siralanmis_mi(d: *i32, n: u64) -> u64 {
+pub fn is_sorted(d: *i32, n: u64) -> u64 {
     let i: u64 = 1
     while i < n {
         if d[i - 1] > d[i] {
@@ -30,49 +31,49 @@ pub fn siralanmis_mi(d: *i32, n: u64) -> u64 {
     return 1
 }
 
-// with Post => Siralanmis_Mi (D)
-pub fn sirala(d: *i32, n: u64) -> u64 {
+// with Post => Siralanmis_Mi (D)   (the book's is_sorted)
+pub fn sort(d: *i32, n: u64) -> u64 {
     // Ada: for I in First .. Last - 1; for J in First .. Last - 1 - (I - First)
     if n > 1 {
         for i in 1..n {
             for j in 1..n - (i - 1) {
                 if d[j - 1] > d[j] {
-                    let gecici: i32 = d[j - 1]
+                    let tmp: i32 = d[j - 1]
                     d[j - 1] = d[j]
-                    d[j] = gecici
+                    d[j] = tmp
                 }
             }
         }
     }
-    if siralanmis_mi(d, n) == 0 {
-        sozlesme_bozuldu("postcondition from siralama.ads:7")
+    if is_sorted(d, n) == 0 {
+        contract_violated("postcondition from siralama.ads:7")
     }
     return 0
 }
 
-// with Pre => Siralanmis_Mi (D), Post => (if Bulundu then D (Konum) = Deger)
-pub fn ikili_ara(d: *i32, n: u64, deger: i32, bulundu: *u64, konum: *u64) -> u64 {
-    if siralanmis_mi(d, n) == 0 {
-        sozlesme_bozuldu("precondition from siralama.ads:11")
+// with Pre => Siralanmis_Mi (D), Post => (if Bulundu then D (Konum) = Deger)   (from the book)
+pub fn binary_search(d: *i32, n: u64, value: i32, found: *u64, position: *u64) -> u64 {
+    if is_sorted(d, n) == 0 {
+        contract_violated("precondition from siralama.ads:11")
     }
-    let alt: i64 = 1
-    let ust: i64 = n as i64
-    bulundu[0] = 0
-    konum[0] = 0
-    while alt <= ust && bulundu[0] == 0 {
-        let orta: i64 = (alt + ust) / 2
-        let v: i32 = d[orta - 1]
-        if v == deger {
-            bulundu[0] = 1
-            konum[0] = orta as u64
-        } else if v < deger {
-            alt = orta + 1
+    let lo: i64 = 1
+    let hi: i64 = n as i64
+    found[0] = 0
+    position[0] = 0
+    while lo <= hi && found[0] == 0 {
+        let mid: i64 = (lo + hi) / 2
+        let v: i32 = d[mid - 1]
+        if v == value {
+            found[0] = 1
+            position[0] = mid as u64
+        } else if v < value {
+            lo = mid + 1
         } else {
-            ust = orta - 1
+            hi = mid - 1
         }
     }
-    if bulundu[0] && d[konum[0] - 1] != deger {
-        sozlesme_bozuldu("postcondition from siralama.ads:12")
+    if found[0] && d[position[0] - 1] != value {
+        contract_violated("postcondition from siralama.ads:12")
     }
     return 0
 }

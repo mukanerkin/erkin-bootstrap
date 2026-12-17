@@ -1,6 +1,6 @@
 @sys
 
-// Aynı türden iki işaretçi karşılaştırılır (işaretsiz).
+// Two pointers of the same type are compared (unsigned).
 fn main() -> u64 {
     let a: [u8; 8]
     let p: *u8 = &a

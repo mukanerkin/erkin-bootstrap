@@ -1,13 +1,13 @@
 @metal
 
-// Aynı fonksiyonda iki ayrı `for i`: ikincisi let yerine atama üretmeli.
+// Two separate `for i` in the same function: the second must emit an assignment instead of a let.
 fn main() {
-    let toplam = 0
+    let total = 0
     for i in 0..10 {
-        toplam = toplam + i
+        total = total + i
     }
     for i in 0..10 {
-        toplam = toplam + i
+        total = total + i
     }
-    return toplam
+    return total
 }

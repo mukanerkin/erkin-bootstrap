@@ -1,32 +1,32 @@
 @metal
 
-// Yapılar birbirini tanımdan önce anabilir; kendine işaretçi (`*Dugum`) serbesttir.
-// A { k: u8, b: B } ile B { x: u32 } (sonra tanımlı): b hiza 4 → @4, boyut 8.
-// Dugum { deger: u32, sonraki: *Dugum }: sonraki@8, boyut 16.
+// Structs may refer to each other before their definition; a pointer to itself (`*Node`) is allowed.
+// A { k: u8, b: B } with B { x: u32 } (defined later): b alignment 4 → @4, size 8.
+// Node { value: u32, next: *Node }: next@8, size 16.
 struct A { k: u8, b: B }
 struct B { x: u32 }
-struct Dugum { deger: u32, sonraki: *Dugum }
+struct Node { value: u32, next: *Node }
 
 fn main() {
     let h: A
     h.b.x = 0xCAFE
     let a: word = &h
     if load32(a + 4) != 0xCAFE { return 1 }
-    let n: [Dugum; 2]
-    n[0].deger = 1
-    n[1].deger = 2
-    let p: *Dugum = &n
-    n[0].sonraki = p + 1
-    n[1].sonraki = 0
-    // Bağlı listeyi yürü: 1 + 2 = 3.
+    let n: [Node; 2]
+    n[0].value = 1
+    n[1].value = 2
+    let p: *Node = &n
+    n[0].next = p + 1
+    n[1].next = 0
+    // Walk the linked list: 1 + 2 = 3.
     let t: u32 = 0
-    let c: *Dugum = p
-    t = t + c.deger
-    c = c.sonraki
-    t = t + c.deger
+    let c: *Node = p
+    t = t + c.value
+    c = c.next
+    t = t + c.value
     if t != 3 { return 2 }
-    if c.sonraki != 0 { return 3 }
+    if c.next != 0 { return 3 }
     let b: word = &n
-    if load64(b + 8) != b + 16 { return 4 }       // n[0].sonraki = &n[1] = taban + 16
+    if load64(b + 8) != b + 16 { return 4 }       // n[0].next = &n[1] = base + 16
     return 0
 }

@@ -1,16 +1,16 @@
-// metin_araclari/utf8 — Rust'ın `&str`/`char` olarak hazır verdiği UTF-8 çözme, kodlama, Unicode
-// boşluk ve büyük/küçük harf eşlemesi. Rust kitabındaki kütüphanede karşılığı yok: Erkin'de
-// dizeler bayt dizisidir, bu yardımcılar `sayim` ve `donusum`'un "Unicode-doğru" olması için.
+// text_tools/utf8 — the UTF-8 decoding, encoding, Unicode whitespace and case mapping that Rust
+// provides ready-made as `&str`/`char`. There is no counterpart in the Rust book's library: in
+// Erkin strings are byte arrays, and these helpers make `count` and `conversion` "Unicode-correct".
 //
-// Kapsam (uyarlama): büyük/küçük harf eşlemesi ASCII, Latin-1 Ek (U+0080–U+00FF) ve Latin
-// Genişletilmiş-A (U+0100–U+017F) için Rust'ın (Unicode'un yerelsiz) kuralıyla birebir; özel
-// durumlar: `ß` → `SS`, `ŉ` → `ʼN`, `ſ` → `S`, `ÿ` → `Ÿ`, `µ` → `Μ`, `ı` → `I`, `İ` küçülünce
-// `i` + U+0307. Bu aralığın dışındaki harfler (Yunanca, Kiril …) değişmeden kalır; Rust onları da
-// eşlerdi. Geçersiz UTF-8 baytı tek baytlık "karakter" sayılır (Rust'ta `&str` geçersiz olamaz).
+// Scope (adaptation): case mapping for ASCII, Latin-1 Supplement (U+0080–U+00FF) and Latin
+// Extended-A (U+0100–U+017F) matches Rust's (Unicode's locale-independent) rule exactly; special
+// cases: `ß` → `SS`, `ŉ` → `ʼN`, `ſ` → `S`, `ÿ` → `Ÿ`, `µ` → `Μ`, `ı` → `I`, `İ` lower-cases to
+// `i` + U+0307. Letters outside this range (Greek, Cyrillic …) stay unchanged; Rust would map them
+// too. An invalid UTF-8 byte counts as a one-byte "character" (a Rust `&str` cannot be invalid).
 @sys
 
-// `s[i..]`'deki karakteri çözer: kod noktası `cp`'ye, bayt uzunluğu döner (NUL'da 0).
-pub fn utf8_coz(s: *u8, i: u64, cp: *u64) -> u64 {
+// Decodes the character at `s[i..]`: the code point goes to `cp`, the byte length is returned (0 at NUL).
+pub fn utf8_decode(s: *u8, i: u64, cp: *u64) -> u64 {
     let b: u64 = s[i]
     if b == 0 {
         cp[0] = 0
@@ -31,7 +31,7 @@ pub fn utf8_coz(s: *u8, i: u64, cp: *u64) -> u64 {
     for k in 1..n {
         let c: u64 = s[i + k]
         if (c & 192) != 128 {
-            // Bozuk dizi: ilk bayt tek başına.
+            // A broken sequence: the first byte on its own.
             cp[0] = b
             return 1
         }
@@ -41,8 +41,8 @@ pub fn utf8_coz(s: *u8, i: u64, cp: *u64) -> u64 {
     return n
 }
 
-// Kod noktasını `out`'a UTF-8 yazar; bayt sayısı döner.
-pub fn utf8_yaz(cp: u64, out: *u8) -> u64 {
+// Writes the code point to `out` as UTF-8; returns the byte count.
+pub fn utf8_encode(cp: u64, out: *u8) -> u64 {
     if cp < 128 {
         out[0] = cp as u8
         return 1
@@ -66,7 +66,7 @@ pub fn utf8_yaz(cp: u64, out: *u8) -> u64 {
 }
 
 // Unicode White_Space (Rust `char::is_whitespace`).
-pub fn utf8_bosluk_mu(cp: u64) -> u64 {
+pub fn utf8_is_space(cp: u64) -> u64 {
     if cp == 32 || (cp >= 9 && cp <= 13) || cp == 133 || cp == 160 || cp == 5760 {
         return 1
     }
@@ -76,26 +76,26 @@ pub fn utf8_bosluk_mu(cp: u64) -> u64 {
     return 0
 }
 
-// Latin Genişletilmiş-A çiftlerinde büyük harf mi: çift-tek düzeni bloğa göre değişir.
-fn ext_a_buyuk_mu(cp: u64) -> u64 {
+// Is it the upper-case one of a Latin Extended-A pair: the even/odd order depends on the block.
+fn ext_a_is_upper(cp: u64) -> u64 {
     if (cp >= 313 && cp <= 328) || (cp >= 377 && cp <= 382) {
         return (cp & 1) == 1
     }
     return (cp & 1) == 0
 }
 
-// U+0100–U+017F içinde basit çifti olan harf mi (özel durumlar hariç)?
-fn ext_a_ciftli(cp: u64) -> u64 {
+// Is it a letter in U+0100–U+017F with a simple pair (special cases excluded)?
+fn ext_a_paired(cp: u64) -> u64 {
     return cp >= 256 && cp <= 382 && cp != 304 && cp != 305 && cp != 312 && cp != 329 && cp != 376
 }
 
-// `char::to_uppercase`: sonucu `out`'a UTF-8 yazar, bayt sayısı döner.
-pub fn utf8_buyuk_yaz(cp: u64, out: *u8) -> u64 {
+// `char::to_uppercase`: writes the result to `out` as UTF-8, returns the byte count.
+pub fn utf8_write_upper(cp: u64, out: *u8) -> u64 {
     if (cp >= 97 && cp <= 122) || (cp >= 224 && cp <= 254 && cp != 247) {
-        return utf8_yaz(cp - 32, out)
+        return utf8_encode(cp - 32, out)
     }
     if cp == 181 {
-        return utf8_yaz(924, out)
+        return utf8_encode(924, out)
     }
     if cp == 223 {
         out[0] = 83
@@ -103,39 +103,39 @@ pub fn utf8_buyuk_yaz(cp: u64, out: *u8) -> u64 {
         return 2
     }
     if cp == 255 {
-        return utf8_yaz(376, out)
+        return utf8_encode(376, out)
     }
     if cp == 305 {
-        return utf8_yaz(73, out)
+        return utf8_encode(73, out)
     }
     if cp == 329 {
-        let n: u64 = utf8_yaz(700, out)
+        let n: u64 = utf8_encode(700, out)
         out[n] = 78
         return n + 1
     }
     if cp == 383 {
-        return utf8_yaz(83, out)
+        return utf8_encode(83, out)
     }
-    if ext_a_ciftli(cp) && ext_a_buyuk_mu(cp) == 0 {
-        return utf8_yaz(cp - 1, out)
+    if ext_a_paired(cp) && ext_a_is_upper(cp) == 0 {
+        return utf8_encode(cp - 1, out)
     }
-    return utf8_yaz(cp, out)
+    return utf8_encode(cp, out)
 }
 
-// `char::to_lowercase`: sonucu `out`'a UTF-8 yazar, bayt sayısı döner.
-pub fn utf8_kucuk_yaz(cp: u64, out: *u8) -> u64 {
+// `char::to_lowercase`: writes the result to `out` as UTF-8, returns the byte count.
+pub fn utf8_write_lower(cp: u64, out: *u8) -> u64 {
     if (cp >= 65 && cp <= 90) || (cp >= 192 && cp <= 222 && cp != 215) {
-        return utf8_yaz(cp + 32, out)
+        return utf8_encode(cp + 32, out)
     }
     if cp == 304 {
         out[0] = 105
-        return 1 + utf8_yaz(775, out + 1)
+        return 1 + utf8_encode(775, out + 1)
     }
     if cp == 376 {
-        return utf8_yaz(255, out)
+        return utf8_encode(255, out)
     }
-    if ext_a_ciftli(cp) && ext_a_buyuk_mu(cp) {
-        return utf8_yaz(cp + 1, out)
+    if ext_a_paired(cp) && ext_a_is_upper(cp) {
+        return utf8_encode(cp + 1, out)
     }
-    return utf8_yaz(cp, out)
+    return utf8_encode(cp, out)
 }

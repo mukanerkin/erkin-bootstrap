@@ -1,10 +1,10 @@
 // expected-exit: 0
-// expected-stdout: merhaba, dünya\n
+// expected-stdout: hello, world\n
 
 @metal
 
 fn main() {
-    let msg = "merhaba, dünya\n"
-    syscall(1, 1, msg, len("merhaba, dünya\n"))
+    let msg = "hello, world\n"
+    syscall(1, 1, msg, len("hello, world\n"))
     return 0
 }

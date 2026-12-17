@@ -1,25 +1,25 @@
 // expected-exit: 0
-// `iceride_mi`: kapalı aralık, iki kenar dahil, dışarısı değil; işaretli karşılaştırma.
+// `is_inside`: a closed range, both edges included, outside not; signed comparison.
 @sys
 use range
 
 fn main() -> u64 {
-    if iceride_mi(5, 0, 10) != 1 {
+    if is_inside(5, 0, 10) != 1 {
         return 1
     }
-    if iceride_mi(0, 0, 10) != 1 {
+    if is_inside(0, 0, 10) != 1 {
         return 2
     }
-    if iceride_mi(10, 0, 10) != 1 {
+    if is_inside(10, 0, 10) != 1 {
         return 3
     }
-    if iceride_mi(-1, 0, 10) != 0 {
+    if is_inside(-1, 0, 10) != 0 {
         return 4
     }
-    if iceride_mi(11, 0, 10) != 0 {
+    if is_inside(11, 0, 10) != 0 {
         return 5
     }
-    if iceride_mi(-7, -10, -5) != 1 {
+    if is_inside(-7, -10, -5) != 1 {
         return 6
     }
     return 0

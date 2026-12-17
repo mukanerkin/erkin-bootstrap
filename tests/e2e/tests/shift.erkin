@@ -2,8 +2,8 @@
 
 @metal
 
-// Kaydırma miktarı 64'e göre maskelenir: 1 << 64 == 1 << 0 == 1.
-// (1 << 63) >> 63 == 1 (mantıksal kaydırma). Toplam 2.
+// The shift amount is masked to 64: 1 << 64 == 1 << 0 == 1.
+// (1 << 63) >> 63 == 1 (logical shift). Total 2.
 fn main() {
     return (1 << 64) + ((1 << 63) >> 63)
 }

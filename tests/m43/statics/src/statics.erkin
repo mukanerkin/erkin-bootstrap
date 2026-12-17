@@ -1,24 +1,24 @@
 @sys
 
-// Türlü skaler static: `static s: u32` → 8 baytlık BSS yuvası; okuma loadN, atama storeN.
-// Varsayılan giriş.
+// Typed scalar static: `static s: u32` → an 8-byte BSS slot; reads are loadN, assignments storeN.
+// The default entry.
 static s: u32
 static n: i16
 static z: u64
 
-fn artir() -> u64 {
+fn increment() -> u64 {
     s = s + 1
     return 0
 }
 
 fn main() -> u64 {
-    if z != 0 { return 1 }                        // BSS sıfırlı
+    if z != 0 { return 1 }                        // BSS is zeroed
     if s != 0 { return 2 }
     s = 70000
-    artir()
+    increment()
     if s != 70001 { return 3 }
     n = -3
-    if n >= 0 { return 4 }                        // işaretle genişler
+    if n >= 0 { return 4 }                        // sign-extends
     if (n as word) >> 63 != 1 { return 5 }
     z = 0xFFFFFFFFFFFFFFFF
     if z != 0xFFFFFFFFFFFFFFFF { return 6 }

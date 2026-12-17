@@ -1,11 +1,11 @@
 @metal
 use b
 
-// Kendi özel `ortak`ı ile `b`nin `pub ortak`ı: E0061, özel tanımın konumu 5:1.
-fn ortak() {
+// Its own private `shared` and `b`'s `pub shared`: E0061, at the private definition's position 5:1.
+fn shared() {
     return 1
 }
 
 fn main() {
-    return ortak()
+    return shared()
 }

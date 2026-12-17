@@ -1,20 +1,20 @@
 @sys
 
-// SHA-256 çekirdeği (FIPS 180-4). `tests/m43/sha256`'dan bölündü; K tablosu artık çalışma
-// anında doldurulmuyor, ilk değerli `static` olarak ikilinin veri segmentinde duruyor.
+// The SHA-256 core (FIPS 180-4). Split from `tests/m43/sha256`; the K table is no longer filled
+// at run time, it sits in the binary's data segment as an initialised `static`.
 
-// §4.2.2: ilk 64 asalın küp köklerinin kesir kısmının ilk 32 biti. Lexer satır sonunu deyim
-// sonu saydığı için liste tek satırdadır.
+// §4.2.2: the first 32 bits of the fractional parts of the cube roots of the first 64 primes. The
+// list is on one line because the lexer treats a line end as the end of a statement.
 pub static K: [u32; 64] = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
 
-// §4.1.2 ROTR^n(x) = (x >> n) | (x << (32 − n)); 0 < n < 32. Bu dosyaya özel.
+// §4.1.2 ROTR^n(x) = (x >> n) | (x << (32 − n)); 0 < n < 32. Private to this file.
 fn rotr(x: u32, n: u32) -> u32 {
     return (x >> n) | (x << (32 - n))
 }
-// §6.2.2: tek bir 64 baytlık bloğu (`blk`, büyük sonlu) `st` durumuna işler.
-fn blok(blk: *u8, st: *u32) -> u64 {
+// §6.2.2: processes a single 64-byte block (`blk`, big-endian) into the state `st`.
+fn block(blk: *u8, st: *u32) -> u64 {
     let w: [u32; 64]
-    // 1. Mesaj çizelgesi: ilk 16 sözcük bloktan büyük sonlu okunur.
+    // 1. Message schedule: the first 16 words are read big-endian from the block.
     for t in 0..16 {
         let j: u64 = t * 4
         w[t] = ((blk[j] as u32) << 24) | ((blk[j + 1] as u32) << 16) | ((blk[j + 2] as u32) << 8) | (blk[j + 3] as u32)
@@ -27,7 +27,7 @@ fn blok(blk: *u8, st: *u32) -> u64 {
         let s1: u32 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10)
         w[t] = s1 + w[t - 7] + s0 + w[t - 16]
     }
-    // 2. Çalışma değişkenleri.
+    // 2. Working variables.
     let a: u32 = st[0]
     let b: u32 = st[1]
     let c: u32 = st[2]
@@ -36,7 +36,7 @@ fn blok(blk: *u8, st: *u32) -> u64 {
     let f: u32 = st[5]
     let g: u32 = st[6]
     let h: u32 = st[7]
-    // 3. 64 tur: T1 = h + Σ1(e) + Ch(e,f,g) + K_t + W_t; T2 = Σ0(a) + Maj(a,b,c).
+    // 3. 64 rounds: T1 = h + Σ1(e) + Ch(e,f,g) + K_t + W_t; T2 = Σ0(a) + Maj(a,b,c).
     for t in 0..64 {
         let b1: u32 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
         let ch: u32 = (e & f) ^ (~e & g)
@@ -53,7 +53,7 @@ fn blok(blk: *u8, st: *u32) -> u64 {
         b = a
         a = t1 + t2
     }
-    // 4. Ara özet: H_i = H_i + çalışma değişkeni.
+    // 4. Intermediate hash: H_i = H_i + working variable.
     st[0] = st[0] + a
     st[1] = st[1] + b
     st[2] = st[2] + c
@@ -66,9 +66,9 @@ fn blok(blk: *u8, st: *u32) -> u64 {
 }
 
 
-// `m`'deki `n` baytın özetini `st`'ye (8 sözcük) yazar.
-pub fn ozet(m: *u8, n: u64, st: *u32) -> u64 {
-    // §5.3.3 başlangıç değeri: ilk 8 asalın karekökünün kesir kısmının ilk 32 biti.
+// Writes the digest of the `n` bytes at `m` into `st` (8 words).
+pub fn sha256(m: *u8, n: u64, st: *u32) -> u64 {
+    // §5.3.3 initial value: the first 32 bits of the fractional parts of the square roots of the first 8 primes.
     st[0] = 0x6a09e667
     st[1] = 0xbb67ae85
     st[2] = 0x3c6ef372
@@ -77,33 +77,33 @@ pub fn ozet(m: *u8, n: u64, st: *u32) -> u64 {
     st[5] = 0x9b05688c
     st[6] = 0x1f83d9ab
     st[7] = 0x5be0cd19
-    // Tam bloklar doğrudan girdiden işlenir (`m + i`: `*u8` aritmetiği, bayt adımı).
+    // Full blocks are processed straight from the input (`m + i`: `*u8` arithmetic, byte steps).
     let i: u64 = 0
     while i + 64 <= n {
-        blok(m + i, st)
+        block(m + i, st)
         i = i + 64
     }
-    // §5.1.1 doldurma: kalan r bayt, 0x80, sıfırlar, son 8 baytta büyük sonlu bit uzunluğu.
-    let son: [u8; 128]
+    // §5.1.1 padding: the remaining r bytes, 0x80, zeros, the big-endian bit length in the last 8 bytes.
+    let tail: [u8; 128]
     let r: u64 = n - i
     let k: u64 = 0
     while k < r {
-        son[k] = m[i + k]
+        tail[k] = m[i + k]
         k = k + 1
     }
-    son[r] = 0x80
+    tail[r] = 0x80
     let top: u64 = 64
     if r >= 56 {
         top = 128
     }
     let bit: u64 = n * 8
     for q in 0..8 {
-        son[top - 1 - q] = (bit >> (8 * q)) as u8
+        tail[top - 1 - q] = (bit >> (8 * q)) as u8
     }
-    let sp: *u8 = &son
-    blok(sp, st)
+    let sp: *u8 = &tail
+    block(sp, st)
     if top == 128 {
-        blok(sp + 64, st)
+        block(sp + 64, st)
     }
     return 0
 }

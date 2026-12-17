@@ -1,7 +1,7 @@
 @sys
 use digest
 
-// Giriş dosyasının `main`'i `uncle test`'te derlemeye girmez (testin kendi `main`'i var).
+// The entry file's `main` is not compiled by `uncle test` (the test has its own `main`).
 fn main() -> u64 {
-    return kare(3)
+    return square(3)
 }

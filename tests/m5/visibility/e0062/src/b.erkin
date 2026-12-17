@@ -1,4 +1,4 @@
-// giriş dosyası değil
+// not the entry file
 fn main() {
     return 1
 }

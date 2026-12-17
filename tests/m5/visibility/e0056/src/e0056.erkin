@@ -1,7 +1,7 @@
 @metal
-use yok
+use missing
 
-// `yok` adlı dosya yok: E0056, `use` adının konumu 2:5.
+// There is no file named `missing`: E0056, at the `use` name's position 2:5.
 fn main() {
     return 0
 }

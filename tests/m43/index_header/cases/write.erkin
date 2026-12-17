@@ -1,8 +1,8 @@
 @sys
 
-// Ters yön: alanlar yazılır, tampondaki baytlar elle hesaplanmış ofsetlerden okunur.
-// Yerleşim index_header.erkin'deki gibi: tur@0, baslik@4 (magic@4, version@8, count@12),
-// ozet@16, imza@24.
+// The reverse direction: fields are written, the buffer's bytes are read at hand-computed offsets.
+// Layout as in index_header.erkin: kind@0, header@4 (magic@4, version@8, count@12),
+// digest@16, sig@24.
 
 struct IndexHeader {
     magic: u32,
@@ -10,31 +10,31 @@ struct IndexHeader {
     count: u32
 }
 
-struct Dosya {
-    tur: u8
-    baslik: IndexHeader
-    ozet: [u8; 5]
-    imza: u64
+struct Record {
+    kind: u8
+    header: IndexHeader
+    digest: [u8; 5]
+    sig: u64
 }
 
 fn main() -> u64 {
-    let b: Dosya
-    b.tur = 0x5A
-    b.baslik.magic = 0x43524944
-    b.baslik.version = 2
-    b.baslik.count = 0x01020304
-    b.ozet[4] = 0x77
-    b.imza = 0x1122334455667788
+    let b: Record
+    b.kind = 0x5A
+    b.header.magic = 0x43524944
+    b.header.version = 2
+    b.header.count = 0x01020304
+    b.digest[4] = 0x77
+    b.sig = 0x1122334455667788
     let a: word = &b as word
     if load8(a + 0) != 0x5A { return 1 }
-    if load8(a + 1) != 0 { return 2 }            // dolgu yazılmadı, yerel sıfırlı
-    if load8(a + 4) != 0x44 { return 3 }         // "D": magic'in düşük baytı
+    if load8(a + 1) != 0 { return 2 }            // padding not written, the local is zeroed
+    if load8(a + 4) != 0x44 { return 3 }         // "D": the low byte of magic
     if load8(a + 7) != 0x43 { return 4 }         // "C"
     if load32(a + 8) != 2 { return 5 }
-    if load8(a + 12) != 0x04 { return 6 }        // count küçük sonlu: 04 03 02 01
+    if load8(a + 12) != 0x04 { return 6 }        // count is little-endian: 04 03 02 01
     if load8(a + 15) != 0x01 { return 7 }
-    if load8(a + 20) != 0x77 { return 8 }        // ozet[4] = 16 + 4
-    if load8(a + 21) != 0 { return 9 }           // ozet sonrası dolgu
+    if load8(a + 20) != 0x77 { return 8 }        // digest[4] = 16 + 4
+    if load8(a + 21) != 0 { return 9 }           // padding after digest
     if load64(a + 24) != 0x1122334455667788 { return 10 }
     if load8(a + 24) != 0x88 { return 11 }
     return 0

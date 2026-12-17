@@ -1,7 +1,7 @@
 @metal
 
-// Her tamsayı türünde alan. T: a u8@0, b i8@1, c u16@2, d i16@4, e u32@8, f i32@12,
-// g u64@16, h i64@24; boyut 32. Varsayılan giriş: hepsini yazar, okur; 0 ya da düşen denetim.
+// A field of every integer type. T: a u8@0, b i8@1, c u16@2, d i16@4, e u32@8, f i32@12,
+// g u64@16, h i64@24; size 32. The default entry: writes and reads them all; 0 or the failed check.
 struct T { a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64 }
 
 fn main() {

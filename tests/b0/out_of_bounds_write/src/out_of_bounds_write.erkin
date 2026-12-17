@@ -1,14 +1,14 @@
 @sys
 
-// Bilerek hatalı (B0): 16 baytlık tamponun 1 GiB ötesine yazar.
-// vm: E0067 (`yaz` fonksiyonunda, 8. satır); makine kodu: SIGSEGV (139).
-static tampon[16]
+// Deliberately broken (B0): writes 1 GiB past a 16-byte buffer.
+// vm: E0067 (in function `write`, line 8); machine code: SIGSEGV (139).
+static buffer[16]
 
-fn yaz(p, v) {
+fn write(p, v) {
     store64(p, v)
     return 0
 }
 
 fn main() {
-    return yaz(tampon + 0x40000000, 7)
+    return write(buffer + 0x40000000, 7)
 }

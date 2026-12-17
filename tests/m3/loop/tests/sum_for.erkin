@@ -3,9 +3,9 @@
 @metal
 
 fn main() {
-    let toplam = 0
+    let total = 0
     for i in 0..10 {
-        toplam = toplam + i
+        total = total + i
     }
-    return toplam
+    return total
 }

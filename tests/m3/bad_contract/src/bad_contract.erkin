@@ -1,6 +1,6 @@
 @metal
 
-// Sınav, her kötü kontratı sırayla config'e koyup bu dosyadaki kelimeyi değiştirir.
+// The test puts each bad contract into the config in turn and changes the keyword in this file.
 fn main() {
     return 0
 }

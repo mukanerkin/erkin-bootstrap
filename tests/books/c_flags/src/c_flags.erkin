@@ -1,43 +1,46 @@
-// c_flags — C kitabı Kısım 4 mini-projesi `bayraklar.c`'nin Erkin sürümü.
-// Bir cihazın durum bayraklarını tek baytta bit maskeleriyle yönetir: kur, temizle, çevir, sorgula.
+// c_flags — an Erkin port of `bayraklar.c`, the Part 4 mini-project of the C book.
+// Manages a device's status flags in a single byte with bit masks: set, clear, toggle, query.
 //
-// Uyarlama: C `enum` sabitleri Erkin'de değer döndüren küçük fonksiyonlardır (sabit bildirimi
-// yok). `uint8_t` → `u8`. `printf("0x%02X")` için iki haneli büyük harf onaltılık yazıcı burada
-// yazıldı (`lib/text`'teki `u64_to_base` küçük harf ve dolgusuz).
+// The printed labels (`guc=`, `bagli=`, `hata=`, `mesgul=`) are reference output from the
+// (Turkish) book; they are kept verbatim.
+//
+// Adaptation: C `enum` constants are small functions returning a value in Erkin (there is no
+// constant declaration here). `uint8_t` → `u8`. A two-digit upper-case hex writer for
+// `printf("0x%02X")` is written here (`u64_to_base` in `lib/text` is lower case and unpadded).
 @sys
 use io
 
-fn DURUM_GUC() -> u8 {
+fn STATUS_POWER() -> u8 {
     return 1
 }
-fn DURUM_BAGLI() -> u8 {
+fn STATUS_CONNECTED() -> u8 {
     return 2
 }
-fn DURUM_HATA() -> u8 {
+fn STATUS_ERROR() -> u8 {
     return 4
 }
-fn DURUM_MESGUL() -> u8 {
+fn STATUS_BUSY() -> u8 {
     return 8
 }
 
-fn kur(b: *u8, bayrak: u8) -> u64 {
-    b[0] = b[0] | bayrak
+fn set_flag(b: *u8, flag: u8) -> u64 {
+    b[0] = b[0] | flag
     return 0
 }
-fn temizle(b: *u8, bayrak: u8) -> u64 {
-    b[0] = b[0] & ~bayrak
+fn clear_flag(b: *u8, flag: u8) -> u64 {
+    b[0] = b[0] & ~flag
     return 0
 }
-fn cevir(b: *u8, bayrak: u8) -> u64 {
-    b[0] = b[0] ^ bayrak
+fn toggle_flag(b: *u8, flag: u8) -> u64 {
+    b[0] = b[0] ^ flag
     return 0
 }
-fn acik_mi(b: u8, bayrak: u8) -> u64 {
-    return (b & bayrak) != 0
+fn is_set(b: u8, flag: u8) -> u64 {
+    return (b & flag) != 0
 }
 
 // 0..15 → '0'..'9', 'A'..'F'.
-fn hex_hane(v: u8) -> u8 {
+fn hex_digit(v: u8) -> u8 {
     if v < 10 {
         return 48 + v
     }
@@ -45,39 +48,39 @@ fn hex_hane(v: u8) -> u8 {
 }
 
 // `printf("0x%02X", b)`.
-fn hex2_yaz(b: u8) -> u64 {
+fn write_hex2(b: u8) -> u64 {
     let buf: [u8; 5]
     buf[0] = 48
     buf[1] = 120
-    buf[2] = hex_hane(b >> 4)
-    buf[3] = hex_hane(b & 15)
+    buf[2] = hex_digit(b >> 4)
+    buf[3] = hex_digit(b & 15)
     return print_n(&buf, 4)
 }
 
-fn yazdir(b: u8) -> u64 {
-    hex2_yaz(b)
+fn print_status(b: u8) -> u64 {
+    write_hex2(b)
     print(" | guc=")
-    print_u64(acik_mi(b, DURUM_GUC()))
+    print_u64(is_set(b, STATUS_POWER()))
     print(" bagli=")
-    print_u64(acik_mi(b, DURUM_BAGLI()))
+    print_u64(is_set(b, STATUS_CONNECTED()))
     print(" hata=")
-    print_u64(acik_mi(b, DURUM_HATA()))
+    print_u64(is_set(b, STATUS_ERROR()))
     print(" mesgul=")
-    print_u64(acik_mi(b, DURUM_MESGUL()))
+    print_u64(is_set(b, STATUS_BUSY()))
     newline()
     return 0
 }
 
 fn main() -> u64 {
-    let durum: u8 = 0
-    yazdir(durum)
-    kur(&durum, DURUM_GUC())
-    kur(&durum, DURUM_BAGLI())
-    yazdir(durum)
-    kur(&durum, DURUM_MESGUL())
-    temizle(&durum, DURUM_BAGLI())
-    yazdir(durum)
-    cevir(&durum, DURUM_HATA())
-    yazdir(durum)
+    let status: u8 = 0
+    print_status(status)
+    set_flag(&status, STATUS_POWER())
+    set_flag(&status, STATUS_CONNECTED())
+    print_status(status)
+    set_flag(&status, STATUS_BUSY())
+    clear_flag(&status, STATUS_CONNECTED())
+    print_status(status)
+    toggle_flag(&status, STATUS_ERROR())
+    print_status(status)
     return 0
 }

@@ -1,15 +1,15 @@
 @sys
 use point
 
-// `@sys` dosyası: her parametre ve dönüş türlü. `Nokta` `nokta` dosyasının `pub struct`'ı.
+// A `@sys` file: every parameter and return is typed. `Point` is the `pub struct` of the `point` file.
 
-static sayac: u64 = 7
+static counter: u64 = 7
 
-fn yardimci(x: u64) -> u64 {
+fn helper(x: u64) -> u64 {
     return x * 2
 }
 
-// yardimci(7) + 3 + 4 = 21
-pub fn hesap_deger(p: *Nokta) -> u64 {
-    return yardimci(sayac) + p.x + p.y
+// helper(7) + 3 + 4 = 21
+pub fn calc_value(p: *Point) -> u64 {
+    return helper(counter) + p.x + p.y
 }

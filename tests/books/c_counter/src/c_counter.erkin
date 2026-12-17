@@ -1,60 +1,63 @@
-// c_counter — C kitabı Kısım 5 mini-projesi `sayac.c`'nin Erkin sürümü (`wc` kardeşi).
-// Standart girdiden satır, kelime ve karakter (bayt) sayar.
+// c_counter — an Erkin port of `sayac.c`, the Part 5 mini-project of the C book (a `wc` sibling).
+// Counts lines, words and characters (bytes) on standard input.
 //
-// Uyarlama: C `fgets(satir, 256, stdin)` ile okur; bu, 255 baytı aşan satırı birden çok parçaya
-// böler (her parça ayrı satır sayılır) ve `satiri_isle` parçayı NUL'a kadar işler. Davranışı
-// aynen korumak için `lib/io`'daki `line_next` (uzun satırın kalanını atlar) yerine burada
-// `fgets` gibi davranan bir parça okuyucu (`Girdi`, `parca_oku`) yazıldı. `isspace` (C yerel
-// ayarı) elle: boşluk, \t \n \v \f \r. `long` → `u64`.
+// The printed labels (`line=`, `words=`, `chars=`) are reference output from the (Turkish)
+// book; they are kept verbatim.
+//
+// Adaptation: C reads with `fgets(line, 256, stdin)`; this splits a line longer than 255 bytes
+// into several chunks (each chunk counts as a separate line) and `process_line` handles the chunk
+// up to the NUL. To keep that behaviour exactly, a chunk reader that behaves like `fgets` (`Input`,
+// `read_chunk`) is written here instead of `line_next` from `lib/io` (which skips the rest of a
+// long line). `isspace` (C locale) by hand: space, \t \n \v \f \r. `long` → `u64`.
 @sys
 use io
 
-// `fgets` arabelleği (C'deki `char satir[256]`) ve stdin arabelleği.
-const SATIR_BOYUTU = 256
-const ARABELLEK = 4096
+// The `fgets` buffer (`char line[256]` in C) and the stdin buffer.
+const LINE_SIZE = 256
+const BUFFER_SIZE = 4096
 
-struct Sayim {
-    satir: u64,
-    kelime: u64,
-    karakter: u64
+struct Counts {
+    line: u64,
+    words: u64,
+    chars: u64
 }
 
-// stdin'i ARABELLEK baytlık arabellekle okuyan durum.
-struct Girdi {
-    bas: u64,
-    son: u64,
-    bitti: u64,
-    buf: [u8; ARABELLEK]
+// State that reads stdin through a BUFFER_SIZE-byte buffer.
+struct Input {
+    start: u64,
+    end: u64,
+    done: u64,
+    buf: [u8; BUFFER_SIZE]
 }
 
-// Arabellek boşsa doldurur; okunacak bayt kaldıysa 1, dosya sonuysa 0.
-fn doldur(g: *Girdi) -> u64 {
-    if g.bas < g.son {
+// Refills the buffer if empty; 1 if bytes are left to read, 0 at end of file.
+fn refill(g: *Input) -> u64 {
+    if g.start < g.end {
         return 1
     }
-    if g.bitti {
+    if g.done {
         return 0
     }
-    let n: i64 = syscall(0, 0, &g.buf, ARABELLEK)
+    let n: i64 = syscall(0, 0, &g.buf, BUFFER_SIZE)
     if n <= 0 {
-        g.bitti = 1
+        g.done = 1
         return 0
     }
-    g.bas = 0
-    g.son = n as u64
+    g.start = 0
+    g.end = n as u64
     return 1
 }
 
-// `fgets(out, boyut, stdin)`: en çok `boyut - 1` bayt, `\n` dahil olmak üzere okur, NUL ekler.
-// Hiç bayt okunmadan dosya sonu gelirse 0 (C'de NULL), yoksa 1.
-fn parca_oku(g: *Girdi, out: *u8, boyut: u64) -> u64 {
+// `fgets(out, size, stdin)`: reads at most `size - 1` bytes, `\n` included, and appends a NUL.
+// 0 if end of file comes before any byte is read (NULL in C), otherwise 1.
+fn read_chunk(g: *Input, out: *u8, size: u64) -> u64 {
     let i: u64 = 0
-    while i + 1 < boyut {
-        if doldur(g) == 0 {
+    while i + 1 < size {
+        if refill(g) == 0 {
             break
         }
-        let c: u8 = g.buf[g.bas]
-        g.bas = g.bas + 1
+        let c: u8 = g.buf[g.start]
+        g.start = g.start + 1
         out[i] = c
         i = i + 1
         if c == '\n' {
@@ -65,23 +68,23 @@ fn parca_oku(g: *Girdi, out: *u8, boyut: u64) -> u64 {
     return i > 0
 }
 
-fn bosluk_mu(c: u8) -> u64 {
-    // \t \n \v \f \r = 9..13; `\v`, `\f`, `\r` kaçışı yok, üst sınır sayıyla.
+fn is_space(c: u8) -> u64 {
+    // \t \n \v \f \r = 9..13; there are no `\v`, `\f`, `\r` escapes, so the upper bound is a number.
     return c == ' ' || (c >= '\t' && c <= 13)
 }
 
-// Bir satırı (parçayı) işleyip sayımları günceller.
-fn satiri_isle(satir: *u8, s: *Sayim) -> u64 {
-    s.satir = s.satir + 1
-    let kelime_icinde: u64 = 0
+// Processes a line (chunk) and updates the counts.
+fn process_line(line: *u8, s: *Counts) -> u64 {
+    s.line = s.line + 1
+    let in_word: u64 = 0
     let i: u64 = 0
-    while satir[i] != 0 {
-        s.karakter = s.karakter + 1
-        if bosluk_mu(satir[i]) {
-            kelime_icinde = 0
-        } else if kelime_icinde == 0 {
-            kelime_icinde = 1
-            s.kelime = s.kelime + 1
+    while line[i] != 0 {
+        s.chars = s.chars + 1
+        if is_space(line[i]) {
+            in_word = 0
+        } else if in_word == 0 {
+            in_word = 1
+            s.words = s.words + 1
         }
         i = i + 1
     }
@@ -89,18 +92,18 @@ fn satiri_isle(satir: *u8, s: *Sayim) -> u64 {
 }
 
 fn main() -> u64 {
-    let satir: [u8; SATIR_BOYUTU]
-    let s: Sayim
-    let g: Girdi
-    while parca_oku(&g, &satir, SATIR_BOYUTU) {
-        satiri_isle(&satir, &s)
+    let line: [u8; LINE_SIZE]
+    let s: Counts
+    let g: Input
+    while read_chunk(&g, &line, LINE_SIZE) {
+        process_line(&line, &s)
     }
     print("satir=")
-    print_u64(s.satir)
+    print_u64(s.line)
     print(" kelime=")
-    print_u64(s.kelime)
+    print_u64(s.words)
     print(" karakter=")
-    print_u64(s.karakter)
+    print_u64(s.chars)
     newline()
     return 0
 }

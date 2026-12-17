@@ -1,6 +1,6 @@
 @metal
 
-// @metal'de word → *T örtüktür (tamsayı ↔ işaretçi `as` gerekmez).
+// In @metal, word → *T is implicit (integer ↔ pointer needs no `as`).
 fn main() {
     let t[16]
     store32(t + 4, 0xCAFEBABE)

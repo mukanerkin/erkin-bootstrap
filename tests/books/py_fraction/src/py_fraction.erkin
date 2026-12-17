@@ -1,12 +1,14 @@
-// py_fraction — Python kitabı Kısım 3 mini-projesi: `dene.py`'nin Erkin sürümü. Kesir tipi `kesir`
-// modülünde (bkz. oradaki uyarlama notu).
+// py_fraction — the Part 3 mini-project of the Python book: an Erkin port of `dene.py`. The fraction
+// type lives in the `fraction` module (see the adaptation note there).
 //
-// Uyarlama: `print("etiket:", x)` etiketten sonra bir boşluk koyar; burada etiket dizesi o
-// boşlukla yazılır. `True`/`False` elle. Python listesinin repr'i `[a, b]` elle.
+// The printed labels are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation: `print("label:", x)` puts a space after the label; here the label string is written
+// with that space. `True`/`False` by hand. The repr of a Python list, `[a, b]`, by hand.
 @sys
 use io, fraction
 
-fn bool_yaz(b: u64) -> u64 {
+fn print_bool(b: u64) -> u64 {
     if b {
         return print("True")
     }
@@ -14,59 +16,59 @@ fn bool_yaz(b: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    let yarim: Kesir
-    kesir_yap(&yarim, 1, 2)
-    let ucte_bir: Kesir
-    kesir_yap(&ucte_bir, 1, 3)
-    let s: Kesir
+    let half: Fraction
+    fraction_make(&half, 1, 2)
+    let third: Fraction
+    fraction_make(&third, 1, 3)
+    let s: Fraction
 
     print("yarım       : ")
-    kesir_yaz(&yarim)
+    fraction_print(&half)
     newline()
 
     print("1/2 + 1/3   : ")
-    kesir_topla(&yarim, &ucte_bir, &s)
-    kesir_yaz(&s)
+    fraction_add(&half, &third, &s)
+    fraction_print(&s)
     newline()
 
     print("1/2 * 1/3   : ")
-    kesir_carp(&yarim, &ucte_bir, &s)
-    kesir_yaz(&s)
+    fraction_mul(&half, &third, &s)
+    fraction_print(&s)
     newline()
 
-    // otomatik sadeleşme
-    let a: Kesir
-    let b: Kesir
-    kesir_yap(&a, 2, 4)
-    kesir_yap(&b, 1, 2)
+    // automatic reduction
+    let a: Fraction
+    let b: Fraction
+    fraction_make(&a, 2, 4)
+    fraction_make(&b, 1, 2)
     print("2/4 == 1/2  : ")
-    bool_yaz(kesir_esit(&a, &b))
+    print_bool(fraction_eq(&a, &b))
     newline()
 
     print("1/3 < 1/2   : ")
-    bool_yaz(kesir_kucuk(&ucte_bir, &yarim))
+    print_bool(fraction_lt(&third, &half))
     newline()
 
     print("float(1/2)  : ")
-    kesir_float_yaz(&yarim)
+    fraction_print_float(&half)
     newline()
 
     print("repr        : ")
-    kesir_repr_yaz(&yarim)
+    fraction_print_repr(&half)
     newline()
 
-    // eşitler tekilleşir (küme), float'a göre sıralanır
-    let k: [Kesir; 3]
-    kesir_yap(&k[0], 1, 2)
-    kesir_yap(&k[1], 2, 4)
-    kesir_yap(&k[2], 1, 3)
-    let m: u64 = kesir_tekil_sirala(&k, 3)
+    // equal values collapse (a set), sorted by float value
+    let k: [Fraction; 3]
+    fraction_make(&k[0], 1, 2)
+    fraction_make(&k[1], 2, 4)
+    fraction_make(&k[2], 1, 3)
+    let m: u64 = fraction_dedup_sort(&k, 3)
     print("küme        : [")
     for i in 0..m {
         if i > 0 {
             print(", ")
         }
-        kesir_repr_yaz(&k[i])
+        fraction_print_repr(&k[i])
     }
     print("]\n")
     return 0

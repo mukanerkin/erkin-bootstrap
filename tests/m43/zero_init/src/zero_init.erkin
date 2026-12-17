@@ -1,6 +1,6 @@
 @metal
 
-// Değersiz skaler `let` 0 ile başlar. Varsayılan giriş.
+// A scalar `let` without a value starts at 0. The default entry.
 fn main() {
     let x: u32
     let y: i8

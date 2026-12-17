@@ -1,4 +1,4 @@
-// b dosyası
-pub fn ayni() {
+// file b
+pub fn same() {
     return 2
 }

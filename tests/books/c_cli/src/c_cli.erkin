@@ -1,10 +1,12 @@
-// c_cli — C kitabı Kısım 0 mini-projesi `selamla.c`'nin Erkin sürümü.
-// Komut satırındaki her argümanı selamlar; argüman yoksa kullanım yazar ve 1 ile çıkar.
+// c_cli — an Erkin port of `selamla.c`, the Part 0 mini-project of the C book.
+// Greets every command-line argument; with no arguments prints the usage and exits with 1.
 //
-// Uyarlama: C kullanım satırında `argv[0]`'ı basar; uncle'da `argv(0)` derlenen ikilinin
-// `cache/` yoludur (vm'de de), bu yüzden program adı sabit `c_cli` yazılır. Argümanlar `args`
-// modülünden değil doğrudan `argv`'den okunur: C `ad:değer` biçimini ayırt etmez, her argümanı
-// selamlar.
+// The printed texts are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation: C prints `argv[0]` in the usage line; in uncle `argv(0)` is the `cache/` path of the
+// compiled binary (on the vm too), so the program name is written as the fixed `c_cli`. Arguments
+// are read straight from `argv`, not from the `args` module: C does not tell `name:value` apart,
+// it greets every argument.
 @sys
 use io
 

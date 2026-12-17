@@ -1,14 +1,14 @@
 @metal
 
-// i64 işaretli karşılaştırma (64 bitte de `slt`/`sle`). Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// i64 signed comparison (`slt`/`sle` at 64 bits too). Returns: 0 = all correct; n = check n failed.
 fn main() {
     let a: i64 = -1
     let b: i64 = 1
-    let r1 = a < b             // −1 < 1 → 1 (işaretsiz olsa 0)
+    let r1 = a < b             // −1 < 1 → 1 (0 if unsigned)
     if r1 != 1 { return 1 }
     let r2 = a <= b            // → 1
     if r2 != 1 { return 2 }
-    let r3 = a > b             // → 0 (işaretsiz olsa 1)
+    let r3 = a > b             // → 0 (1 if unsigned)
     if r3 != 0 { return 3 }
     let r4 = a >= b            // → 0
     if r4 != 0 { return 4 }
@@ -20,15 +20,15 @@ fn main() {
     if r7 != 1 { return 7 }
     let r8 = a < a             // → 0
     if r8 != 0 { return 8 }
-    let alt: i64 = -9223372036854775807
-    let ust: i64 = 9223372036854775807
-    let r9 = alt < ust         // −(2^63 − 1) < 2^63 − 1 → 1
+    let lo: i64 = -9223372036854775807
+    let hi: i64 = 9223372036854775807
+    let r9 = lo < hi         // −(2^63 − 1) < 2^63 − 1 → 1
     if r9 != 1 { return 9 }
-    let r10 = ust >= alt       // → 1
+    let r10 = hi >= lo       // → 1
     if r10 != 1 { return 10 }
-    let r11 = alt > ust        // → 0
+    let r11 = lo > hi        // → 0
     if r11 != 0 { return 11 }
-    let r12 = a < 0            // literal i64 olur: → 1
+    let r12 = a < 0            // the literal becomes i64: → 1
     if r12 != 1 { return 12 }
     return 0
 }

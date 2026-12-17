@@ -1,12 +1,12 @@
 @sys
 
-// Bilerek hatalı (B0): dipsiz özyineleme, yığın taşar.
-// vm: E0069 (`derin` fonksiyonunda, 7. satır); makine kodu: SIGSEGV (139).
+// Deliberately broken (B0): bottomless recursion, the stack overflows.
+// vm: E0069 (in function `deep`, line 7); machine code: SIGSEGV (139).
 
-fn derin(n) {
-    return derin(n + 1) + 1
+fn deep(n) {
+    return deep(n + 1) + 1
 }
 
 fn main() {
-    return derin(0)
+    return deep(0)
 }

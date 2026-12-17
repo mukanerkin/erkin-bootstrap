@@ -1,11 +1,11 @@
 @metal
 
-// Projedeki while, kurulumdakini genişletir: her turda sayac artar.
+// The project's while extends the installed one: counter grows on every iteration.
 fn main() {
-    let sayac = 0
+    let counter = 0
     let n = 5
     while n != 0 {
         n = n - 1
     }
-    return sayac
+    return counter
 }

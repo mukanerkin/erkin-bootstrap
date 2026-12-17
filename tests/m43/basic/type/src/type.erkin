@@ -1,6 +1,6 @@
 @metal
 
-// Sınamalar bu dosyanın yerine kendi kaynaklarını yazar.
+// The tests write their own sources in place of this file.
 struct S {
     a: u8,
     b: u32

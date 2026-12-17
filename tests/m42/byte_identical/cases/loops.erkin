@@ -1,7 +1,7 @@
 @metal
 
-// Türsüz `while`/`for` döngüleri ve çağrı: `[while, for]` ile `[types, while, for]` aynı ikiliyi vermeli.
-fn ikiye(n) {
+// Untyped `while`/`for` loops and a call: `[while, for]` and `[types, while, for]` must give the same binary.
+fn double(n) {
     return n + n
 }
 
@@ -12,7 +12,7 @@ fn main() {
     }
     let j = 0
     while j < 5 {
-        s = s + ikiye(j)                       // 2 · (0 + 1 + 2 + 3 + 4) = 20
+        s = s + double(j)                       // 2 · (0 + 1 + 2 + 3 + 4) = 20
         j = j + 1
     }
     return s                                   // 45 + 20 = 65

@@ -1,31 +1,35 @@
-// go_inventory — Go kitabı Kısım 2 mini-projesi `envanter` (`main.go`) Erkin sürümü.
-// Ürün ekler/çıkarır, ada göre sıralı, hizalı bir stok raporu basar. Fiyatlar kuruş tamsayısı.
+// go_inventory — an Erkin port of `envanter` (`main.go`), the Part 2 mini-project of the Go book.
+// Adds/removes products and prints an aligned stock report sorted by name. Prices are integer
+// kuruş (1/100 of a lira).
 //
-// Uyarlama:
-// - `map[string]*Urun` → sabit kapasiteli `[Urun; 16]` dizisi + doğrusal arama; silme kalanları
-//   kaydırır. Rapor sırası `sort.Strings` gibi bayt sırasıdır (`str_cmp`).
-// - Yöntemler (`e.Ekle(...)`) → `env_` önekli fonksiyonlar; `error` dönüşü → hata mesajını
-//   yazan ve 1 dönen fonksiyon (`fmt.Errorf` + `fmt.Println("hata:", err)` birleşik).
-// - `%-12s`: Go genişliği **rune** sayısıyla hesaplar ("Monitör" 7 rune, 8 bayt). `lib/io`
-//   `print_padded` bayt sayar; burada rune sayan `print_rune_padded` yazıldı.
-// - `%6.2f`/`%8.2f`/`%.2f` (float64(kuruş)/100): kuruş tamsayısından `fixed_to_dec(v, 2)` ile
-//   aynı metin çıkar (değerler küçük, float64 yuvarlaması fark yaratmaz).
+// The printed texts and the product names are reference output from the (Turkish) book; they are
+// kept verbatim.
+//
+// Adaptation:
+// - `map[string]*Product` (the book's product type) → a fixed-capacity `[Product; 16]` array + linear
+//   search; removal shifts the rest. The report order is byte order, like `sort.Strings` (`str_cmp`).
+// - Methods (`e.Ekle(...)`) → functions prefixed `env_`; an `error` return → a function that
+//   prints the error message and returns 1 (`fmt.Errorf` + `fmt.Println("hata:", err)` combined).
+// - `%-12s`: Go computes the width in **runes** ("Monitör" is 7 runes, 8 bytes). `print_padded` in
+//   `lib/io` counts bytes; the rune-counting `print_rune_padded` is written here.
+// - `%6.2f`/`%8.2f`/`%.2f` (float64(kurus)/100): `fixed_to_dec(v, 2)` on the integer kuruş amount
+//   gives the same text (the values are small; float64 rounding makes no difference).
 @sys
 use io, text
 
-struct Urun {
-    ad: *u8,
-    fiyat: i64,
-    adet: i64
+struct Product {
+    name: *u8,
+    price: i64,
+    qty: i64
 }
 
-struct Envanter {
+struct Inventory {
     n: u64,
-    urunler: [Urun; 16]
+    items: [Product; 16]
 }
 
-// UTF-8 dizenin rune sayısı (devam baytları 10xxxxxx sayılmaz).
-fn rune_sayisi(s: *u8) -> u64 {
+// The rune count of a UTF-8 string (continuation bytes 10xxxxxx are not counted).
+fn rune_count(s: *u8) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while s[i] != 0 {
@@ -37,163 +41,163 @@ fn rune_sayisi(s: *u8) -> u64 {
     return n
 }
 
-// `print_padded` gibi, ama genişlik rune sayısıyla.
+// Like `print_padded`, but the width is in runes.
 fn print_rune_padded(s: *u8, width: u64, right: u64) -> u64 {
-    let r: u64 = rune_sayisi(s)
-    let dolgu: u64 = 0
+    let r: u64 = rune_count(s)
+    let pad: u64 = 0
     if r < width {
-        dolgu = width - r
+        pad = width - r
     }
     if right {
-        for i in 0..dolgu {
+        for i in 0..pad {
             print(" ")
         }
     }
     print(s)
     if right == 0 {
-        for i in 0..dolgu {
+        for i in 0..pad {
             print(" ")
         }
     }
     return 0
 }
 
-// `%W.2f` (kuruş / 100), sağa yaslı; W = 0 dolgusuz.
-fn tl_yaz(kurus: i64, genislik: u64) -> u64 {
+// `%W.2f` (kuruş / 100), right-aligned; W = 0 means no padding.
+fn write_lira(kurus_amount: i64, width: u64) -> u64 {
     let buf: [u8; 32]
-    fixed_to_dec(kurus, 2, &buf)
-    return print_padded(&buf, genislik, 1)
+    fixed_to_dec(kurus_amount, 2, &buf)
+    return print_padded(&buf, width, 1)
 }
 
-fn deger(u: *Urun) -> i64 {
-    return u.fiyat * u.adet
+fn value(u: *Product) -> i64 {
+    return u.price * u.qty
 }
 
-// Urun.String(): "%-12s %3d adet x %6.2f TL = %8.2f TL"
-fn urun_yaz(u: *Urun) -> u64 {
-    print_rune_padded(u.ad, 12, 0)
+// Product.String() in the book: "%-12s %3d adet x %6.2f TL = %8.2f TL"
+fn print_product(u: *Product) -> u64 {
+    print_rune_padded(u.name, 12, 0)
     print(" ")
     let buf: [u8; 24]
-    i64_to_dec(u.adet, &buf)
+    i64_to_dec(u.qty, &buf)
     print_padded(&buf, 3, 1)
     print(" adet x ")
-    tl_yaz(u.fiyat, 6)
+    write_lira(u.price, 6)
     print(" TL = ")
-    tl_yaz(deger(u), 8)
+    write_lira(value(u), 8)
     print(" TL\n")
     return 0
 }
 
-fn bul(e: *Envanter, ad: *u8) -> i64 {
+fn find(e: *Inventory, name: *u8) -> i64 {
     for i in 0..e.n {
-        if str_eq(e.urunler[i].ad, ad) {
+        if str_eq(e.items[i].name, name) {
             return i as i64
         }
     }
     return -1
 }
 
-fn env_ekle(e: *Envanter, ad: *u8, fiyat: i64, adet: i64) -> u64 {
-    let k: i64 = bul(e, ad)
+fn env_add(e: *Inventory, name: *u8, price: i64, qty: i64) -> u64 {
+    let k: i64 = find(e, name)
     if k >= 0 {
-        e.urunler[k].adet = e.urunler[k].adet + adet
+        e.items[k].qty = e.items[k].qty + qty
         return 0
     }
-    let u: *Urun = &e.urunler[e.n]
-    u.ad = ad
-    u.fiyat = fiyat
-    u.adet = adet
+    let u: *Product = &e.items[e.n]
+    u.name = name
+    u.price = price
+    u.qty = qty
     e.n = e.n + 1
     return 0
 }
 
-fn sil(e: *Envanter, k: u64) -> u64 {
+fn remove_at(e: *Inventory, k: u64) -> u64 {
     let i: u64 = k
     while i + 1 < e.n {
-        e.urunler[i].ad = e.urunler[i + 1].ad
-        e.urunler[i].fiyat = e.urunler[i + 1].fiyat
-        e.urunler[i].adet = e.urunler[i + 1].adet
+        e.items[i].name = e.items[i + 1].name
+        e.items[i].price = e.items[i + 1].price
+        e.items[i].qty = e.items[i + 1].qty
         i = i + 1
     }
     e.n = e.n - 1
     return 0
 }
 
-// Hata varsa "hata: …" yazar ve 1 döner.
-fn env_cikar(e: *Envanter, ad: *u8, adet: i64) -> u64 {
-    let k: i64 = bul(e, ad)
+// On an error prints "hata: …" and returns 1.
+fn env_remove(e: *Inventory, name: *u8, qty: i64) -> u64 {
+    let k: i64 = find(e, name)
     if k < 0 {
         print("hata: ürün yok: ")
-        print(ad)
+        print(name)
         newline()
         return 1
     }
-    let u: *Urun = &e.urunler[k]
-    if adet > u.adet {
+    let u: *Product = &e.items[k]
+    if qty > u.qty {
         print("hata: ")
-        print(ad)
+        print(name)
         print(" için yetersiz stok: var ")
-        print_i64(u.adet)
+        print_i64(u.qty)
         print(", istenen ")
-        print_i64(adet)
+        print_i64(qty)
         newline()
         return 1
     }
-    u.adet = u.adet - adet
-    if u.adet == 0 {
-        sil(e, k as u64)
+    u.qty = u.qty - qty
+    if u.qty == 0 {
+        remove_at(e, k as u64)
     }
     return 0
 }
 
-fn toplam_deger(e: *Envanter) -> i64 {
-    let toplam: i64 = 0
+fn total_value(e: *Inventory) -> i64 {
+    let total: i64 = 0
     for i in 0..e.n {
-        toplam = toplam + deger(&e.urunler[i])
+        total = total + value(&e.items[i])
     }
-    return toplam
+    return total
 }
 
-// Rapor: ürünleri ada göre sıralı yazdırır (sıralama indekslerle, envanter değişmez).
-fn env_rapor(e: *Envanter) -> u64 {
-    let sira: [u64; 16]
+// Report: prints the products sorted by name (sorting by index; the inventory is unchanged).
+fn env_report(e: *Inventory) -> u64 {
+    let order: [u64; 16]
     for i in 0..e.n {
-        sira[i] = i
+        order[i] = i
     }
     for i in 1..e.n {
-        let x: u64 = sira[i]
+        let x: u64 = order[i]
         let j: u64 = i
-        while j > 0 && str_cmp(e.urunler[sira[j - 1]].ad, e.urunler[x].ad) > 0 {
-            sira[j] = sira[j - 1]
+        while j > 0 && str_cmp(e.items[order[j - 1]].name, e.items[x].name) > 0 {
+            order[j] = order[j - 1]
             j = j - 1
         }
-        sira[j] = x
+        order[j] = x
     }
     print("=== ENVANTER ===\n")
     for i in 0..e.n {
-        urun_yaz(&e.urunler[sira[i]])
+        print_product(&e.items[order[i]])
     }
     print("Toplam değer: ")
-    tl_yaz(toplam_deger(e), 0)
+    write_lira(total_value(e), 0)
     print(" TL\n")
     return 0
 }
 
 fn main() -> u64 {
-    let env: Envanter
-    env_ekle(&env, "Klavye", 45000, 10)
-    env_ekle(&env, "Mouse", 25000, 20)
-    env_ekle(&env, "Monitör", 320000, 5)
-    env_ekle(&env, "Klavye", 45000, 5)
+    let inv: Inventory
+    env_add(&inv, "Klavye", 45000, 10)
+    env_add(&inv, "Mouse", 25000, 20)
+    env_add(&inv, "Monitör", 320000, 5)
+    env_add(&inv, "Klavye", 45000, 5)
 
-    env_rapor(&env)
-
-    newline()
-    env_cikar(&env, "Mouse", 8)
-    env_cikar(&env, "Webcam", 1)
-    env_cikar(&env, "Monitör", 99)
+    env_report(&inv)
 
     newline()
-    env_rapor(&env)
+    env_remove(&inv, "Mouse", 8)
+    env_remove(&inv, "Webcam", 1)
+    env_remove(&inv, "Monitör", 99)
+
+    newline()
+    env_report(&inv)
     return 0
 }

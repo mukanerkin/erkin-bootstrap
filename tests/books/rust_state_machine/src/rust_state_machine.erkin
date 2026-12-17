@@ -1,111 +1,114 @@
-// rust_state_machine — Rust kitabı Kısım 3 mini-projesi (turnike durum makinesi) Erkin sürümü.
-// Turnike başta kilitli; jetonla açılır, geçişle kilitlenir; geçersiz olaylar uyarı verir.
-// İstatistik: toplam jeton ve geçiş.
+// rust_state_machine — an Erkin port of the Part 3 mini-project of the Rust book (a turnstile
+// state machine). The turnstile starts locked; a coin unlocks it, a pass locks it; invalid events
+// print a warning. Statistics: total coins and passes.
 //
-// Uyarlama: `enum Durum`/`enum Olay` sayı sabitleri (0/1) olur; `#[derive(Debug)]` adları elle
-// yazan `durum_adi`/`olay_adi` ile verilir. `Option<&str>` dönüşü "uyarı dizesi ya da 0"
-// (0 = None) olur. `match (durum, olay)` dört kollu bir `if` zinciridir; Rust'ın eksiksizlik
-// denetimi yok, son kol elle "kalan durum" olarak yazıldı.
+// The printed texts (warnings, the `Debug` names `Kilitli`/`Acik`/`JetonAt`/`It`, the summary) are
+// reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation: `enum Durum`/`enum Olay` become integer constants (0/1); the `#[derive(Debug)]` names
+// come from `state_name`/`event_name`, which write them by hand. The `Option<&str>` return becomes
+// "a warning string or 0" (0 = None). `match (durum, olay)` is an `if` chain with four arms; there
+// is no Rust exhaustiveness check, the last arm is written by hand as "the remaining case".
 @sys
 use io
 
-// Durum
-fn KILITLI() -> u64 {
+// State (`Durum`)
+fn LOCKED() -> u64 {
     return 0
 }
-fn ACIK() -> u64 {
+fn OPEN() -> u64 {
     return 1
 }
 
-// Olay
-fn JETON_AT() -> u64 {
+// Event (`Olay`)
+fn INSERT_COIN() -> u64 {
     return 0
 }
-fn IT() -> u64 {
+fn PUSH() -> u64 {
     return 1
 }
 
-struct Turnike {
-    durum: u64,
-    toplam_jeton: u32,
-    toplam_gecis: u32
+struct Turnstile {
+    state: u64,
+    total_coins: u32,
+    total_passes: u32
 }
 
-fn yeni(t: *Turnike) -> u64 {
-    t.durum = KILITLI()
-    t.toplam_jeton = 0
-    t.toplam_gecis = 0
+fn turnstile_new(t: *Turnstile) -> u64 {
+    t.state = LOCKED()
+    t.total_coins = 0
+    t.total_passes = 0
     return 0
 }
 
-// Olayı uygular; geçersizse uyarı dizesi, geçerliyse 0 (None) döner.
-fn uygula(t: *Turnike, olay: u64) -> *u8 {
-    if t.durum == KILITLI() && olay == JETON_AT() {
-        t.durum = ACIK()
-        t.toplam_jeton = t.toplam_jeton + 1
+// Applies the event; returns a warning string if it is invalid, 0 (None) if it is valid.
+fn apply(t: *Turnstile, event: u64) -> *u8 {
+    if t.state == LOCKED() && event == INSERT_COIN() {
+        t.state = OPEN()
+        t.total_coins = t.total_coins + 1
         return 0
     }
-    if t.durum == ACIK() && olay == IT() {
-        t.durum = KILITLI()
-        t.toplam_gecis = t.toplam_gecis + 1
+    if t.state == OPEN() && event == PUSH() {
+        t.state = LOCKED()
+        t.total_passes = t.total_passes + 1
         return 0
     }
-    if t.durum == KILITLI() && olay == IT() {
+    if t.state == LOCKED() && event == PUSH() {
         return "⚠️  Kilitli! Önce jeton at."
     }
-    // (ACIK, JETON_AT)
+    // (OPEN, INSERT_COIN)
     return "⚠️  Zaten açık! Jeton israf oldu."
 }
 
-fn durum_adi(d: u64) -> *u8 {
-    if d == KILITLI() {
+fn state_name(d: u64) -> *u8 {
+    if d == LOCKED() {
         return "Kilitli"
     }
     return "Acik"
 }
 
-fn olay_adi(o: u64) -> *u8 {
-    if o == JETON_AT() {
+fn event_name(o: u64) -> *u8 {
+    if o == INSERT_COIN() {
         return "JetonAt"
     }
     return "It"
 }
 
 fn main() -> u64 {
-    let turnike: Turnike
-    yeni(&turnike)
+    let turnstile: Turnstile
+    turnstile_new(&turnstile)
 
-    // Olay dizisi (bazıları kasten geçersiz)
-    let olaylar: [u64; 6]
-    olaylar[0] = IT()
-    olaylar[1] = JETON_AT()
-    olaylar[2] = JETON_AT()
-    olaylar[3] = IT()
-    olaylar[4] = JETON_AT()
-    olaylar[5] = IT()
+    // The event sequence (some deliberately invalid)
+    let events: [u64; 6]
+    events[0] = PUSH()
+    events[1] = INSERT_COIN()
+    events[2] = INSERT_COIN()
+    events[3] = PUSH()
+    events[4] = INSERT_COIN()
+    events[5] = PUSH()
 
     for i in 0..6 {
-        let olay: u64 = olaylar[i]
-        let uyari: *u8 = uygula(&turnike, olay)
-        print(olay_adi(olay))
-        if uyari != 0 {
+        let event: u64 = events[i]
+        let warning: *u8 = apply(&turnstile, event)
+        print(event_name(event))
+        if warning != 0 {
             print(" → ")
-            print(uyari)
+            print(warning)
         } else {
             print(" → ✅ (")
-            print(durum_adi(turnike.durum))
+            print(state_name(turnstile.state))
             print(")")
         }
         newline()
     }
 
     print("\n📊 Özet: ")
-    print_u64(turnike.toplam_jeton)
+    print_u64(turnstile.total_coins)
     print(" jeton, ")
-    print_u64(turnike.toplam_gecis)
+    print_u64(turnstile.total_passes)
     print(" geçiş\n")
     print("Son durum: ")
-    print(durum_adi(turnike.durum))
+    print(state_name(turnstile.state))
     newline()
     return 0
 }

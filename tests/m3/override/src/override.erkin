@@ -1,7 +1,7 @@
 @metal
 
-// Projedeki `while` (extends yok) kurulumdakini tamamen gölgeler: gövdeyi bir kez koşar.
-// Normal while ile sonuç 105, gölgeleyenle 7 olur.
+// The project's `while` (no extends) fully shadows the installed one: it runs the body once.
+// With the normal while the result is 105, with the shadowing one 7.
 fn main() {
     let x = 0
     while x < 100 {

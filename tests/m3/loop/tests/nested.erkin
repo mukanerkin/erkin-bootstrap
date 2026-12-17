@@ -2,15 +2,15 @@
 
 @metal
 
-// for içinde while: 5 dış tur x 10 iç tur.
+// while inside for: 5 outer iterations x 10 inner iterations.
 fn main() {
-    let say = 0
+    let count = 0
     for i in 0..5 {
         let j = 0
         while j < 10 {
             j = j + 1
-            say = say + 1
+            count = count + 1
         }
     }
-    return say
+    return count
 }

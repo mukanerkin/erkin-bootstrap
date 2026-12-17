@@ -1,43 +1,43 @@
 @sys
 
-// M4-3 bitiş ölçütü 2: bir tampona elle yazılmış baytlar `*IndexHeader` üzerinden okunur.
-// Dönüş: 0 = hepsi doğru; n = n. denetim düştü.
+// M4-3 exit criterion 2: bytes written by hand into a buffer are read through `*IndexHeader`.
+// Returns: 0 = all correct; n = check n failed.
 
-// Alanlar `,` ile ayrılır. Yerleşim: magic@0, version@4, count@8; boyut 12, hiza 4.
+// Fields are separated by `,`. Layout: magic@0, version@4, count@8; size 12, alignment 4.
 struct IndexHeader {
     magic: u32,
     version: u32,
     count: u32
 }
 
-// Alanlar satır sonuyla ayrılır; iç içe yapı ve dizi alanı.
-// tur@0 (u8); baslik hiza 4 → @4..16; ozet [u8; 5] hiza 1 → @16..21;
-// imza hiza 8 → 21 yukarı 24 → @24..32; boyut 32 (hiza 8'in katı).
-struct Dosya {
-    tur: u8
-    baslik: IndexHeader
-    ozet: [u8; 5]
-    imza: u64
+// Fields are separated by line ends; a nested struct and an array field.
+// kind@0 (u8); header alignment 4 → @4..16; digest [u8; 5] alignment 1 → @16..21;
+// sig alignment 8 → 21 rounded up to 24 → @24..32; size 32 (a multiple of alignment 8).
+struct Record {
+    kind: u8
+    header: IndexHeader
+    digest: [u8; 5]
+    sig: u64
 }
 
 fn main() -> u64 {
     let t[64]
-    // Dosya @0: tur = 7; dolgu 1..3 = 0xEE (okunmamalı).
+    // Record @0: kind = 7; padding 1..3 = 0xEE (must not be read).
     store8(t + 0, 7)
     store8(t + 1, 0xEE)
     store8(t + 2, 0xEE)
     store8(t + 3, 0xEE)
-    // baslik.magic @4..7 = "DIRC" = 44 49 52 43 → küçük sonlu u32 0x43524944.
+    // header.magic @4..7 = "DIRC" = 44 49 52 43 → little-endian u32 0x43524944.
     store8(t + 4, 0x44)
     store8(t + 5, 0x49)
     store8(t + 6, 0x52)
     store8(t + 7, 0x43)
-    // baslik.version @8..11 = 02 00 00 00 → 2.
+    // header.version @8..11 = 02 00 00 00 → 2.
     store8(t + 8, 2)
-    // baslik.count @12..15 = 2C 01 00 00 → 0x012C = 300.
+    // header.count @12..15 = 2C 01 00 00 → 0x012C = 300.
     store8(t + 12, 0x2C)
     store8(t + 13, 0x01)
-    // ozet @16..20 = A1 A2 A3 A4 A5; dolgu 21..23 = 0xEE.
+    // digest @16..20 = A1 A2 A3 A4 A5; padding 21..23 = 0xEE.
     store8(t + 16, 0xA1)
     store8(t + 17, 0xA2)
     store8(t + 18, 0xA3)
@@ -46,30 +46,30 @@ fn main() -> u64 {
     store8(t + 21, 0xEE)
     store8(t + 22, 0xEE)
     store8(t + 23, 0xEE)
-    // imza @24..31 = 01 02 … 08 → 0x0807060504030201.
+    // sig @24..31 = 01 02 … 08 → 0x0807060504030201.
     store64(t + 24, 0x0807060504030201)
 
-    // @sys'te word → *T örtük değil: `as` ister (tamsayı ↔ işaretçi @sys'te serbest).
-    let d: *Dosya = t as *Dosya
-    if d.tur != 7 { return 1 }
-    if d.baslik.magic != 0x43524944 { return 2 }
-    if d.baslik.version != 2 { return 3 }
-    if d.baslik.count != 300 { return 4 }
-    if d.ozet[0] != 0xA1 { return 5 }
-    if d.ozet[4] != 0xA5 { return 6 }
-    if d.imza != 0x0807060504030201 { return 7 }
+    // In @sys, word → *T is not implicit: it needs `as` (integer ↔ pointer is allowed in @sys).
+    let d: *Record = t as *Record
+    if d.kind != 7 { return 1 }
+    if d.header.magic != 0x43524944 { return 2 }
+    if d.header.version != 2 { return 3 }
+    if d.header.count != 300 { return 4 }
+    if d.digest[0] != 0xA1 { return 5 }
+    if d.digest[4] != 0xA5 { return 6 }
+    if d.sig != 0x0807060504030201 { return 7 }
 
-    // Başlığa doğrudan işaretçi: t + 4 (baslik ofseti).
+    // A direct pointer to the header: t + 4 (the header offset).
     let h: *IndexHeader = (t + 4) as *IndexHeader
     if h.count != 300 { return 8 }
 
-    // Art arda iki başlık @32 ve @44 (adım = boyut 12): count'lar 5 ve 9.
+    // Two headers back to back @32 and @44 (step = size 12): counts 5 and 9.
     store32(t + 32 + 8, 5)
     store32(t + 44 + 8, 9)
     let hs: *IndexHeader = (t + 32) as *IndexHeader
     if hs[0].count != 5 { return 9 }
     if hs[1].count != 9 { return 10 }
-    // hs + 1 → 12 bayt ilerler (`*IndexHeader` ölçeği).
+    // hs + 1 → advances 12 bytes (the `*IndexHeader` scale).
     if (hs + 1).count != 9 { return 11 }
     return 0
 }

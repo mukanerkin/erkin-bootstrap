@@ -1,7 +1,7 @@
 @metal
 
 contract bad_type {
-    keywords [tur]
+    keywords [bogus]
     lower(form) {
         let b = meta.block()
         meta.block_push(meta.int(1), 0)

@@ -1,6 +1,6 @@
 @metal
 
-// Uçtan uca test projesi: asıl sınama tests/ altındaki programlardır.
+// End-to-end test project: the real checks are the programs under tests/.
 fn main() {
     return 0
 }

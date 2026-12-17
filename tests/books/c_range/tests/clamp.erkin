@@ -1,29 +1,29 @@
 // expected-exit: 0
-// `kenetle`: içeride, iki sınırın dışı, iki tam kenar, negatif aralık. Başarısız denetimin
-// numarası çıkış kodudur.
+// `clamp`: inside, outside both bounds, exactly on both edges, a negative range. The number of the
+// failed check is the exit code.
 @sys
 use range
 
 fn main() -> u64 {
-    if kenetle(5, 0, 10) != 5 {
+    if clamp(5, 0, 10) != 5 {
         return 1
     }
-    if kenetle(-3, 0, 10) != 0 {
+    if clamp(-3, 0, 10) != 0 {
         return 2
     }
-    if kenetle(99, 0, 10) != 10 {
+    if clamp(99, 0, 10) != 10 {
         return 3
     }
-    if kenetle(0, 0, 10) != 0 {
+    if clamp(0, 0, 10) != 0 {
         return 4
     }
-    if kenetle(10, 0, 10) != 10 {
+    if clamp(10, 0, 10) != 10 {
         return 5
     }
-    if kenetle(-50, -20, -10) != -20 {
+    if clamp(-50, -20, -10) != -20 {
         return 6
     }
-    if kenetle(-2147483648, -5, 5) != -5 {
+    if clamp(-2147483648, -5, 5) != -5 {
         return 7
     }
     return 0
