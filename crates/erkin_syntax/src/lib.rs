@@ -1,6 +1,6 @@
-//! Erkin'in sözdizimi katmanı: kaynak konumları, teşhisler, lexer, AST ve parser.
+//! Erkin's syntax layer: source locations, diagnostics, lexer, AST and parser.
 //!
-//! Bağımlılık zincirinin en altındadır; başka hiçbir Erkin crate'ine bağlı değildir.
+//! It sits at the bottom of the dependency chain; it depends on no other Erkin crate.
 
 pub mod ast;
 pub mod diag;

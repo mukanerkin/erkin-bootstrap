@@ -1,7 +1,7 @@
-//! Lexer: kaynak metni belirteçlere böler.
+//! Lexer: splits source text into tokens.
 //!
-//! Çekirdeğin operatörleri `Tok::Op` olur. Çekirdekte olmayan noktalama
-//! (`!` gibi) reddedilmez, `Tok::Other` olur; parser onu adıyla reddeder.
+//! The core's operators become `Tok::Op`. Punctuation that is not in the core
+//! (such as `!`) is not rejected; it becomes `Tok::Other` and the parser rejects it by name.
 
 use crate::diag::{self, Diagnostic};
 use crate::span::Span;
@@ -10,7 +10,7 @@ use crate::span::Span;
 pub enum Tok {
     Ident(String),
     Int(u64),
-    /// Dize içeriği, kaçışlar çözülmüş UTF-8 baytları.
+    /// String contents: UTF-8 bytes with escapes resolved.
     Str(Vec<u8>),
     At,
     LParen,
@@ -19,8 +19,8 @@ pub enum Tok {
     RBrace,
     LBracket,
     RBracket,
-    /// Çekirdek operatörü: `== != <= >= << >> + - * / % & | ^ ~ < >`; `.` (alan),
-    /// `..` (yalnız kontrat dosyasında), `:` `->` `;` (tür işaretleri).
+    /// A core operator: `== != <= >= << >> + - * / % & | ^ ~ < >`; `.` (field),
+    /// `..` (only in contract files), `:` `->` `;` (type annotations).
     Op(&'static str),
     Comma,
     Eq,
@@ -35,7 +35,7 @@ pub struct Token {
     pub span: Span,
 }
 
-/// Karakter imleci: satır ve sütunu (karakter sayarak) kendisi tutar.
+/// Character cursor: it keeps the line and column (counting characters) itself.
 struct Cursor {
     chars: Vec<char>,
     pos: usize,
@@ -76,7 +76,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
             }
             '\n' => {
                 cur.bump();
-                // Ardışık satır sonları teke iner; baştaki satır sonu hiç yazılmaz.
+                // Consecutive line ends collapse into one; a leading line end is never emitted.
                 if !matches!(out.last(), None | Some(Token { tok: Tok::Newline, .. })) {
                     out.push(Token { tok: Tok::Newline, span });
                 }
@@ -99,7 +99,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                         break;
                     }
                 }
-                // ASCII dışı harf tanımlayıcıya bitişikse (`dünya`) sessizce bölünmez.
+                // A non-ASCII letter attached to an identifier (`wérld`) is not silently split off.
                 if let Some(c) = cur.peek() {
                     if !c.is_ascii() && c.is_alphanumeric() {
                         return Err(diag::unexpected_char(c, cur.span()));
@@ -107,7 +107,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 }
                 out.push(Token { tok: Tok::Ident(name), span });
             }
-            // Operatörler: en uzun eşleşme önce (`<=`, `<<` ... sonra tekli).
+            // Operators: longest match first (`<=`, `<<` ... then single ones).
             '=' | '!' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '~' | ':' | ';' => {
                 let next = cur.chars.get(cur.pos + 1).copied();
                 let two = match (c, next) {
@@ -130,7 +130,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                     cur.bump();
                     match c {
                         '=' => Tok::Eq,
-                        '!' => Tok::Other('!'), // çekirdekte yok
+                        '!' => Tok::Other('!'), // not in the core
                         '<' => Tok::Op("<"),
                         '>' => Tok::Op(">"),
                         '+' => Tok::Op("+"),
@@ -176,7 +176,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 cur.bump();
                 out.push(Token { tok: Tok::Other(c), span });
             }
-            // Denetim karakterleri ve ASCII dışı her şey (dize/yorum dışında).
+            // Control characters and everything non-ASCII (outside strings/comments).
             c => return Err(diag::unexpected_char(c, span)),
         }
     }
@@ -186,11 +186,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
 
 fn lex_string(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
     let open = cur.span();
-    cur.bump(); // açılış tırnağı
+    cur.bump(); // opening quote
     let mut bytes: Vec<u8> = Vec::new();
     loop {
         match cur.peek() {
-            // Dize satır sonunda ya da dosya sonunda bitemez.
+            // A string cannot end at a line end or at the end of the file.
             None | Some('\n') => return Err(diag::unterminated_string(open)),
             Some('"') => {
                 cur.bump();
@@ -222,12 +222,12 @@ fn lex_string(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
     }
 }
 
-/// Karakter sabiti `'x'`: değeri baytın kendisi olan bir tamsayı. İçerik tek bir basılabilir
-/// ASCII baytı (0x20–0x7E) ya da kaçıştır (dizedekiler ve `\'`). Hatalar E0071, konum açılış
-/// tırnağı; bilinmeyen kaçış E0003, konum ters bölü.
+/// Character literal `'x'`: an integer whose value is the byte itself. The content is a single
+/// printable ASCII byte (0x20–0x7E) or an escape (those of strings, plus `\'`). Errors are E0071,
+/// located at the opening quote; an unknown escape is E0003, located at the backslash.
 fn lex_char(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
     let open = cur.span();
-    cur.bump(); // açılış tırnağı
+    cur.bump(); // opening quote
     let value = match cur.peek() {
         None | Some('\n') => return Err(diag::char_unterminated(open)),
         Some('\'') => return Err(diag::char_empty(open)),
@@ -252,7 +252,7 @@ fn lex_char(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
         Some(c) => {
             cur.bump();
             if !(' '..='~').contains(&c) {
-                // Kapanmamış olsa da önce bayt kuralı: `'ü` de `'ü'` de aynı teşhisi alır.
+                // The byte rule comes first even if unterminated: `'é` and `'é'` get the same diagnostic.
                 return Err(diag::char_not_byte(c, open));
             }
             c as u8
@@ -265,7 +265,7 @@ fn lex_char(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
         }
         None | Some('\n') => Err(diag::char_unterminated(open)),
         Some(_) => {
-            // Aynı satırda kapanıyorsa fazla karakter, kapanmıyorsa kapanmamış sabit.
+            // If it closes on the same line there are extra characters; otherwise it is unterminated.
             let mut i = cur.pos;
             while let Some(&c) = cur.chars.get(i) {
                 match c {
@@ -281,7 +281,7 @@ fn lex_char(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
 
 fn lex_number(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
     let start = cur.span();
-    // Sayıya bitişik her harf/rakam sayının parçasıdır; geçersizse adıyla reddedilir.
+    // Every letter/digit attached to a number is part of it; if invalid it is rejected by name.
     let mut text = String::new();
     let mut cols: Vec<Span> = Vec::new();
     while let Some(c) = cur.peek() {
@@ -301,7 +301,7 @@ fn lex_number(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
         (10, text.as_str(), 0)
     };
     if digits.is_empty() {
-        return Err(diag::expected("sayı rakamı", &format!("`{text}`"), start));
+        return Err(diag::expected("a digit", &format!("`{text}`"), start));
     }
     let mut value: u64 = 0;
     let mut overflow = false;
@@ -324,12 +324,12 @@ fn lex_number(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
 mod tests {
     use super::*;
 
-    /// Tek dize belirteci bekleyip baytlarını döndürür.
+    /// Expects a single string token and returns its bytes.
     fn str_of(src: &str) -> Vec<u8> {
         let toks = lex(src).unwrap();
         match &toks[0].tok {
             Tok::Str(b) => b.clone(),
-            diger => panic!("dize bekleniyordu, {diger:?} bulundu"),
+            other => panic!("expected a string, found {other:?}"),
         }
     }
 
@@ -338,34 +338,34 @@ mod tests {
     }
 
     #[test]
-    fn utf8_dize_bayt_uzunlugu() {
-        assert_eq!(str_of(r#""merhaba, dünya\n""#).len(), 16, "uzunluk karakter değil bayt sayısı olmalı");
+    fn utf8_string_byte_length() {
+        assert_eq!(str_of(r#""héllo, wérld\n""#).len(), 15, "the length must be a byte count, not a character count");
     }
 
     #[test]
-    fn kacislar() {
+    fn escapes() {
         assert_eq!(str_of(r#""a\n\t\\\"\0""#), b"a\n\t\\\"\0".to_vec());
     }
 
     #[test]
-    fn bilinmeyen_kacis() {
+    fn unknown_escape() {
         assert_eq!(lex(r#""\q""#).unwrap_err().code, "E0003");
     }
 
     #[test]
-    fn kapanmamis_dize_konumlu() {
+    fn unterminated_string_has_location() {
         let e = lex("\n  \"abc").unwrap_err();
         assert_eq!((e.code, e.span), ("E0002", Some(Span::new(2, 3))));
     }
 
     #[test]
-    fn satir_sonunda_kapanmayan_dize() {
+    fn string_unterminated_at_line_end() {
         let e = lex("\"abc\ndef\"").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0002", Some(Span::new(1, 1))), "dize satır sonunda bitemez");
+        assert_eq!((e.code, e.span), ("E0002", Some(Span::new(1, 1))), "a string cannot end at a line end");
     }
 
     #[test]
-    fn sayilar() {
+    fn numbers() {
         assert_eq!(
             toks("42 0x2A 0b101010 0xFFFFFFFFFFFFFFFF"),
             vec![Tok::Int(42), Tok::Int(42), Tok::Int(42), Tok::Int(u64::MAX), Tok::Eof]
@@ -373,21 +373,21 @@ mod tests {
     }
 
     #[test]
-    fn tasan_sayi() {
+    fn overflowing_number() {
         assert_eq!(lex("18446744073709551616").unwrap_err().code, "E0004");
         assert_eq!(lex("0x10000000000000000").unwrap_err().code, "E0004");
         assert_eq!(toks("18446744073709551615"), vec![Tok::Int(u64::MAX), Tok::Eof]);
     }
 
     #[test]
-    fn gecersiz_rakam_teshis_verir() {
+    fn invalid_digit_is_diagnosed() {
         assert_eq!(lex("0b102").unwrap_err().code, "E0001");
         assert_eq!(lex("12abc").unwrap_err().code, "E0001");
         assert_eq!(lex("0x").unwrap_err().code, "E0005");
     }
 
     #[test]
-    fn yorum_ve_satir_sonu() {
+    fn comment_and_line_end() {
         assert_eq!(
             toks("a // x\n\n\nb"),
             vec![Tok::Ident("a".into()), Tok::Newline, Tok::Ident("b".into()), Tok::Eof]
@@ -395,19 +395,19 @@ mod tests {
     }
 
     #[test]
-    fn bastaki_satir_sonlari_atlanir() {
+    fn leading_line_ends_are_skipped() {
         assert_eq!(toks("\n\n// y\n\na"), vec![Tok::Ident("a".into()), Tok::Eof]);
     }
 
     #[test]
-    fn bolme_yuzde_op_unlem_other_kalir() {
-        assert!(toks("a / b").contains(&Tok::Op("/")), "`/` Op olmalı");
-        assert!(toks("a % b").contains(&Tok::Op("%")), "`%` Op olmalı");
-        assert!(toks("!a").contains(&Tok::Other('!')), "`!` Other olmalı");
+    fn slash_and_percent_are_op_bang_stays_other() {
+        assert!(toks("a / b").contains(&Tok::Op("/")), "`/` must be Op");
+        assert!(toks("a % b").contains(&Tok::Op("%")), "`%` must be Op");
+        assert!(toks("!a").contains(&Tok::Other('!')), "`!` must be Other");
     }
 
     #[test]
-    fn yeni_belirtecler() {
+    fn new_tokens() {
         assert_eq!(
             toks(": ; -> / %"),
             vec![Tok::Op(":"), Tok::Op(";"), Tok::Op("->"), Tok::Op("/"), Tok::Op("%"), Tok::Eof]
@@ -415,14 +415,14 @@ mod tests {
         assert_eq!(
             toks("a-b"),
             vec![Tok::Ident("a".into()), Tok::Op("-"), Tok::Ident("b".into()), Tok::Eof],
-            "`-` tek başına hâlâ eksi olmalı"
+            "`-` on its own must still be minus"
         );
-        assert_eq!(toks("a//b"), vec![Tok::Ident("a".into()), Tok::Eof], "`//` hâlâ yorum olmalı");
-        assert_eq!(toks("- >"), vec![Tok::Op("-"), Tok::Op(">"), Tok::Eof], "boşluklu `- >` ok değildir");
+        assert_eq!(toks("a//b"), vec![Tok::Ident("a".into()), Tok::Eof], "`//` must still be a comment");
+        assert_eq!(toks("- >"), vec![Tok::Op("-"), Tok::Op(">"), Tok::Eof], "`- >` with a space is not an arrow");
     }
 
     #[test]
-    fn iki_karakterli_operatorler() {
+    fn two_character_operators() {
         assert_eq!(
             toks("a<=b<<c"),
             vec![Tok::Ident("a".into()), Tok::Op("<="), Tok::Ident("b".into()), Tok::Op("<<"), Tok::Ident("c".into()), Tok::Eof]
@@ -434,25 +434,25 @@ mod tests {
     }
 
     #[test]
-    fn mantiksal_belirtecler() {
+    fn logical_tokens() {
         assert_eq!(
             toks("a&&b || c"),
             vec![
                 Tok::Ident("a".into()), Tok::Op("&&"), Tok::Ident("b".into()), Tok::Op("||"),
                 Tok::Ident("c".into()), Tok::Eof
             ],
-            "`&&` ve `||` tek belirteç olmalı"
+            "`&&` and `||` must be single tokens"
         );
         assert_eq!(
             toks("a & &x"),
             vec![Tok::Ident("a".into()), Tok::Op("&"), Tok::Op("&"), Tok::Ident("x".into()), Tok::Eof],
-            "boşluklu `& &` bit-ve ve adres alma olarak kalmalı"
+            "`& &` with a space must stay bitwise-and and address-of"
         );
-        assert_eq!(toks("| |"), vec![Tok::Op("|"), Tok::Op("|"), Tok::Eof], "boşluklu `| |` iki bit-veya");
+        assert_eq!(toks("| |"), vec![Tok::Op("|"), Tok::Op("|"), Tok::Eof], "`| |` with a space is two bitwise-ors");
     }
 
     #[test]
-    fn tek_karakterli_operatorler_ve_kose_parantez() {
+    fn single_character_operators_and_brackets() {
         assert_eq!(
             toks("+ - * & | ^ ~ < > [ ] ="),
             vec![
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn esit_ve_esitlik_ayrimi() {
+    fn assign_and_equality_are_distinct() {
         assert_eq!(
             toks("a = b == c"),
             vec![Tok::Ident("a".into()), Tok::Eq, Tok::Ident("b".into()), Tok::Op("=="), Tok::Ident("c".into()), Tok::Eof]
@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn noktalama_belirtecleri() {
+    fn punctuation_tokens() {
         assert_eq!(
             toks("@x(){},="),
             vec![
@@ -482,34 +482,34 @@ mod tests {
     }
 
     #[test]
-    fn ascii_disi_tanimlayici_reddedilir() {
-        let e = lex("let dünya = 1").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0001", Some(Span::new(1, 6))), "ü karakteri 6. sütunda");
+    fn non_ascii_identifier_is_rejected() {
+        let e = lex("let déjà = 1").unwrap_err();
+        assert_eq!((e.code, e.span), ("E0001", Some(Span::new(1, 6))), "the é character is in column 6");
     }
 
     #[test]
-    fn sutun_karakter_sayar() {
-        // Dizenin içindeki `ü` iki bayttır ama tek sütundur.
-        let t = lex("\"ü\" x").unwrap();
+    fn column_counts_characters() {
+        // The `é` inside the string is two bytes but one column.
+        let t = lex("\"é\" x").unwrap();
         assert_eq!(t[1].span, Span::new(1, 5));
     }
 
     #[test]
-    fn konumlar_satir_ve_sutun() {
+    fn locations_line_and_column() {
         let t = lex("a\n  bb").unwrap();
         assert_eq!(t[0].span, Span::new(1, 1));
         assert_eq!(t[2].span, Span::new(2, 3));
     }
 
     #[test]
-    fn crlf_satir_sonu_olur() {
+    fn crlf_becomes_line_end() {
         assert_eq!(toks("a\r\nb"), vec![Tok::Ident("a".into()), Tok::Newline, Tok::Ident("b".into()), Tok::Eof]);
     }
 
     #[test]
-    fn karakter_sabiti_deger() {
-        // Değerler ASCII tablosundan: a=0x61, \n=0x0A, '=0x27, \=0x5C, "=0x22, NUL=0, boşluk=0x20, ~=0x7E.
-        let durumlar: [(&str, u64); 9] = [
+    fn character_literal_value() {
+        // Values from the ASCII table: a=0x61, \n=0x0A, '=0x27, \=0x5C, "=0x22, NUL=0, space=0x20, ~=0x7E.
+        let cases: [(&str, u64); 9] = [
             ("'a'", 97),
             ("'\\n'", 10),
             ("'\\t'", 9),
@@ -520,42 +520,42 @@ mod tests {
             ("' '", 32),
             ("'~'", 126),
         ];
-        for (src, v) in durumlar {
-            assert_eq!(toks(src), vec![Tok::Int(v), Tok::Eof], "`{src}` {v} olmalı");
+        for (src, v) in cases {
+            assert_eq!(toks(src), vec![Tok::Int(v), Tok::Eof], "`{src}` must be {v}");
         }
         assert_eq!(
             toks("x == ':'"),
             vec![Tok::Ident("x".into()), Tok::Op("=="), Tok::Int(58), Tok::Eof],
-            "karakter sabiti ifadede tamsayıdır"
+            "a character literal is an integer in an expression"
         );
         let t = lex("  'a' b").unwrap();
-        assert_eq!((t[0].span, t[1].span), (Span::new(1, 3), Span::new(1, 7)), "konum açılış tırnağı; sonraki belirteç doğru sütunda");
+        assert_eq!((t[0].span, t[1].span), (Span::new(1, 3), Span::new(1, 7)), "located at the opening quote; the next token in the right column");
     }
 
     #[test]
-    fn karakter_sabiti_hatalari() {
-        // Hepsi E0071, konum açılış tırnağı (1:5).
-        for src in ["x = ''", "x = 'ab'", "x = 'a", "x = 'a\n'", "x = 'ü'", "x = '\t'", "x = '"] {
+    fn character_literal_errors() {
+        // All E0071, located at the opening quote (1:5).
+        for src in ["x = ''", "x = 'ab'", "x = 'a", "x = 'a\n'", "x = 'é'", "x = '\t'", "x = '"] {
             let e = lex(src).unwrap_err();
-            assert_eq!((e.code, e.span), ("E0071", Some(Span::new(1, 5))), "`{}` E0071 ve tırnak konumu vermeli: {}", src.escape_debug(), e.message);
+            assert_eq!((e.code, e.span), ("E0071", Some(Span::new(1, 5))), "`{}` must give E0071 at the quote: {}", src.escape_debug(), e.message);
         }
         let e = lex("x = '\\q'").unwrap_err();
-        assert_eq!((e.code, e.span), ("E0003", Some(Span::new(1, 6))), "bilinmeyen kaçış mevcut E0003, konum ters bölü");
+        assert_eq!((e.code, e.span), ("E0003", Some(Span::new(1, 6))), "an unknown escape is the existing E0003, located at the backslash");
     }
 
     #[test]
-    fn karakter_sabiti_dizeyi_bozmaz() {
-        assert_eq!(str_of("\"it's\""), b"it's".to_vec(), "dizedeki tek tırnak dokunulmaz");
+    fn character_literal_does_not_break_strings() {
+        assert_eq!(str_of("\"it's\""), b"it's".to_vec(), "a single quote in a string is left alone");
         assert_eq!(toks("\"'\" 'x'"), vec![Tok::Str(b"'".to_vec()), Tok::Int(120), Tok::Eof]);
-        assert_eq!(toks("// it's\na"), vec![Tok::Ident("a".into()), Tok::Eof], "yorumdaki tırnak dokunulmaz");
+        assert_eq!(toks("// it's\na"), vec![Tok::Ident("a".into()), Tok::Eof], "a quote in a comment is left alone");
     }
 
     #[test]
-    fn iki_nokta_operator() {
+    fn two_dot_operator() {
         assert_eq!(
             toks("0..10"),
             vec![Tok::Int(0), Tok::Op(".."), Tok::Int(10), Tok::Eof],
-            "`0..10` üç belirteç olmalı"
+            "`0..10` must be three tokens"
         );
         assert_eq!(toks("a.b"), vec![Tok::Ident("a".into()), Tok::Op("."), Tok::Ident("b".into()), Tok::Eof]);
     }

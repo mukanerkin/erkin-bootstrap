@@ -1,50 +1,50 @@
-//! Soyut sözdizimi ağacı (çekirdek).
+//! Abstract syntax tree (core).
 
 use crate::span::Span;
 
-/// Bir kaynak dosya ya da birleşik program: `@katman` satırları, `use`, `static`lar ve fonksiyonlar.
+/// A source file or the combined program: `@layer` lines, `use`, `static`s and functions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub layers: Vec<(String, Span)>,
     pub statics: Vec<StaticDef>,
     pub functions: Vec<FnDef>,
-    /// Üst seviye kontrat biçimleri; yalnız `program` kancaları görür.
+    /// Top-level contract forms; only `program` hooks see them.
     pub decls: Vec<Decl>,
-    /// Kontratlara devredilen biçimler: (kelimenin kaynak konumu, kontrat adı).
+    /// Forms handed over to contracts: (source location of the word, contract name).
     pub expansions: Vec<(Span, String)>,
-    /// `use a, b` satırındaki dosya adları ve konumları.
+    /// The file names in the `use a, b` line, with their locations.
     pub uses: Vec<(String, Span)>,
-    /// Birleşik programın dosya tablosu (indeks = `Span.file`); tek dosyada boş.
+    /// The combined program's file table (index = `Span.file`); empty for a single file.
     pub files: Vec<FileInfo>,
-    /// `const AD = değer` tanımları (B1.5). Birleştirme onları kancalardan önce yerine koyar ve
-    /// listeyi boşaltır; kontratlar ve `lower` `const` görmez.
+    /// `const NAME = value` definitions (B1.5). Merging substitutes them before the hooks and
+    /// empties the list; contracts and `lower` never see `const`.
     pub consts: Vec<ConstDef>,
 }
 
-/// `[pub] const AD = değer`: yalnız üst seviyede.
+/// `[pub] const NAME = value`: only at the top level.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstDef {
     pub name: String,
     pub value: ConstValue,
     pub public: bool,
-    /// `const` kelimesinin konumu.
+    /// Location of the `const` keyword.
     pub span: Span,
-    /// Adın konumu.
+    /// Location of the name.
     pub name_span: Span,
 }
 
-/// `const` değeri: çekirdek hesap yapmaz, yalnız bu biçimler yazılır.
+/// A `const` value: the core does no arithmetic, only these forms may be written.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConstValue {
-    /// Tamsayı literali ya da karakter sabiti.
+    /// An integer literal or a character literal.
     Int(u64, Span),
-    /// `-literal`; yerine konduğunda yine `-literal` olur (tür kontratının literal kuralı için).
+    /// `-literal`; when substituted it stays `-literal` (for the type contract's literal rule).
     Neg(u64, Span),
-    /// Başka bir `const` adı.
+    /// Another `const` name.
     Name(String, Span),
 }
 
-/// Birleşik programda bir kaynak dosya: modül adı, yolu ve `@katman`'ı.
+/// A source file in the combined program: module name, path and `@layer`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileInfo {
     pub module: String,
@@ -52,22 +52,22 @@ pub struct FileInfo {
     pub layer: Option<String>,
 }
 
-/// Bir kontrat dosyası: `@katman` satırları ve tam bir `contract` bildirimi.
+/// A contract file: `@layer` lines and one complete `contract` declaration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractFile {
     pub layers: Vec<(String, Span)>,
     pub contract: ContractDef,
 }
 
-/// B2: profil dosyası `profile <ad> { contracts [..]  forbid [..] }`.
+/// B2: a profile file `profile <name> { contracts [..]  forbid [..] }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileFile {
     pub name: String,
-    /// Adın konumu.
+    /// Location of the name.
     pub name_span: Span,
-    /// Getirilen kontratlar, yazıldığı sırayla.
+    /// The contracts brought in, in the order written.
     pub contracts: Vec<(String, Span)>,
-    /// Yasaklanan yetenekler.
+    /// The forbidden capabilities.
     pub forbid: Vec<(String, Span)>,
 }
 
@@ -77,50 +77,50 @@ pub enum ExtendsTarget {
     Path(String),
 }
 
-/// `contract ad [extends ..] { keywords/uses/provides/libs/parse/lower/fn }`.
+/// `contract name [extends ..] { keywords/uses/provides/libs/parse/lower/fn }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractDef {
     pub name: String,
     pub extends: Option<(ExtendsTarget, Span)>,
     pub keywords: Vec<(String, Span)>,
     pub uses: Vec<(String, Span)>,
-    /// B2: `provides [heap]`: kontratın sağladığı yetenekler (profilin `forbid`'i bunlara bakar).
+    /// B2: `provides [heap]`: the capabilities the contract provides (a profile's `forbid` checks these).
     pub provides: Vec<(String, Span)>,
-    /// B2: `libs [mem]`: açılan kodun dayandığı kütüphane modülleri (`use` yolu biçiminde).
+    /// B2: `libs [mem]`: library modules the opened code depends on (in `use` path form).
     pub libs: Vec<(String, Span)>,
-    /// `FnDef.name == "parse"`, tek parametre.
+    /// `FnDef.name == "parse"`, one parameter.
     pub parse_hook: Option<FnDef>,
-    /// `FnDef.name == "lower"`, tek parametre.
+    /// `FnDef.name == "lower"`, one parameter.
     pub lower_hook: Option<FnDef>,
-    /// `FnDef.name == "program"`, tek parametre.
+    /// `FnDef.name == "program"`, one parameter.
     pub program_hook: Option<FnDef>,
     pub helpers: Vec<FnDef>,
     pub span: Span,
 }
 
-/// `static ad[boyut]`: BSS'te `boyut` baytlık sıfırlı alan; `static ad: T`: türlü
-/// (anlamı bir kontrattan gelir). `size` ile `ty`'den tam biri `Some`'dır.
+/// `static name[size]`: a zeroed `size`-byte area in BSS; `static name: T`: typed
+/// (its meaning comes from a contract). Exactly one of `size` and `ty` is `Some`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticDef {
     pub name: String,
     pub size: Option<u64>,
-    /// `static ad[AD]`: boyut yerinde yazılan `const` adı; birleştirme `size`'a çevirir.
+    /// `static name[NAME]`: a `const` name written in the size position; merging turns it into `size`.
     pub size_const: Option<(String, Span)>,
     pub ty: Option<TypeExpr>,
-    /// `static ad[N] = [b0, ..]`: öğeler ve konumları; aralık ve sayı denetimi `lower`'da.
+    /// `static name[N] = [b0, ..]`: the items and their locations; range and count are checked in `lower`.
     pub init: Option<Vec<(u64, Span)>>,
-    /// Türlü `static ad: T = ..`; anlamını (ve indirmesini) bir kontrat verir.
+    /// Typed `static name: T = ..`; a contract gives its meaning (and its lowering).
     pub init_expr: Option<StaticInit>,
     /// `pub static`
     pub public: bool,
     pub span: Span,
 }
 
-/// Türlü static'in ilk değeri: `= 5` ya da `= [a, b, c]` (liste yalnız burada okunur).
+/// The initial value of a typed static: `= 5` or `= [a, b, c]` (a list is read only here).
 #[derive(Debug, Clone, PartialEq)]
 pub enum StaticInit {
     Scalar(Expr),
-    /// Öğeler ve `[` konumu.
+    /// The items and the location of `[`.
     List(Vec<Expr>, Span),
 }
 
@@ -128,9 +128,9 @@ pub enum StaticInit {
 pub struct FnDef {
     pub name: String,
     pub params: Vec<String>,
-    /// `params` ile aynı uzunlukta; işaretsiz parametre `None`.
+    /// Same length as `params`; an unannotated parameter is `None`.
     pub param_types: Vec<Option<TypeExpr>>,
-    /// `params` ile aynı uzunlukta; her parametre adının konumu.
+    /// Same length as `params`; the location of each parameter name.
     pub param_spans: Vec<Span>,
     /// `-> T`
     pub ret: Option<TypeExpr>,
@@ -140,13 +140,13 @@ pub struct FnDef {
     pub span: Span,
 }
 
-/// Tür ifadesi: `ad` · `*T` · `[T; N]`. Çekirdek okur, anlamlandırmaz.
+/// A type expression: `name` · `*T` · `[T; N]`. The core reads it but gives it no meaning.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
     Name(String, Span),
     Ptr(Box<TypeExpr>, Span),
     Array(Box<TypeExpr>, u64, Span),
-    /// `[T; AD]`: boyutu bir `const` adı; birleştirme `Array`'e çevirir, kontratlar görmez.
+    /// `[T; NAME]`: the size is a `const` name; merging turns it into `Array`, contracts never see it.
     ArrayConst(Box<TypeExpr>, String, Span),
 }
 
@@ -158,19 +158,19 @@ impl TypeExpr {
     }
 }
 
-/// Üst seviye kontrat biçimi (`struct P { .. }` gibi): kelime, sahibi kontrat ve
-/// kontratın `parse` kancasının okuduğu biçim.
+/// A top-level contract form (such as `struct P { .. }`): the word, the owning contract and
+/// the form read by the contract's `parse` hook.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decl {
     pub keyword: String,
     pub contract: String,
     pub form: Form,
-    /// `pub` ile başlayan bildirim (`pub struct ..`); görünürlüğü kontrat uygular.
+    /// A declaration starting with `pub` (`pub struct ..`); the contract applies the visibility.
     pub public: bool,
     pub span: Span,
 }
 
-/// Bir bildirimin ayrıştırılmış biçimi.
+/// The parsed form of a declaration.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
     Int(u64, Span),
@@ -181,14 +181,14 @@ pub enum Form {
     Block(Vec<Stmt>, Span),
 }
 
-/// Tekli işleçler: `-x`, `~x`.
+/// Unary operators: `-x`, `~x`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UnOp {
     Neg,
     Not,
 }
 
-/// İkili işleçler. Hepsi işaretsizdir; işaretli olanlar adla yazılır.
+/// Binary operators. All are unsigned; signed ones are written by name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BinOp {
     Add,
@@ -207,21 +207,21 @@ pub enum BinOp {
     Le,
     Gt,
     Ge,
-    /// `&&`: kısa devreli mantıksal ve; sonuç 0 ya da 1.
+    /// `&&`: short-circuit logical and; the result is 0 or 1.
     LogAnd,
-    /// `||`: kısa devreli mantıksal veya; sonuç 0 ya da 1.
+    /// `||`: short-circuit logical or; the result is 0 or 1.
     LogOr,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    /// `let ad [: T] [= e]`; `value` `None` ise `ty` `Some`'dır.
+    /// `let name [: T] [= e]`; if `value` is `None` then `ty` is `Some`.
     Let { name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: Span },
-    /// `let ad[N]`: yığında N baytlık sıfırlı tampon; `ad` adresidir. `let ad[AD]`'de
-    /// `size_const` boyut yerinde yazılan `const` adıdır; birleştirme `size`'a çevirir.
+    /// `let name[N]`: an N-byte zeroed buffer on the stack; `name` is its address. In `let name[NAME]`
+    /// `size_const` is the `const` name written in the size position; merging turns it into `size`.
     LetBuf { name: String, size: u64, size_const: Option<(String, Span)>, span: Span },
     Assign { name: String, value: Expr, span: Span },
-    /// `yer = e`; `place` bir `Field` ya da `Index`'tir.
+    /// `place = e`; `place` is a `Field` or an `Index`.
     Set { place: Expr, value: Expr, span: Span },
     Return { value: Expr, span: Span },
     Expr(Expr),
@@ -229,11 +229,11 @@ pub enum Stmt {
     If { cond: Expr, then: Vec<Stmt>, els: Option<Vec<Stmt>>, span: Span },
     Label { name: String, span: Span },
     Goto { name: String, span: Span },
-    /// Aralık denetimi (0..=255) ve yazmaç denetimi indirmede yapılır.
+    /// The range check (0..=255) and the register check happen during lowering.
     Raw { bytes: Vec<(u64, Span)>, clobbers: Vec<(String, Span)>, span: Span },
-    /// `break`: çekirdek okur, anlamı döngü kontratından (`meta.bind_jumps`); kalırsa E0073.
+    /// `break`: the core reads it, its meaning comes from a loop contract (`meta.bind_jumps`); if left over, E0073.
     Break(Span),
-    /// `continue`: `break` gibi.
+    /// `continue`: like `break`.
     Continue(Span),
 }
 
@@ -245,14 +245,14 @@ pub enum Expr {
     Call { name: String, args: Vec<Expr>, span: Span },
     Unary { op: UnOp, expr: Box<Expr>, span: Span },
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr>, span: Span },
-    /// `&ad`
+    /// `&name`
     AddrOf(String, Span),
-    /// `&ad.f`, `&ad[i]`, `&ad.f[i].g` (M4-3): `place` sonek zinciridir (`Field`/`Index`).
-    /// Çekirdek anlamlandırmaz; bir kontrat (`types`) çevirir, kalırsa E0053.
+    /// `&name.f`, `&name[i]`, `&name.f[i].g` (M4-3): `place` is the suffix chain (`Field`/`Index`).
+    /// The core gives it no meaning; a contract (`types`) translates it, and if left over, E0053.
     AddrOfPlace { place: Box<Expr>, span: Span },
-    /// `meta.ad(..)` / `base.ad(..)`; yalnız kontrat dosyasında. `ns`: "meta" | "base".
+    /// `meta.name(..)` / `base.name(..)`; only in contract files. `ns`: "meta" | "base".
     QualCall { ns: String, name: String, args: Vec<Expr>, span: Span },
-    /// `e.ad`
+    /// `e.name`
     Field { base: Box<Expr>, name: String, span: Span },
     /// `e[i]`
     Index { base: Box<Expr>, index: Box<Expr>, span: Span },

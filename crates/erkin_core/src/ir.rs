@@ -1,6 +1,6 @@
-//! Çekirdek IR: yığın tabanlı ve hedeften bağımsız.
+//! Core IR: stack based and target independent.
 //!
-//! Her komut değer yığınını yorumunda yazdığı gibi değiştirir.
+//! Every instruction changes the value stack as its comment says.
 
 use erkin_syntax::span::Span;
 
@@ -9,19 +9,19 @@ pub type StrId = usize;
 pub type LabelId = u32;
 pub type StaticId = usize;
 
-/// Bir derleme birimi: fonksiyonlar, dize havuzu ve giriş fonksiyonu.
+/// A compilation unit: functions, the string pool and the entry function.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Module {
     pub functions: Vec<Function>,
     pub strings: Vec<Vec<u8>>,
     pub statics: Vec<Static>,
     pub main: FuncId,
-    /// `argc`/`argv` kullanılıyorsa `_start` başlangıç `rsp`'sini saklar.
+    /// If `argc`/`argv` are used, `_start` saves the initial `rsp`.
     pub uses_args: bool,
 }
 
-/// `static` alanı. `init` yoksa BSS'te sıfırlı durur; varsa ilk değerli veri
-/// segmentindedir (`init.len() <= size`, kalan baytlar sıfır).
+/// A `static` area. Without `init` it sits zeroed in BSS; with it, it is in the initialised
+/// data segment (`init.len() <= size`, the remaining bytes zero).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Static {
     pub name: String,
@@ -36,8 +36,8 @@ pub struct Function {
     pub locals: u32,
     pub labels: u32,
     pub body: Vec<Inst>,
-    /// `body[i]`'yi doğuran ifadenin/deyimin kaynak konumu; `spans.len() == body.len()`.
-    /// Meta-VM'in program kipi teşhislerde kullanır; kod üretici okumaz (ikililer değişmez).
+    /// The source location of the expression/statement that produced `body[i]`; `spans.len() == body.len()`.
+    /// The meta-VM's program mode uses it in diagnostics; the code generator never reads it (binaries do not change).
     pub spans: Vec<Span>,
 }
 
@@ -78,7 +78,7 @@ pub enum BinOp {
 pub enum Inst {
     /// → v
     PushInt(u64),
-    /// → adres
+    /// → address
     PushStr(StrId),
     /// → v
     LoadLocal(u32),
@@ -88,47 +88,47 @@ pub enum Inst {
     LoadParam(u32),
     /// v →
     StoreParam(u32),
-    /// a0..an-1 → dönüş
+    /// a0..an-1 → result
     Call { func: FuncId, args: u32 },
-    /// nr a0..ak-1 → dönüş (args = k, 0..=6)
+    /// nr a0..ak-1 → result (args = k, 0..=6)
     Syscall { args: u8 },
     /// v →
     Drop,
-    /// v → (fonksiyondan çıkar)
+    /// v → (returns from the function)
     Return,
-    /// a b → (a op b); b üstte
+    /// a b → (a op b); b on top
     Bin(BinOp),
     /// a → -a
     Neg,
-    /// a → bit tersi
+    /// a → bitwise not
     Not,
-    /// adr → değer (sıfırla genişletir)
+    /// addr → value (zero-extended)
     Load(Width),
-    /// adr v → (değer bırakmaz)
+    /// addr v → (leaves no value)
     Store(Width),
-    /// → yerelin adresi
+    /// → address of the local
     AddrLocal(u32),
-    /// → parametrenin adresi
+    /// → address of the parameter
     AddrParam(u32),
-    /// → static'in adresi
+    /// → address of the static
     AddrStatic(StaticId),
-    /// (yığın değişmez)
+    /// (stack unchanged)
     Label(LabelId),
     Jump(LabelId),
-    /// c → ; c == 0 ise atlar
+    /// c → ; jumps if c == 0
     JumpIfZero(LabelId),
     /// → argc
     Argc,
-    /// i → argv[i] (NUL ile biten dizenin adresi)
+    /// i → argv[i] (address of a NUL-terminated string)
     Argv,
-    /// (yığın değişmez) baytlar olduğu gibi yayılır
+    /// (stack unchanged) the bytes are emitted as they are
     Raw(Vec<u8>),
-    /// a0..an-1 → dönüş. Yalnız kontrat kodunda (meta-VM) bulunur; kod üretici
-    /// bu komutu asla görmez, çünkü uygulama kodunda `meta.` E0040 ile reddedilir.
+    /// a0..an-1 → result. Exists only in contract code (meta-VM); the code generator
+    /// never sees this instruction, because `meta.` is rejected with E0040 in application code.
     Meta { func: MetaFn, args: u32 },
 }
 
-/// Kontratın derleme anında çağırabildiği meta API işlevleri (tasarım §7).
+/// The meta API functions a contract can call at compile time (design §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MetaFn {
     ParseExpr,
@@ -158,7 +158,7 @@ pub enum MetaFn {
     ListGet,
     ListLen,
     Error,
-    // M4: program kancasının gezinme/okuma/yazma işlevleri (yalnız `program` kancasında).
+    // M4: the program hook's navigation/read/write functions (only in the `program` hook).
     Is,
     ChildCount,
     Child,
@@ -169,7 +169,7 @@ pub enum MetaFn {
     SetType,
     Replace,
     Layer,
-    // M4: tablo, bellek kurucuları ve tür/tampon kurucuları.
+    // M4: table and memory constructors, and type/buffer constructors.
     Map,
     MapGet,
     MapSet,
@@ -179,35 +179,35 @@ pub enum MetaFn {
     ParseType,
     LetBuf,
     StaticBuf,
-    // M4-1b: sayı kodları, tablo gezme ve üst düğüm.
+    // M4-1b: number codes, table iteration and the parent node.
     Kind,
     KindCode,
     Op,
     OpCode,
     MapKeys,
     Parent,
-    // M4-3: struct gövdesi için ayrıştırma araçları (yalnız `parse` kancasında).
+    // M4-3: parsing tools for struct bodies (only in the `parse` hook).
     PeekSymbol,
     SkipNewlines,
     NameText,
-    // M5: dosya başına katman, ilk değerli static, dosya ve `pub` bilgisi (yalnız `program` kancasında).
+    // M5: per-file layer, initialised statics, file and `pub` information (only in the `program` hook).
     LayerOf,
     StaticData,
     FileOf,
     IsPub,
     FileText,
-    /// `uses_file(i, j)`: i. dosya j. dosyayı görür mü (kendisi ya da `use`).
+    /// `uses_file(i, j)`: does file i see file j (itself or through `use`)?
     UsesFile,
-    /// B1.5: `bind_jumps(blok, kir, devam)`: bloktaki bağlanmamış `break`'leri `goto kir`,
-    /// `continue`'ları `goto devam` yapar (iç içe bloklar dahil); her kancada.
+    /// B1.5: `bind_jumps(block, brk, cont)`: turns the unbound `break`s in the block into `goto brk`
+    /// and the `continue`s into `goto cont` (nested blocks included); in every hook.
     BindJumps,
-    /// B2: `before_returns(blok, deyim)`: bloktaki (iç içe bloklar dahil, iç `fn` hariç) her
-    /// `return e` → `{ let t = e; deyim; return t }`; her kancada.
+    /// B2: `before_returns(block, stmt)`: every `return e` in the block (nested blocks included,
+    /// inner `fn` excluded) → `{ let t = e; stmt; return t }`; in every hook.
     BeforeReturns,
 }
 
 impl MetaFn {
-    /// Bütün işlevler; `from_name` ve testler bu tablodan yürür.
+    /// All functions; `from_name` and the tests walk this table.
     pub const ALL: [MetaFn; 63] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
@@ -274,7 +274,7 @@ impl MetaFn {
         MetaFn::BeforeReturns,
     ];
 
-    /// Kontrat kaynağında `meta.<ad>` olarak yazılan snake_case ad.
+    /// The snake_case name written as `meta.<name>` in contract source.
     pub fn name(self) -> &'static str {
         match self {
             MetaFn::ParseExpr => "parse_expr",
@@ -347,8 +347,8 @@ impl MetaFn {
         MetaFn::ALL.into_iter().find(|f| f.name() == s)
     }
 
-    /// Argüman sayısı (tasarım §7 tablosu); kontratın ilk argümanı olan `cur`
-    /// dahil.
+    /// Argument count (the design §7 table); including `cur`, the contract's first
+    /// argument.
     pub fn arity(self) -> u32 {
         match self {
             MetaFn::Block | MetaFn::NewLabel | MetaFn::NewName | MetaFn::List | MetaFn::Layer | MetaFn::Map => 0,
@@ -412,64 +412,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn yeni_metafn_adlari() {
-        assert_eq!(MetaFn::from_name("child_count"), Some(MetaFn::ChildCount), "child_count tanınmalı");
-        assert_eq!(MetaFn::ChildCount.arity(), 1, "child_count bir argüman alır");
-        assert_eq!(MetaFn::from_name("map_set"), Some(MetaFn::MapSet), "map_set tanınmalı");
-        assert_eq!(MetaFn::MapSet.arity(), 3, "map_set üç argüman alır");
-        assert_eq!(MetaFn::from_name("layer"), Some(MetaFn::Layer), "layer tanınmalı");
-        assert_eq!(MetaFn::Layer.arity(), 0, "layer argüman almaz");
-        // 00-ortak tablosu: (ad, arity)
-        let tablo = [
+    fn new_metafn_names() {
+        assert_eq!(MetaFn::from_name("child_count"), Some(MetaFn::ChildCount), "child_count must be recognised");
+        assert_eq!(MetaFn::ChildCount.arity(), 1, "child_count takes one argument");
+        assert_eq!(MetaFn::from_name("map_set"), Some(MetaFn::MapSet), "map_set must be recognised");
+        assert_eq!(MetaFn::MapSet.arity(), 3, "map_set takes three arguments");
+        assert_eq!(MetaFn::from_name("layer"), Some(MetaFn::Layer), "layer must be recognised");
+        assert_eq!(MetaFn::Layer.arity(), 0, "layer takes no arguments");
+        // The 00-shared table: (name, arity)
+        let table = [
             ("is", 2), ("child_count", 1), ("child", 2), ("int_value", 1), ("name_eq", 2),
             ("op_eq", 2), ("type_of", 1), ("set_type", 2), ("replace", 2), ("layer", 0),
             ("map", 0), ("map_get", 2), ("map_set", 3), ("map_has", 2), ("load", 2),
             ("store", 3), ("parse_type", 1), ("let_buf", 2), ("static_buf", 2),
         ];
-        for (ad, arity) in tablo {
-            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
-            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
-            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
+        for (name, arity) in table {
+            let f = MetaFn::from_name(name).unwrap_or_else(|| panic!("`{name}` must be recognised"));
+            assert_eq!(f.name(), name, "the name must round-trip");
+            assert_eq!(f.arity(), arity, "wrong arity for `{name}`");
         }
-        assert_eq!(MetaFn::ALL.len(), 63, "27 eski + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 + 1 B2 işlevi olmalı");
+        assert_eq!(MetaFn::ALL.len(), 63, "there must be 27 old + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 + 1 B2 functions");
     }
 
     #[test]
-    fn yeni_metafn_adlari_m4b() {
-        // M4-1b 00-ortak tablosu: (ad, arity)
-        let tablo = [("kind", 1), ("kind_code", 1), ("op", 1), ("op_code", 1), ("map_keys", 1), ("parent", 1)];
-        for (ad, arity) in tablo {
-            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
-            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
-            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
-        }
-    }
-
-    #[test]
-    fn yeni_metafn_adlari_m43() {
-        // M4-3 00-ortak "Rust eklemesi": (ad, arity)
-        for (ad, arity) in [("peek_symbol", 2), ("skip_newlines", 1), ("name_text", 3)] {
-            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
-            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
-            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
+    fn new_metafn_names_m4b() {
+        // The M4-1b 00-shared table: (name, arity)
+        let table = [("kind", 1), ("kind_code", 1), ("op", 1), ("op_code", 1), ("map_keys", 1), ("parent", 1)];
+        for (name, arity) in table {
+            let f = MetaFn::from_name(name).unwrap_or_else(|| panic!("`{name}` must be recognised"));
+            assert_eq!(f.name(), name, "the name must round-trip");
+            assert_eq!(f.arity(), arity, "wrong arity for `{name}`");
         }
     }
 
     #[test]
-    fn yeni_metafn_adlari_b15() {
-        // B1.5 00-ortak sözleşmesi: bind_jumps(blok, kir, devam).
-        let f = MetaFn::from_name("bind_jumps").expect("`bind_jumps` tanınmalı");
-        assert_eq!((f.name(), f.arity()), ("bind_jumps", 3), "ad ve arity sözleşmedeki gibi olmalı");
-        assert!(MetaFn::ALL.contains(&f), "ALL listesinde olmalı");
+    fn new_metafn_names_m43() {
+        // The M4-3 00-shared "Rust addition": (name, arity)
+        for (name, arity) in [("peek_symbol", 2), ("skip_newlines", 1), ("name_text", 3)] {
+            let f = MetaFn::from_name(name).unwrap_or_else(|| panic!("`{name}` must be recognised"));
+            assert_eq!(f.name(), name, "the name must round-trip");
+            assert_eq!(f.arity(), arity, "wrong arity for `{name}`");
+        }
     }
 
     #[test]
-    fn yeni_metafn_adlari_m5() {
-        // M5 00-ortak sözleşmesi: (ad, arity)
-        for (ad, arity) in [("layer_of", 1), ("static_data", 3), ("file_of", 1), ("is_pub", 1), ("file_text", 3), ("uses_file", 2)] {
-            let f = MetaFn::from_name(ad).unwrap_or_else(|| panic!("`{ad}` tanınmalı"));
-            assert_eq!(f.name(), ad, "ad gidiş-dönüş tutmalı");
-            assert_eq!(f.arity(), arity, "`{ad}` arity yanlış");
+    fn new_metafn_names_b15() {
+        // The B1.5 00-shared contract: bind_jumps(block, brk, cont).
+        let f = MetaFn::from_name("bind_jumps").expect("`bind_jumps` must be recognised");
+        assert_eq!((f.name(), f.arity()), ("bind_jumps", 3), "the name and arity must match the contract");
+        assert!(MetaFn::ALL.contains(&f), "it must be in the ALL list");
+    }
+
+    #[test]
+    fn new_metafn_names_m5() {
+        // The M5 00-shared contract: (name, arity)
+        for (name, arity) in [("layer_of", 1), ("static_data", 3), ("file_of", 1), ("is_pub", 1), ("file_text", 3), ("uses_file", 2)] {
+            let f = MetaFn::from_name(name).unwrap_or_else(|| panic!("`{name}` must be recognised"));
+            assert_eq!(f.name(), name, "the name must round-trip");
+            assert_eq!(f.arity(), arity, "wrong arity for `{name}`");
         }
     }
 }
