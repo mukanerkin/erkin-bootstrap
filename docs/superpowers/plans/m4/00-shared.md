@@ -1,156 +1,160 @@
-# M4-1 — Türler için çekirdek altyapı — Uygulama Planı (ortak bölüm)
+# M4-1 — Core Infrastructure for Types — Implementation Plan (shared part)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement your tasks. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Hedef:** Çekirdeğin tür işaretlerini ve yeni ifade biçimlerini **okuyup** anlamlandırmadan AST'te tutması, `let ad[N]` yığın tamponu, kontratların `program(prog)` kancası ve onun meta AST API'si. M4-2 (`types` kontratı) bunun üzerine yazılacak.
+> **Historical plan (translated 2026-12-17).** This plan was written and carried out in Turkish. Its language rules
+> (Turkish comments, diagnostics, test names and commit messages) were replaced on 2026-12-17 by "English everywhere";
+> see `CLAUDE.md`. Names are shown as renamed in the 2026-12-17 English migration.
 
-**Tasarım (onaylı, tek kaynak):** [m4-types.md](../../specs/m4-types.md) — bu plan §4, §5, §8 ve §9'daki M4-1'i uygular. Görev dosyaları § numaralarına atıf yapar; **görevinle ilgili bölümleri** oku. M3 tasarımı ([m3-contract-engine.md](../../specs/m3-contract-engine.md)) geçerliliğini korur.
+**Goal:** The core **reads** type annotations and new expression forms and keeps them in the AST without giving them meaning; a `let name[N]` stack buffer; the contracts' `program(prog)` hook and its meta AST API. M4-2 (the `types` contract) will be written on top of this.
 
-**Mimari:**
-- Parser yeni biçimleri AST'e koyar (`TypeExpr`, `Field`, `Index`, `Cast`, `Div`/`Rem`, `Set`, `LetBuf`, `Decl`).
-- `program` kancaları, parse bittikten sonra **düğüm ağacı** üzerinde koşar: `Program` tutamaçlı düğümlere çevrilir, kanca onları gezip `replace` ile değiştirir, sonra ağaç yeniden `Program`'a döner.
-- `lower` kancalardan sonra kalan her çekirdek dışı düğümü adıyla reddeder.
-- `let ad[N]` yeni IR komutu gerektirmez: ardışık yerel yuvalara iner (Görev 1).
-- Bağımlılık yönü değişmez: `uncle → erkin_meta → erkin_core → erkin_syntax`.
+**Design (approved, single source):** [m4-types.md](../../specs/m4-types.md) — this plan implements M4-1 from §4, §5, §8 and §9. The task files refer to § numbers; read **the sections relevant to your task**. The M3 design ([m3-contract-engine.md](../../specs/m3-contract-engine.md)) remains valid.
 
-## Genel Kısıtlar
+**Architecture:**
+- The parser puts the new forms into the AST (`TypeExpr`, `Field`, `Index`, `Cast`, `Div`/`Rem`, `Set`, `LetBuf`, `Decl`).
+- `program` hooks run on a **node tree** after parsing finishes: the `Program` is converted to handle-addressed nodes, the hook walks them and changes them with `replace`, then the tree is turned back into a `Program`.
+- After the hooks, `lower` rejects by name every non-core node that remains.
+- `let name[N]` needs no new IR instruction: it lowers to consecutive local slots (Task 1).
+- The dependency direction does not change: `uncle → erkin_meta → erkin_core → erkin_syntax`.
 
-M1–M3'ün kısıtları aynen geçerli (`CLAUDE.md` ve [../m3/00-shared.md](../m3/00-shared.md)):
-- sıfır dış crate, `unsafe` yok
-- kod İngilizce; yorum, test ve teşhis Türkçe; teşhis metinleri yalnız `diag.rs`'te
-- teşhiste çıkış kodu 2, stdout boş, dosya yazılmaz
-- W^X; kontrat kodu ikiliye girmez
-- TDD: önce test, başarısız olduğu **görülür**
-- birleştirme öncesi `cargo test -q -- --test-threads=64` en az 5 tur
+## General Constraints
 
-M4-1'e özgü:
-- **Mevcut testler değişebilir** yalnız şu iki durumda, raporda listelenerek:
-  (1) uygulama kodunda `a.b` artık E0006 değil, `Field` olarak okunur;
-  (2) `/` ve `%` artık `Tok::Other` değil `Tok::Op`'tur. Teşhis kodları (E0006) korunur.
-- **Teşhis kodları:** E0052–E0054 yeni. Sahipleri: Görev 1. Görev 2 yalnız E0045 kodlu yeni bir kurucu ekler.
-- **Adım sınırı:** öbür kancalar 10M (`STEP_LIMIT`), `program` kancası 200M (`PROGRAM_STEP_LIMIT`).
+The M1–M3 constraints apply unchanged (`CLAUDE.md` and [../m3/00-shared.md](../m3/00-shared.md)):
+- zero external crates, no `unsafe`
+- code in English; comments, tests and diagnostics in Turkish (at the time; now English); diagnostic texts only in `diag.rs`
+- on a diagnostic: exit code 2, empty stdout, no file written
+- W^X; contract code does not go into the binary
+- TDD: test first, and it is **seen** to fail
+- before merging, `cargo test -q -- --test-threads=64` at least 5 rounds
 
-## Paylaşılan arayüzler (sözleşme)
+Specific to M4-1:
+- **Existing tests may change** only in these two cases, listed in the report:
+  (1) in application code `a.b` is no longer E0006 but is read as `Field`;
+  (2) `/` and `%` are no longer `Tok::Other` but `Tok::Op`. The diagnostic codes (E0006) are kept.
+- **Diagnostic codes:** E0052–E0054 are new. Owner: Task 1. Task 2 adds only one new constructor with code E0045.
+- **Step limit:** the other hooks 10M (`STEP_LIMIT`), the `program` hook 200M (`PROGRAM_STEP_LIMIT`).
 
-Paralel oturumlar bu imzaların üzerine kurar. Değiştirmek gerekiyorsa **dur ve PM'e sor.**
+## Shared interfaces (contract)
+
+Parallel sessions build on these signatures. If one needs to change, **stop and ask the PM.**
 
 ```rust
-// erkin_syntax::ast  (Görev 1)
+// erkin_syntax::ast  (Task 1)
 pub enum TypeExpr { Name(String, Span), Ptr(Box<TypeExpr>, Span), Array(Box<TypeExpr>, u64, Span) }
 pub struct FnDef { pub name: String, pub params: Vec<String>,
-    pub param_types: Vec<Option<TypeExpr>>,   // params ile aynı uzunluk
+    pub param_types: Vec<Option<TypeExpr>>,   // same length as params
     pub ret: Option<TypeExpr>, pub body: Vec<Stmt>, pub span: Span }
-pub struct StaticDef { pub name: String, pub size: Option<u64>, pub ty: Option<TypeExpr>, pub span: Span } // tam biri Some
+pub struct StaticDef { pub name: String, pub size: Option<u64>, pub ty: Option<TypeExpr>, pub span: Span } // exactly one is Some
 Stmt::Let { name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: Span }  // value None ⇒ ty Some
-Stmt::LetBuf { name: String, size: u64, span: Span }        // let ad[N]
+Stmt::LetBuf { name: String, size: u64, span: Span }        // let name[N]
 Stmt::Set { place: Expr, value: Expr, span: Span }          // place: Field | Index
 Expr::Field { base: Box<Expr>, name: String, span: Span }
 Expr::Index { base: Box<Expr>, index: Box<Expr>, span: Span }
 Expr::Cast { expr: Box<Expr>, ty: TypeExpr, span: Span }
-BinOp::Div, BinOp::Rem                                       // ast::BinOp'a eklenir
+BinOp::Div, BinOp::Rem                                       // added to ast::BinOp
 pub struct Decl { pub keyword: String, pub contract: String, pub form: Form, pub span: Span }
 pub enum Form { Int(u64, Span), Name(String, Span), Expr(Expr), Type(TypeExpr), List(Vec<Form>, Span), Block(Vec<Stmt>, Span) }
-// Program'a eklenen alan:
+// Field added to Program:
 pub decls: Vec<Decl>
-// ContractDef'e eklenen alan:
-pub program_hook: Option<FnDef>                              // `program(p) { }`, tek parametre
+// Field added to ContractDef:
+pub program_hook: Option<FnDef>                              // `program(p) { }`, one parameter
 
-// erkin_syntax::parser  (Görev 1)
+// erkin_syntax::parser  (Task 1)
 pub trait FormHost {
     fn owns(&self, word: &str) -> Option<String>;
     fn expand(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic>;
-    /// Üst seviye biçim. Varsayılan: Err(diag::no_contract_for(word, at)).
+    /// Top-level form. Default: Err(diag::no_contract_for(word, at)).
     fn expand_decl(&self, word: &str, at: Span, cur: &mut Cursor) -> Result<Decl, Diagnostic> { .. }
 }
 impl Cursor<'_, '_> { pub fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic>; }
 
-// erkin_core::ir  (Görev 2) — MetaFn'e eklenenler; from_name adı ve arity
+// erkin_core::ir  (Task 2) — added to MetaFn; from_name name and arity
 Is "is" 2 · ChildCount "child_count" 1 · Child "child" 2 · IntValue "int_value" 1 ·
 NameEq "name_eq" 2 · OpEq "op_eq" 2 · TypeOf "type_of" 1 · SetType "set_type" 2 ·
-Replace "replace" 2 · Layer "layer" 0 ·                         // yalnız program kancasında
+Replace "replace" 2 · Layer "layer" 0 ·                         // only in the program hook
 Map "map" 0 · MapGet "map_get" 2 · MapSet "map_set" 3 · MapHas "map_has" 2 ·
 Load "load" 2 · Store "store" 3 · ParseType "parse_type" 1 · LetBuf "let_buf" 2 · StaticBuf "static_buf" 2
 
-// erkin_meta::contract  (Görev 2)
+// erkin_meta::contract  (Task 2)
 pub struct LoadedContract { .., pub lower_hook: Option<FuncId>, pub program_hook: Option<FuncId>, .. }
 
-// erkin_meta::vm  (Görev 2)
+// erkin_meta::vm  (Task 2)
 pub const PROGRAM_STEP_LIMIT: u64 = 200_000_000;
 impl Vm { pub fn call_limited(&mut self, func: FuncId, args: &[u64], host: &mut dyn MetaHost, limit: u64) -> Result<u64, Diagnostic>; }
 // call(..) = call_limited(.., STEP_LIMIT)
 
-// erkin_core::lower  (Görev 3)
+// erkin_core::lower  (Task 3)
 pub struct ContractIr { pub module: Module, pub parse_hook: Option<FuncId>,
     pub lower_hook: Option<FuncId>, pub program_hook: Option<FuncId> }
 
-// erkin_meta::program  (Görev 4)
-/// `set` içinde exposed olan ve program kancası bulunan kontratları set sırasıyla koşturur.
+// erkin_meta::program  (Task 4)
+/// Runs the contracts in `set` that are exposed and have a program hook, in set order.
 /// layer: 0 @metal, 1 @sys, 2 @app, 3 @script.
 pub fn run_program_hooks(set: &ContractSet, prog: Program, layer: u64) -> Result<Program, Diagnostic>
 ```
 
-Tasarım §5'teki `items(p)` ayrı fonksiyon olmadı: kökün (`program`) çocuklarıdır. `span_of` gereksiz çıktı: `meta.error(h, ..)` konumu zaten düğümden alır.
+`items(p)` from design §5 did not become a separate function: the items are the children of the root (`program`). `span_of` turned out to be unnecessary: `meta.error(h, ..)` already takes the location from the node.
 
-### Düğüm ağacı (Görev 4 uygular, M4-2 tüketir)
+### Node tree (implemented by Task 4, consumed by M4-2)
 
-`is(h, "tür")` için tür adları ve `child(h, i)` sırası. "ad" sütunu `name_eq` ile, "sayı" `int_value` ile, "işleç" `op_eq` ile okunur; "tür" `type_of` ile okunur, `set_type` ile değişir.
+The kind names for `is(h, "kind")` and the order of `child(h, i)`. The "name" column is read with `name_eq`, "number" with `int_value`, "operator" with `op_eq`; "type" is read with `type_of` and changed with `set_type`.
 
-| Tür adı | Kaynak | Çocuklar | ad / sayı / işleç / tür |
+| Kind name | Source | Children | name / number / operator / type |
 |---|---|---|---|
-| `program` | `Program` | decl'ler, sonra static'ler, sonra fn'ler | — |
-| `fn` | `FnDef` | 0: `list` (param'lar), 1: `block` (gövde) | ad; tür = dönüş |
-| `param` | parametre | — | ad; tür |
-| `static` | `StaticDef` | — | ad; sayı = boyut (türlüyse 0); tür |
-| `decl` | `Decl` | 0: biçim (aşağıda) | ad = kelime |
-| `block` · `list` | blok, `Form::List` | öğeler | — |
-| `let` | `Let` | 0: değer (yoksa çocuk yok) | ad; tür |
-| `let_buf` | `LetBuf` | — | ad; sayı = boyut |
-| `assign` | `Assign` | 0: değer | ad |
-| `set` | `Set` | 0: yer, 1: değer | — |
-| `return` · `expr_stmt` | | 0: ifade | — |
-| `if` | `If` | 0: koşul, 1: `block`, 2: `block` (else varsa) | — |
-| `label` · `goto` | | — | ad |
-| `raw` | `Raw` | — (opak) | — |
-| `int` · `str` · `name` · `addr` | | — | sayı / — / ad / ad |
-| `call` | `Call` | argümanlar | ad |
-| `unary` · `binary` | | 0 (,1): işlenenler | işleç (`-` `~` / `+` … `/` `%`) |
-| `field` | `Field` | 0: taban | ad = alan |
-| `index` | `Index` | 0: taban, 1: indeks | — |
-| `cast` | `Cast` | 0: ifade | tür = hedef |
-| `type_name` · `type_ptr` · `type_array` | `TypeExpr` | ptr/array: 0: eleman | ad / — / sayı = N |
+| `program` | `Program` | decls, then statics, then fns | — |
+| `fn` | `FnDef` | 0: `list` (params), 1: `block` (body) | name; type = return |
+| `param` | parameter | — | name; type |
+| `static` | `StaticDef` | — | name; number = size (0 if typed); type |
+| `decl` | `Decl` | 0: the form (below) | name = keyword |
+| `block` · `list` | block, `Form::List` | items | — |
+| `let` | `Let` | 0: value (no child if none) | name; type |
+| `let_buf` | `LetBuf` | — | name; number = size |
+| `assign` | `Assign` | 0: value | name |
+| `set` | `Set` | 0: place, 1: value | — |
+| `return` · `expr_stmt` | | 0: expression | — |
+| `if` | `If` | 0: condition, 1: `block`, 2: `block` (if there is an else) | — |
+| `label` · `goto` | | — | name |
+| `raw` | `Raw` | — (opaque) | — |
+| `int` · `str` · `name` · `addr` | | — | number / — / name / name |
+| `call` | `Call` | arguments | name |
+| `unary` · `binary` | | 0 (,1): operands | operator (`-` `~` / `+` … `/` `%`) |
+| `field` | `Field` | 0: base | name = field |
+| `index` | `Index` | 0: base, 1: index | — |
+| `cast` | `Cast` | 0: expression | type = target |
+| `type_name` · `type_ptr` · `type_array` | `TypeExpr` | ptr/array: 0: element | name / — / number = N |
 
-`Form` düğümleri: `Int` → `int`, `Name` → `name`, `Expr` → ifade düğümü, `Type` → tür düğümü, `List` → `list`, `Block` → `block`.
+`Form` nodes: `Int` → `int`, `Name` → `name`, `Expr` → an expression node, `Type` → a type node, `List` → `list`, `Block` → `block`.
 
-**`replace(h, x)` kuralları:**
-- `x` bir düğüm tutamacı ya da kurucuyla yapılmış bir öğe olabilir. Kurucuyla yapılan düğümler `h`'nin konumunu alır; `child` ile alınan düğümler kendi konumlarını korur.
-- `x = 0`: deyim, `decl`, `static` silinir. Silme ve `block` ile değiştirme **kanca sürerken indeks kaydırmaz**: düğüm boş/dolu bir `block` olur, düzleştirme ağaç `Program`'a dönerken yapılır.
-- Tür uyuşmazlığı (ifade yerine deyim, ifadeyi silmek …) E0050.
+**`replace(h, x)` rules:**
+- `x` can be a node handle or an item made with a constructor. Nodes made with a constructor take the location of `h`; nodes taken with `child` keep their own locations.
+- `x = 0`: a statement, `decl` or `static` is deleted. Deleting and replacing with a `block` **do not shift indexes while the hook is running**: the node becomes an empty or filled `block`, and flattening is done when the tree is turned back into a `Program`.
+- A kind mismatch (a statement in place of an expression, deleting an expression …) gives E0050.
 
-## İnceleme Odağı
+## Review Focus
 
-1. **`.` belirsizliği.** Kontrat dosyasında `meta.x(..)`/`base.x(..)` eskisi gibi; uygulamada `a.b` artık `Field`; `0..10` hâlâ aralık. → Görev 1.
-2. **Atama ve indeks.** `x[i] = v` `Set`; `x[i]` deyim olarak `expr_stmt`; `let ad[N]` ve `static ad[N]` tampon; `-x as u32` = `(-x) as u32`; `/` ve `%` `*` ile aynı öncelikte. → Görev 1.
-3. **Tampon.** `let buf[4096]` hem x86'da hem meta-VM'de çalışır, döngüde her geçişte yeniden sıfırlanır, adresi 8'e hizalıdır. → Görev 1 ve Görev 5.
-4. **Kanca sürerken ağaç kararlılığı.** Silme ve blokla değiştirme indeksleri kaydırmaz; aynı düğüm tutamacı iki yere konursa ikisi de doğru kopyalanır. → Görev 4.
-5. **Konumlar.** `program` kancasının kurduğu koddaki `lower` hatası doğru satırı gösterir; kalan çekirdek dışı düğümlerin teşhisi kendi konumunu taşır. → Görev 4 ve Görev 5.
+1. **The `.` ambiguity.** In a contract file `meta.x(..)`/`base.x(..)` work as before; in an application `a.b` is now `Field`; `0..10` is still a range. → Task 1.
+2. **Assignment and indexing.** `x[i] = v` is `Set`; `x[i]` as a statement is `expr_stmt`; `let name[N]` and `static name[N]` are buffers; `-x as u32` = `(-x) as u32`; `/` and `%` have the same precedence as `*`. → Task 1.
+3. **Buffers.** `let buf[4096]` works both on x86 and in the meta-VM, is re-zeroed on every pass of a loop, and its address is aligned to 8. → Task 1 and Task 5.
+4. **Tree stability while a hook runs.** Deleting and replacing with a block do not shift indexes; if the same node handle is placed in two places, both are copied correctly. → Task 4.
+5. **Locations.** A `lower` error in code built by a `program` hook shows the right line; the diagnostic for a remaining non-core node carries its own location. → Task 4 and Task 5.
 
-## Görev dizini ve dalgalar
+## Task index and waves
 
-| # | Dosya | Konu | Alan | Bağlı | Dalga |
+| # | File | Topic | Area | Depends on | Wave |
 |---|---|---|---|---|---|
-| 1 | [task-01.md](task-01.md) | lexer, AST, parser, `program(p)` ayrıştırma, `lower`'ın kalanları reddetmesi, `let ad[N]` | `erkin_syntax`, `erkin_core/lower.rs` (uygulama yolu) | — | ✅ ana dalda |
-| 2 | [task-02.md](task-02.md) | `MetaFn` eklemeleri, `call_limited`, `LoadedContract` alanları, `map`/`load`/`store` | `erkin_core/ir.rs`, `erkin_meta/{vm,host,contract,expand,load}.rs` | — | ✅ ana dalda |
-| 3 | [task-03.md](task-03.md) | `lower_contract` ve yükleyicide `program` kancası, `as` çekirdek kelimesi | `erkin_core/lower.rs` (kontrat yolu), `erkin_meta/load.rs` | 1, 2 | ✅ ana dalda |
-| 4 | [task-04.md](task-04.md) | düğüm ağacı, `run_program_hooks`, program kancası meta fonksiyonları, `expand_decl`, `parse_type` | `erkin_meta/{program,host,expand}.rs` | 1, 2 | ✅ ana dalda |
-| 5 | [task-05.md](task-05.md) | uncle entegrasyonu, e2e projeleri, `docs/spec.md` | `uncle`, `tests/m4/`, `docs` | 3, 4 | ✅ M4-1 tamam |
+| 1 | [task-01.md](task-01.md) | lexer, AST, parser, parsing `program(p)`, `lower` rejecting the remainder, `let name[N]` | `erkin_syntax`, `erkin_core/lower.rs` (application path) | — | ✅ on main |
+| 2 | [task-02.md](task-02.md) | `MetaFn` additions, `call_limited`, `LoadedContract` fields, `map`/`load`/`store` | `erkin_core/ir.rs`, `erkin_meta/{vm,host,contract,expand,load}.rs` | — | ✅ on main |
+| 3 | [task-03.md](task-03.md) | the `program` hook in `lower_contract` and the loader, `as` as a core keyword | `erkin_core/lower.rs` (contract path), `erkin_meta/load.rs` | 1, 2 | ✅ on main |
+| 4 | [task-04.md](task-04.md) | node tree, `run_program_hooks`, program-hook meta functions, `expand_decl`, `parse_type` | `erkin_meta/{program,host,expand}.rs` | 1, 2 | ✅ on main |
+| 5 | [task-05.md](task-05.md) | uncle integration, e2e projects, `docs/spec.md` | `uncle`, `tests/m4/`, `docs` | 3, 4 | ✅ M4-1 done |
 
-Dalga 1'de Görev 1 ve 2 farklı crate'lere dokunur; Görev 2 yalnız mevcut AST'i kullanır. Dalga 2'de Görev 3 ve 4 `erkin_meta`'da farklı dosyalardadır (`load.rs` ↔ `program.rs`/`host.rs`/`expand.rs`).
+In wave 1, Tasks 1 and 2 touch different crates; Task 2 uses only the existing AST. In wave 2, Tasks 3 and 4 are in different files of `erkin_meta` (`load.rs` ↔ `program.rs`/`host.rs`/`expand.rs`).
 
-**Dalga 1'den not (PM):** `Cursor::expect_symbol("=")` artık çalışır (`=` ayrı belirteç `Tok::Eq`'dur). Uygulama yolunun `lower` kuralları kontrat kodunda da geçerli (ortak `lower_fn`).
+**Note from wave 1 (PM):** `Cursor::expect_symbol("=")` now works (`=` is the separate token `Tok::Eq`). The application-path `lower` rules also apply in contract code (the shared `lower_fn`).
 
-**Dalga 2'den not (PM) — düğüm ağacı sözleşmesine eklenenler** (Görev 4'ün kararları; M4-2 bunlara dayanır):
-- Adı olan her düğüm (`let`, `param`, `fn`, `call`, `name`, `field` …) `name_eq`'te, ad bekleyen kurucularda ve `map_*` anahtarında adıyla kullanılır.
-- `is(0, ..)` 0 döner; düğüm olmayan tutamaç E0050.
-- `set_type(static, T)` boyutu kaldırır (`static`'te boyut ile türden tam biri olur).
-- Program kancasının `new_name`/`new_label` ürettiği adlar `$<kontrat>$p…` önekini alır.
-- Kurucuyla yapılan öğe geçici konumla doğar, `replace` edildiği düğümün konumunu alır; yerleştirilen düğüm her seferinde derin kopyalanır.
+**Note from wave 2 (PM) — additions to the node-tree contract** (Task 4's decisions; M4-2 relies on them):
+- Every node with a name (`let`, `param`, `fn`, `call`, `name`, `field` …) is used by its name in `name_eq`, in constructors that expect a name, and as a `map_*` key.
+- `is(0, ..)` returns 0; a handle that is not a node gives E0050.
+- `set_type(static, T)` removes the size (a `static` has exactly one of size and type).
+- Names produced by `new_name`/`new_label` in a program hook get the prefix `$<contract>$p…`.
+- An item made with a constructor is born with a temporary location and takes the location of the node it `replace`s; a placed node is deep-copied every time.

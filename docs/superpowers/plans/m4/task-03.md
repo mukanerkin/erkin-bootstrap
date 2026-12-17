@@ -1,34 +1,34 @@
-### Görev 3: Kontratın `program` kancası: indirme ve yükleme
+### Task 3: The contract's `program` hook: lowering and loading
 
-**Tasarım:** §5 (ilk üç madde)
+**Design:** §5 (first three items)
 
-**Dosyalar:** `crates/erkin_core/src/lower.rs` (yalnız `lower_contract` ve kontrat yolu), `crates/erkin_meta/src/load.rs`
+**Files:** `crates/erkin_core/src/lower.rs` (only `lower_contract` and the contract path), `crates/erkin_meta/src/load.rs`
 
-**Tüketir:** `ContractDef.program_hook`, yeni AST (Görev 1); `LoadedContract.program_hook`, `lower_hook: Option` (Görev 2).
+**Consumes:** `ContractDef.program_hook`, the new AST (Task 1); `LoadedContract.program_hook`, `lower_hook: Option` (Task 2).
 
-**Üretir:** `ContractIr.program_hook`; yükleyicinin `LoadedContract.program_hook`'u doldurması.
+**Produces:** `ContractIr.program_hook`; the loader filling `LoadedContract.program_hook`.
 
-**Kurallar:**
-- `program` kancası `parse`/`lower` gibi indirilir ve kalıtılır: yazılmamışsa `base`'inki kullanılır.
-- `base.program(p)` → `base$program` çağrısı; `base`'de yoksa E0047.
-- M3'teki "zincirin hiçbir yerinde `lower` yoksa E0045" kuralı şöyle olur: **`lower` ve `program`'ın ikisi de yoksa** E0045: "kontratın `lower` ya da `program` kancası yok".
-- `as` çekirdek kelimesidir: `CORE_WORDS`'e eklenir; `keywords [as]` → E0043.
-- Kontrat kodu da Görev 1'in `lower` kurallarına tabidir (ör. kontratta `a / b` → E0006). Kontrat kodunda `let ad[N]` çalışır.
+**Rules:**
+- The `program` hook is lowered and inherited like `parse`/`lower`: if it is not written, the `base`'s is used.
+- `base.program(p)` → a call to `base$program`; if the `base` has none → E0047.
+- M3's rule "if there is no `lower` anywhere in the chain → E0045" becomes: **if both `lower` and `program` are missing** → E0045: "the contract has no `lower` or `program` hook".
+- `as` is a core keyword: it is added to `CORE_WORDS`; `keywords [as]` → E0043.
+- Contract code is also subject to Task 1's `lower` rules (e.g. `a / b` in a contract → E0006). `let name[N]` works in contract code.
 
-- [ ] **Adım 1: Başarısız testleri yaz** (`lower.rs` testleri `parse_contract` ile, `load.rs` testleri geçici dizinde gerçek dosyalarla; M3'teki yardımcılarla)
+- [ ] **Step 1: Write the failing tests** (`lower.rs` tests with `parse_contract`, `load.rs` tests with real files in a temporary directory; using the M3 helpers)
 
 ```rust
-#[test] fn program_kancasi_ir()          // program(p) { return 0 } → ContractIr.program_hook Some, lower_hook None
-#[test] fn program_kancasi_kalitimi()    // alttaki program yazar, üstteki yalnız lower → program_hook alttakinden
-#[test] fn base_program_cagrisi()        // base.program(p) → modülde base$program ve ona Call
-#[test] fn base_program_yok_e0047()
-#[test] fn ne_lower_ne_program_e0045()
-#[test] fn yuklenen_program_kancasi()    // load_contracts → LoadedContract.program_hook Some
-#[test] fn as_cekirdek_kelimesi()        // keywords [as] → E0043
-#[test] fn kontratta_tampon()            // yardımcı fn içinde let t[16]; Vm ile çağrılınca store8/load8 çalışır
+#[test] fn program_hook_ir()               // program(p) { return 0 } → ContractIr.program_hook Some, lower_hook None
+#[test] fn program_hook_inheritance()      // the lower one writes program, the upper one only lower → program_hook from the lower one
+#[test] fn base_program_call()             // base.program(p) → base$program in the module and a Call to it
+#[test] fn base_program_missing_e0047()
+#[test] fn neither_lower_nor_program_e0045()
+#[test] fn loaded_program_hook()           // load_contracts → LoadedContract.program_hook Some
+#[test] fn as_core_keyword()               // keywords [as] → E0043
+#[test] fn buffer_in_contract()            // let t[16] in a helper fn; store8/load8 work when called with the Vm
 ```
 
-- [ ] **Adım 2:** Testleri çalıştır, başarısız olduklarını gör.
-- [ ] **Adım 3:** Uygula.
-- [ ] **Adım 4:** `cargo test` → PASS, sıfır uyarı.
-- [ ] **Adım 5: Commit** ("M4 Görev 3: kontratların program kancası").
+- [ ] **Step 2:** Run the tests and see them fail.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** `cargo test` → PASS, zero warnings.
+- [ ] **Step 5: Commit** ("M4 Task 3: the contracts' program hook").
