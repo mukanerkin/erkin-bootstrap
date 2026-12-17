@@ -1,89 +1,93 @@
-# M2 — Çekirdek Tamam — Uygulama Planı (ortak bölüm)
+# M2 — Core Complete — Implementation Plan (shared part)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement your tasks. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Hedef:** Tasarım §5 tablosunun geri kalanını çekirdeğe eklemek ve `uncle check`'i yazmak. Eklenecekler:
-- operatörler ve karşılaştırmalar
+> **Historical plan (translated 2026-12-17).** This plan was written and carried out in Turkish. Its language rules
+> (Turkish comments, diagnostics, test names and commit messages) were replaced on 2026-12-17 by "English everywhere";
+> see `CLAUDE.md`. Names are shown as renamed in the 2026-12-17 English migration.
+
+**Goal:** Add the rest of the design §5 table to the core and write `uncle check`. To be added:
+- operators and comparisons
 - `if`/`else`, `label`/`goto`
 - `static`, `load*`/`store*`, `&x`
-- işaretli ve işaretsiz adlı işlemler
+- named signed and unsigned operations
 - `argc`/`argv`
 - `raw`
 
-Bitiş ölçütü: Fibonacci, faktöriyel ve `cat` çekirdekle yazılır ve testleri geçer. Her ret adıyla teşhis verir.
+Completion criterion: Fibonacci, factorial and `cat` are written with the core and pass their tests. Every rejection gives a diagnostic by name.
 
-**Mimari:** M1'deki boru hattı aynen kalır: lexer → parser → AST → `lower` → yığın tabanlı IR → x86-64 kod üretici → ELF. Değişenler:
-- AST ve IR yeni yapılarla genişler.
-- ELF'e üçüncü bir segment eklenir: BSS, `RW-`.
-- `_start`, yalnız `argc`/`argv` kullanılıyorsa başlangıç `rsp`'sini saklar.
+**Architecture:** The M1 pipeline stays as it is: lexer → parser → AST → `lower` → stack-based IR → x86-64 code generator → ELF. What changes:
+- The AST and IR grow new structures.
+- A third segment is added to the ELF: BSS, `RW-`.
+- `_start` saves the initial `rsp` only if `argc`/`argv` are used.
 
-**Tasarım belgesi:** [uncle-design/](../../specs/uncle-design/README.md). İlgili bölümler:
+**Design document:** [uncle-design/](../../specs/uncle-design/README.md). Relevant sections:
 - §5 → `05-core-language.md`
 - §6 → `06-uncle.md`
 
-**Bugünkü dil tanımı:** [docs/spec.md](../../../spec.md). M2'nin sonunda güncellenir.
+**The language as it is today:** [docs/spec.md](../../../spec.md). Updated at the end of M2.
 
-## Genel Kısıtlar
+## General Constraints
 
-M1'dekilerin aynısı ([../m1/00-shared.md](../m1/00-shared.md) "Genel Kısıtlar"):
-- Sıfır dış crate.
-- Kod İngilizce; yorum, test ve teşhis Türkçe. Test adları ASCII Türkçe.
-- Teşhiste çıkış kodu 2, stdout boş, dosya yazılmaz.
-- Teşhis metinleri yalnız `crates/erkin_syntax/src/diag.rs`'te durur. Güncel kod listesinin tek kaynağı o dosyadır.
+The same as M1's ([../m1/00-shared.md](../m1/00-shared.md) "General Constraints"):
+- Zero external crates.
+- Code in English; comments, tests and diagnostics in Turkish (at the time; now English). Test names in ASCII Turkish (at the time; now English).
+- On a diagnostic: exit code 2, empty stdout, no file written.
+- Diagnostic texts live only in `crates/erkin_syntax/src/diag.rs`. That file is the single source of the current code list.
 - W^X.
-- Kodlayıcı baytları Intel SDM'den türetilir.
-- Commit mesajı Türkçe olur ve `Co-Authored-By` satırıyla biter.
+- Encoder bytes are derived from the Intel SDM.
+- Commit messages in Turkish (at the time; now English), ending with a `Co-Authored-By` line.
 
-M2'ye özgü:
-- **Çekirdek optimizasyon yapmaz.** Sabit katlama yok; `2 + 3` çalışma anında toplanır. (`len("...")` bir istisna değildir: dize sabitinin özelliğidir, M1'den beri böyle.)
-- **Anlamlar (tasarım §5):**
-  - Tüm aritmetik ve karşılaştırma **işaretsizdir**. İşaretli olanlar adla yazılır: `slt`, `sle`, `sar`, `sdiv`, `srem`.
-  - Karşılaştırma 0/1 üretir ve dal yaymaz (`cmp` + `setcc`).
-  - Kaydırma miktarı x86 kuralıyla 64'e göre maskelenir, yani `1 << 64 == 1`. Bu belgelenir.
-  - Çalışma anında sıfıra bölme CPU tuzağıdır (SIGFPE). `uncle run` bunu 136 (128+8) çıkışıyla raporlar. Bu da belgelenir.
-- **Anahtar kelimeler** (M2 sonu): `fn let return if else label goto static raw clobbers`.
-- **Yerleşik adlar** (anahtar kelime değil; kullanıcı fonksiyonu ya da değişken olarak tanımlanamaz, `E0008`): `syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv`.
-- **Yeni teşhis kodları.** Bu plan yalnız bunları ekler:
+Specific to M2:
+- **The core does not optimise.** No constant folding; `2 + 3` is added at run time. (`len("...")` is not an exception: it is a property of the string literal, as it has been since M1.)
+- **Semantics (design §5):**
+  - All arithmetic and comparison is **unsigned**. Signed ones are written by name: `slt`, `sle`, `sar`, `sdiv`, `srem`.
+  - A comparison produces 0/1 and emits no branch (`cmp` + `setcc`).
+  - The shift amount is masked to 64 by the x86 rule, so `1 << 64 == 1`. This is documented.
+  - Division by zero at run time is a CPU trap (SIGFPE). `uncle run` reports it with exit 136 (128+8). This is documented too.
+- **Keywords** (end of M2): `fn let return if else label goto static raw clobbers`.
+- **Built-in names** (not keywords; they cannot be defined as user functions or variables, `E0008`): `syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv`.
+- **New diagnostic codes.** This plan adds only these:
 
-| Kod | Kurucu | Mesaj (öz) |
+| Code | Constructor | Message (gist) |
 |---|---|---|
-| E0034 | `no_value(name, span)` | `store*` değer üretmez, ifade içinde kullanılamaz |
-| E0035 | `unknown_label(name, span)` | tanımsız etiket |
-| E0036 | `static_is_address(name, span)` | `static` adı zaten adrestir: atanamaz, `&` alınamaz |
-| E0037 | `raw_byte_range(value, span)` | `raw` baytı 0..=255 olmalı |
-| E0038 | `bad_clobber(name, span)` | bilinmeyen yazmaç ya da `rsp`/`rbp` (çerçeve onlara dayanır) |
-| E0039 | `static_size_zero(name, span)` | `static` boyutu sıfır olamaz |
+| E0034 | `no_value(name, span)` | `store*` produces no value and cannot be used in an expression |
+| E0035 | `unknown_label(name, span)` | undefined label |
+| E0036 | `static_is_address(name, span)` | a `static` name is already an address: it cannot be assigned and `&` cannot be taken |
+| E0037 | `raw_byte_range(value, span)` | a `raw` byte must be 0..=255 |
+| E0038 | `bad_clobber(name, span)` | unknown register, or `rsp`/`rbp` (the frame relies on them) |
+| E0039 | `static_size_zero(name, span)` | a `static` size cannot be zero |
 
-`/`, `%` ve `!` çekirdekte yoktur. Lexer onları `Other` olarak bırakır, parser `E0006` verir: "çekirdekte yok; bir kontrat gerektirir".
+`/`, `%` and `!` are not in the core. The lexer leaves them as `Other` and the parser gives `E0006`: "not in the core; it needs a contract".
 
-## Kapsam dışı (bilerek)
+## Out of scope (on purpose)
 
-Bunlar M3'te kontratlarla gelir:
-- ulaşılamayan fonksiyonların ayıklanması
-- kullanılmayan fonksiyon uyarısı
-- uyarı altyapısı
+These come in M3 with contracts:
+- removing unreachable functions
+- the unused-function warning
+- the warning infrastructure
 - `while`/`for`
 
-## İnceleme Odağı
+## Review Focus
 
-1. **İşaretsiz karşılaştırma:** `(0 - 1) < 1` sonucu **0**'dır, `slt(0 - 1, 1)` sonucu **1**'dir. → Görev 6 ve Görev 7 testleri.
-2. **Kaydırma maskesi:** `1 << 64` → 1; `1 << 63 >> 63` → 1. → Görev 7 e2e.
-3. **Genişlik:** `store64(buf, 0)`, ardından `store8(buf, 0xFF)` yapılınca `load64(buf)` 255 olur. `load8`, 0xFF baytını 255'e sıfırla genişletir, işaretle değil. → Görev 6 ve Görev 7.
-4. **Etiket:** ileri `goto` (etiketten önce yazılmış) ve geri `goto` ikisi de çalışır. `if` bloğunun içinden dışarıdaki etikete atlamak serbesttir; etiketler fonksiyon kapsamlıdır. → Görev 4 ve Görev 7.
-5. **Sıfıra bölme:** `udiv(1, 0)` derlenir (sabit katlama yok) ve `uncle run` çıkışı 136 olur. → Görev 7.
+1. **Unsigned comparison:** `(0 - 1) < 1` is **0**, `slt(0 - 1, 1)` is **1**. → Task 6 and Task 7 tests.
+2. **Shift mask:** `1 << 64` → 1; `1 << 63 >> 63` → 1. → Task 7 e2e.
+3. **Width:** after `store64(buf, 0)` then `store8(buf, 0xFF)`, `load64(buf)` is 255. `load8` zero-extends the byte 0xFF to 255, not sign-extends. → Task 6 and Task 7.
+4. **Labels:** a forward `goto` (written before the label) and a backward `goto` both work. Jumping from inside an `if` block to a label outside it is allowed; labels are function-scoped. → Task 4 and Task 7.
+5. **Division by zero:** `udiv(1, 0)` compiles (no constant folding) and `uncle run` exits with 136. → Task 7.
 
-## Görev dizini ve dalgalar
+## Task index and waves
 
-Her oturum bu dosyayı ve **yalnız kendi görev dosyalarını** okur.
+Each session reads this file and **only its own task files**.
 
-| # | Dosya | Konu | Crate / alan | Bağlı | Dalga |
+| # | File | Topic | Crate / area | Depends on | Wave |
 |---|---|---|---|---|---|
-| 1 | [task-01.md](task-01.md) | lexer operatörleri, AST, parser | `erkin_syntax` | — | ✅ ana dalda |
-| 2 | [task-02.md](task-02.md) | IR tipleri + geçici kollar | `erkin_core/ir.rs`, `lower.rs`, `erkin_x86_64/codegen.rs` (yalnız geçici kol) | 1 | ✅ ana dalda |
-| 3 | [task-03.md](task-03.md) | kodlayıcı ekleri + ELF BSS segmenti | `erkin_x86_64/encode.rs`, `elf.rs` | — | ✅ ana dalda |
-| 4 | [task-04.md](task-04.md) | indirme (lower) | `erkin_core/lower.rs` | 1, 2 | ✅ ana dalda |
-| 5 | [task-05.md](task-05.md) | `uncle check` | `uncle` | 4 | ✅ ana dalda |
-| 6 | [task-06.md](task-06.md) | kod üretici | `erkin_x86_64/codegen.rs`, `lib.rs` | 2, 3 | ✅ ana dalda |
-| 7 | [task-07.md](task-07.md) | e2e: fib, fakt, cat, sınır testleri; `docs/spec.md` | `tests/e2e`, `examples/cat`, `docs` | 4, 6 ✅ bitti |
+| 1 | [task-01.md](task-01.md) | lexer operators, AST, parser | `erkin_syntax` | — | ✅ on main |
+| 2 | [task-02.md](task-02.md) | IR types + temporary arms | `erkin_core/ir.rs`, `lower.rs`, `erkin_x86_64/codegen.rs` (temporary arm only) | 1 | ✅ on main |
+| 3 | [task-03.md](task-03.md) | encoder additions + ELF BSS segment | `erkin_x86_64/encode.rs`, `elf.rs` | — | ✅ on main |
+| 4 | [task-04.md](task-04.md) | lowering (lower) | `erkin_core/lower.rs` | 1, 2 | ✅ on main |
+| 5 | [task-05.md](task-05.md) | `uncle check` | `uncle` | 4 | ✅ on main |
+| 6 | [task-06.md](task-06.md) | code generator | `erkin_x86_64/codegen.rs`, `lib.rs` | 2, 3 | ✅ on main |
+| 7 | [task-07.md](task-07.md) | e2e: fib, fact, cat, edge tests; `docs/spec.md` | `tests/e2e`, `examples/cat`, `docs` | 4, 6 ✅ done |
 
-Dalga 1'deki A ve B paralel çalışır. Dalga 2'deki C ve D de paralel çalışır: D, kod üreticiyi elle kurulmuş IR ile test eder, `lower`'a ihtiyaç duymaz.
+In wave 1, A and B run in parallel. In wave 2, C and D also run in parallel: D tests the code generator with hand-built IR and does not need `lower`.

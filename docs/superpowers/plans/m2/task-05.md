@@ -1,21 +1,21 @@
-### Görev 5: `uncle check`
+### Task 5: `uncle check`
 
-**Dosyalar:** `crates/uncle/src/{cli,main,build}.rs`, `crates/uncle/tests/cli.rs`
+**Files:** `crates/uncle/src/{cli,main,build}.rs`, `crates/uncle/tests/cli.rs`
 
-**Arayüzler:**
-- `cli.rs`: `Command::Check(BuildArgs)`. Biçim `uncle check <kaynak> [with -anahtar:değer ...]`. `to` ya da `as` verilirse ayrıştırma hatası olur: "`check` çıktı üretmez".
-- `build.rs`: `pub fn check(args: &BuildArgs) -> i32`. M1'deki `build_file` ile aynı yolu izler (proje çözme, config, `with -layer`, parse, `lower`), ama **kod üretmez ve hiçbir dosya ya da dizin yazmaz**. Ortak kısmı `build_file`'dan bir yardımcıya ayır; davranışı iki kez yazma.
-- Başarıda stdout'a tek satır: `sorun yok: <proje adı>`, çıkış 0. Teşhiste M1 biçimiyle stderr'e yazılır, çıkış 2.
-- `HELP` metnine `check` satırı eklenir.
+**Interfaces:**
+- `cli.rs`: `Command::Check(BuildArgs)`. The form is `uncle check <source> [with -switch:value ...]`. Giving `to` or `as` is a parse error: "`check` produces no output".
+- `build.rs`: `pub fn check(args: &BuildArgs) -> i32`. It follows the same path as M1's `build_file` (project resolution, config, `with -layer`, parse, `lower`), but **generates no code and writes no file or directory**. Move the shared part out of `build_file` into a helper; do not write the behaviour twice.
+- On success, one line to stdout: `ok: <project name>` (wave-1 English name; originally Turkish), exit 0. On a diagnostic, written to stderr in the M1 format, exit 2.
+- A `check` line is added to the `HELP` text.
 
-- [ ] **Adım 1: Başarısız testleri yaz** (`tests/cli.rs`)
+- [ ] **Step 1: Write the failing tests** (`tests/cli.rs`)
 
 ```rust
-#[test] fn check_temiz_proje()        // uncle new p; uncle check p → çıkış 0, stdout "sorun yok: p", p/target ve p/cache YOK
-#[test] fn check_hata_konumlu()       // kaynağa "goto yok" yaz → çıkış 2, stderr "E0035" ve ":satır:sütun"
-#[test] fn check_to_kabul_etmez()     // "check p to x" → çıkış 2
-#[test] fn help_check_icerir()
+#[test] fn check_clean_project()          // uncle new p; uncle check p → exit 0, stdout "ok: p", NO p/target and NO p/cache
+#[test] fn check_error_with_location()    // write "goto nowhere" into the source → exit 2, stderr "E0035" and ":line:col"
+#[test] fn check_rejects_to()             // "check p to x" → exit 2
+#[test] fn help_contains_check()
 ```
 
-- [ ] **Adım 2:** FAIL. **Adım 3:** Uygula. **Adım 4:** `cargo test -p uncle` → PASS.
-- [ ] **Adım 5: Commit** ("M2 Görev 5: uncle check").
+- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** `cargo test -p uncle` → PASS.
+- [ ] **Step 5: Commit** ("M2 Task 5: uncle check").

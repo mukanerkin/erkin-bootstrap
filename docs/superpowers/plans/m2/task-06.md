@@ -1,58 +1,58 @@
-### Görev 6: Kod üretici
+### Task 6: Code generator
 
-**Dosyalar:** `crates/erkin_x86_64/src/codegen.rs`. Gerekirse `lib.rs`. Görev 2'nin geçici kolu kaldırılır.
+**Files:** `crates/erkin_x86_64/src/codegen.rs`. `lib.rs` if needed. Task 2's temporary arm is removed.
 
-**Arayüzler:**
-- Tüketir: Görev 2'nin IR'ı, Görev 3'ün `Asm` metotları ve `layout` / `write_elf`.
-- `pub fn compile(module: &Module) -> Vec<u8>` imzası değişmez.
+**Interfaces:**
+- Consumes: Task 2's IR, Task 3's `Asm` methods and `layout` / `write_elf`.
+- The signature `pub fn compile(module: &Module) -> Vec<u8>` does not change.
 
-**Kurallar.** M1'in yığın modeli aynen sürer: her değer `push rax` ile yığına konur.
+**Rules.** M1's stack model carries on as it is: every value is put on the stack with `push rax`.
 
-| IR | Yayılan |
+| IR | Emitted |
 |---|---|
-| `Bin(op)` | `pop rcx` (b), `pop rax` (a), işlem, `push rax` |
+| `Bin(op)` | `pop rcx` (b), `pop rax` (a), the operation, `push rax` |
 | `Add Sub Mul And Or Xor` | `add/sub/imul/and/or/xor rax, rcx` |
 | `Shl Shr Sar` | `shl/shr/sar rax, cl` |
 | `Eq Ne Ult Ule Ugt Uge Slt Sle` | `cmp rax, rcx` · `setcc` (E, Ne, B, Be, A, Ae, L, Le) · `movzx eax, al` |
-| `Udiv` / `Urem` | `xor edx, edx` · `div rcx` · sonuç `rax` / `rdx`'te (`Urem` için `mov rax, rdx`) |
-| `Sdiv` / `Srem` | `cqo` · `idiv rcx` · aynı |
+| `Udiv` / `Urem` | `xor edx, edx` · `div rcx` · result in `rax` / `rdx` (`mov rax, rdx` for `Urem`) |
+| `Sdiv` / `Srem` | `cqo` · `idiv rcx` · the same |
 | `Neg` / `Not` | `pop rax` · `neg` / `not` · `push rax` |
 | `Load(w)` | `pop rax` · `load_rax(w)` · `push rax` |
-| `Store(w)` | `pop rcx` (v) · `pop rax` (adr) · `store_rax_rcx(w)` |
-| `AddrLocal(j)` / `AddrParam(i)` | `lea rax, [rbp + M1'deki ofset]` · `push rax` |
-| `AddrStatic(s)` | `lea rax, [rip + d]` (bss yaması) · `push rax` |
-| `Label(l)` | o fonksiyonun etiket tablosuna `l → mevcut ofset` |
-| `Jump(l)` / `JumpIfZero(l)` | `jmp rel32` / `pop rax; test rax, rax; jz rel32`. Fonksiyon sonunda yamalanır |
-| `Argc` | `lea rax, [rip + saklanan_rsp]` · `mov rax, [rax]` · `mov rax, [rax]` · `push rax` |
-| `Argv` | `pop rcx` · `shl rcx, 3` · `lea rax, [rip + saklanan_rsp]` · `mov rax, [rax]` · `add rax, rcx` · `mov rax, [rax+8]` · `push rax` |
-| `Raw(b)` | baytlar olduğu gibi |
+| `Store(w)` | `pop rcx` (v) · `pop rax` (addr) · `store_rax_rcx(w)` |
+| `AddrLocal(j)` / `AddrParam(i)` | `lea rax, [rbp + the M1 offset]` · `push rax` |
+| `AddrStatic(s)` | `lea rax, [rip + d]` (bss patch) · `push rax` |
+| `Label(l)` | `l → current offset` in that function's label table |
+| `Jump(l)` / `JumpIfZero(l)` | `jmp rel32` / `pop rax; test rax, rax; jz rel32`. Patched at the end of the function |
+| `Argc` | `lea rax, [rip + saved_rsp]` · `mov rax, [rax]` · `mov rax, [rax]` · `push rax` |
+| `Argv` | `pop rcx` · `shl rcx, 3` · `lea rax, [rip + saved_rsp]` · `mov rax, [rax]` · `add rax, rcx` · `mov rax, [rax+8]` · `push rax` |
+| `Raw(b)` | the bytes as they are |
 
-- **BSS düzeni:**
-  - Static'ler sırayla, her biri 8'e hizalı yerleştirilir.
-  - `uses_args` ise en sona 8 baytlık `saklanan_rsp` yuvası eklenir.
-  - `bss_len` = toplam. `write_elf`'e verilir.
+- **BSS layout:**
+  - Statics are placed in order, each aligned to 8.
+  - If `uses_args`, an 8-byte `saved_rsp` slot is added at the end.
+  - `bss_len` = the total. It is passed to `write_elf`.
 - **`_start`:**
-  - `uses_args` ise başına `mov rax, rsp` · `lea rcx, [rip + saklanan_rsp]` · `mov [rcx], rax` eklenir, sonra M1'deki dört komut gelir.
-  - `uses_args` değilse M1'deki `_start` **bayt bayt aynı** kalır.
-- **`main` için hizalama:** M1'deki gibi; `_start`'ta ek bir hizalama yok.
+  - If `uses_args`, `mov rax, rsp` · `lea rcx, [rip + saved_rsp]` · `mov [rcx], rax` is added at the start, followed by M1's four instructions.
+  - If not `uses_args`, M1's `_start` stays **identical byte for byte**.
+- **Alignment for `main`:** as in M1; no extra alignment in `_start`.
 
-- [ ] **Adım 1: Başarısız testleri yaz.** IR elle kurulur, `lower` kullanılmaz; bu görev Görev 4 ile paralel yürüyor. Testler M1'deki `calistir` yardımcısıyla gerçekten çalıştırılır.
+- [ ] **Step 1: Write the failing tests.** The IR is built by hand, `lower` is not used; this task runs in parallel with Task 4. The tests really run the programs, using M1's `run` helper.
 
 ```rust
-fn tek_main(body: Vec<Inst>, locals: u32, labels: u32) -> Module   // yardımcı
-#[test] fn toplama()          // PushInt(2), PushInt(3), Bin(Add), Return → çıkış 5
-#[test] fn cikarma_sirasi()   // 10 - 3 → 7  (a ve b sırası)
-#[test] fn isaretsiz_kucuk()  // PushInt(u64::MAX) < PushInt(1) → 0
-#[test] fn isaretli_kucuk()   // Slt(u64::MAX, 1) → 1
-#[test] fn bolme_ve_kalan()   // Udiv(17,5)=3, Urem(17,5)=2, Sdiv(-17,5) → -3 (çıkış 253)
-#[test] fn kaydirma_maske()   // Shl(1, 64) → 1
-#[test] fn sayac_dongusu()    // Label/JumpIfZero/Jump ile 0'dan 10'a sayan döngü → 10
-#[test] fn bss_yaz_oku()      // statics=[8]; Store(W64) 300, sonra Store(W8) 0xFF ilk bayta, Load(W64) → 256+255=511 → çıkış 511&255=255; ve Load(W8) → 255
-#[test] fn argc_bir()         // uses_args; Argc → çıkış 1
-#[test] fn argv_sifir_ilk_bayt() // Argv(0)'ın ilk baytı '/' ya da '.' değil — Load(W8) sıfırdan farklı → çıkış != 0
-#[test] fn raw_nop()          // Raw([0x90]) arada → davranış değişmez
-#[test] fn args_yoksa_start_m1_ile_ayni() // start baytları M1 testindeki dizinin aynısı
+fn single_main(body: Vec<Inst>, locals: u32, labels: u32) -> Module   // helper
+#[test] fn addition()                    // PushInt(2), PushInt(3), Bin(Add), Return → exit 5
+#[test] fn subtraction_order()           // 10 - 3 → 7  (order of a and b)
+#[test] fn unsigned_less()               // PushInt(u64::MAX) < PushInt(1) → 0
+#[test] fn signed_less()                 // Slt(u64::MAX, 1) → 1
+#[test] fn division_and_remainder()      // Udiv(17,5)=3, Urem(17,5)=2, Sdiv(-17,5) → -3 (exit 253)
+#[test] fn shift_mask()                  // Shl(1, 64) → 1
+#[test] fn counter_loop()                // a loop counting from 0 to 10 with Label/JumpIfZero/Jump → 10
+#[test] fn bss_write_read()              // statics=[8]; Store(W64) 300, then Store(W8) 0xFF to the first byte, Load(W64) → 256+255=511 → exit 511&255=255; and Load(W8) → 255
+#[test] fn argc_one()                    // uses_args; Argc → exit 1
+#[test] fn argv_zero_first_byte()        // the first byte of Argv(0) is not '/' or '.' — Load(W8) nonzero → exit != 0
+#[test] fn raw_nop()                     // Raw([0x90]) in between → behaviour unchanged
+#[test] fn start_same_as_m1_without_args() // start bytes identical to the sequence in the M1 test
 ```
 
-- [ ] **Adım 2:** FAIL. **Adım 3:** Uygula. **Adım 4:** `cargo test -p erkin_x86_64` → PASS.
-- [ ] **Adım 5: Commit** ("M2 Görev 6: çekirdeğin tamamı için kod üretimi").
+- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** `cargo test -p erkin_x86_64` → PASS.
+- [ ] **Step 5: Commit** ("M2 Task 6: code generation for the whole core").

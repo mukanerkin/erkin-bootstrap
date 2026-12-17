@@ -1,13 +1,13 @@
-### Görev 2: IR tipleri ve geçici kollar
+### Task 2: IR types and temporary arms
 
-**Amaç:** Dalga 2'deki iki oturumun (indirme ve kod üretici) paralel yazabilmesi için IR **sözleşmesini** önceden sabitlemek. Bu görev davranış eklemez.
+**Purpose:** Fix the IR **contract** in advance so the two wave-2 sessions (lowering and the code generator) can write in parallel. This task adds no behaviour.
 
-**Dosyalar:**
+**Files:**
 - `crates/erkin_core/src/ir.rs`
-- `crates/erkin_core/src/lower.rs`: yalnız geçici kollar
-- `crates/erkin_x86_64/src/codegen.rs`: yalnız geçici kol
+- `crates/erkin_core/src/lower.rs`: temporary arms only
+- `crates/erkin_x86_64/src/codegen.rs`: temporary arm only
 
-**Arayüzler — üretir (`ir.rs`).** Yığın etkisi `önce → sonra` biçiminde yazılmıştır:
+**Interfaces — produces (`ir.rs`).** The stack effect is written as `before → after`:
 
 ```rust
 pub type LabelId = u32;
@@ -21,29 +21,29 @@ pub struct Function { pub name: String, pub params: u32, pub locals: u32, pub la
     Eq, Ne, Ult, Ule, Ugt, Uge, Slt, Sle,
     Udiv, Urem, Sdiv, Srem,
 }
-// Inst'e eklenenler (M1 varyantları aynen kalır):
-Bin(BinOp),          // a b → (a op b)       b üstte
-Neg, Not,            // a → -a / !a (bit tersi)
-Load(Width),         // adr → değer          (sıfırla genişletir)
-Store(Width),        // adr v →              (değer bırakmaz)
-AddrLocal(u32),      // → yerelin adresi
-AddrParam(u32),      // → parametrenin adresi
-AddrStatic(StaticId),// → static'in adresi
-Label(LabelId),      // (yığın değişmez)
+// Added to Inst (the M1 variants stay as they are):
+Bin(BinOp),          // a b → (a op b)       b on top
+Neg, Not,            // a → -a / !a (bitwise not)
+Load(Width),         // addr → value         (zero-extends)
+Store(Width),        // addr v →             (leaves no value)
+AddrLocal(u32),      // → address of the local
+AddrParam(u32),      // → address of the parameter
+AddrStatic(StaticId),// → address of the static
+Label(LabelId),      // (stack unchanged)
 Jump(LabelId),
-JumpIfZero(LabelId), // c →   c == 0 ise atlar
+JumpIfZero(LabelId), // c →   jumps if c == 0
 Argc,                // → argc
-Argv,                // i → argv[i] (NUL ile biten dizenin adresi)
-Raw(Vec<u8>),        // (yığın değişmez) baytlar olduğu gibi yayılır
+Argv,                // i → argv[i] (address of a NUL-terminated string)
+Raw(Vec<u8>),        // (stack unchanged) the bytes are emitted as they are
 ```
 
-**Geçici kollar.** Sessizlik yasağı bunlar için de geçerlidir:
-- `lower.rs`: yeni AST varyantları görülürse `diag::not_in_core_yet(<yapının adı>, span)` döner. Örnek: `if` için `"if"`. Böylece Görev 4'e kadar dil, M1 davranışıyla tutarlı kalır.
-- `lower.rs`: `Module` kurulurken `statics: vec![]` ve `uses_args: false` verilir; her `Function` için `labels: 0`.
-- `codegen.rs`: `match` yeni `Inst` varyantları için tek bir kol alır: `other => unreachable!("M2: {other:?} için kod üretimi Görev 6'da")`. `lower` bu varyantları henüz üretmediği için bu kola ulaşılamaz.
+**Temporary arms.** The no-silence rule applies to these too:
+- `lower.rs`: if a new AST variant is seen, it returns `diag::not_in_core_yet(<name of the construct>, span)`. Example: `"if"` for `if`. This keeps the language consistent with M1 behaviour until Task 4.
+- `lower.rs`: when building `Module`, pass `statics: vec![]` and `uses_args: false`; `labels: 0` for every `Function`.
+- `codegen.rs`: the `match` gets a single arm for the new `Inst` variants: `other => unreachable!("M2: code generation for {other:?} is in Task 6")`. Because `lower` does not produce these variants yet, the arm is unreachable.
 
-- [ ] **Adım 1:** `ir.rs` tiplerini ekle. Tüm varyantlara `#[derive(Debug, Clone, PartialEq)]` (M1'deki gibi).
-- [ ] **Adım 2:** Geçici kolları ekle. `cargo build` sıfır uyarı vermeli, `cargo test` (tüm workspace) M1'deki gibi yeşil kalmalı.
-- [ ] **Adım 3: Test ekle** (`lower.rs`): `if_henuz_indirilmez` → `"fn main() { if 1 { } }"` lower'da E0006 verir, mesajda "if" geçer.
-- [ ] **Adım 4:** `cargo test` → PASS.
-- [ ] **Adım 5: Commit** ("M2 Görev 2: IR sözleşmesi ve geçici kollar").
+- [ ] **Step 1:** Add the `ir.rs` types. All variants get `#[derive(Debug, Clone, PartialEq)]` (as in M1).
+- [ ] **Step 2:** Add the temporary arms. `cargo build` must give zero warnings, and `cargo test` (the whole workspace) must stay green as in M1.
+- [ ] **Step 3: Add a test** (`lower.rs`): `if_not_lowered_yet` → `"fn main() { if 1 { } }"` gives E0006 in lower, and the message contains "if".
+- [ ] **Step 4:** `cargo test` → PASS.
+- [ ] **Step 5: Commit** ("M2 Task 2: IR contract and temporary arms").
