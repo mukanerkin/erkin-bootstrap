@@ -149,7 +149,7 @@ fn const_in_expression_same_as_literal() {
 
 #[test]
 fn const_size() {
-    // N = 16: `static b[N]`, `let t[N]`, `static a: [u8; N]`, `let z: [u8; N]` all 16 bayt.
+    // N = 16: `static b[N]`, `let t[N]`, `static a: [u8; N]`, `let z: [u8; N]` all 16 bytes.
     // b[15] = 3, a[15] = 4, t[15] = 5, z[15] = 6: 18.
     let a = project("size-a", "types", &[("src/p.erkin", "@sys\nconst N = 16\nconst LAST = 15\nstatic b[N]\nstatic a: [u8; N]\n\nfn main() -> u64 {\n    let t[N]\n    let z: [u8; N]\n    store8(b + LAST, 3)\n    a[LAST] = 4\n    store8(t + LAST, 5)\n    z[LAST] = 6\n    return load8(b + LAST) + a[LAST] as u64 + load8(t + LAST) + z[LAST] as u64\n}\n")]);
     let b = project("size-b", "types", &[("src/p.erkin", "@sys\nstatic b[16]\nstatic a: [u8; 16]\n\nfn main() -> u64 {\n    let t[16]\n    let z: [u8; 16]\n    store8(b + 15, 3)\n    a[15] = 4\n    store8(t + 15, 5)\n    z[15] = 6\n    return load8(b + 15) + a[15] as u64 + load8(t + 15) + z[15] as u64\n}\n")]);

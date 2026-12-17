@@ -377,7 +377,7 @@ fn pointer_scaling_directly() {
         // in `[u32; 4]` the address p + 1 is 4 more than p: (q as word) − (p as word) = 4.
         // In @sys word → u64 return needs `as`.
     let source = "@sys\nfn main() -> u64 {\n    let a: [u32; 4]\n    let p: *u32 = &a\n    let q: *u32 = p + 1\n    return ((q as word) - (p as word)) as u64\n}\n";
-    typed_runs("sys", source, 4, "*u32 + 1 → 4 bayt");
+    typed_runs("sys", source, 4, "*u32 + 1 → 4 bytes");
 }
 
 #[test]
