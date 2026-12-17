@@ -1,26 +1,26 @@
-//! M4-2 kör test takımı: `types` kontratının tamsayı kuralları, yalnız sözleşmeden
-//! (`docs/superpowers/plans/m4-2/00-ortak.md`, "Tür kuralları" ve "Teşhisler") türetildi.
-//! Kontrat görülmeden yazıldı; her beklenen değerin yanında elle yapılmış hesabı durur.
+//! M4-2 blind test suite: the integer rules of the `types` contract, derived only from the specification
+//! (`docs/superpowers/plans/m4-2/00-shared.md`, "Type rules" and "Diagnostics").
+//! Written without seeing the contract; next to each expected value stands the hand-made calculation.
 //!
-//! İki düzen var:
-//! - `tests/m42/<proje>/`: çok denetimli programlar. `vakalar/<ad>.erkin` projenin girişine
-//!   kopyalanıp koşulur; program 0 döndürürse bütün denetimler doğrudur, n döndürürse n. denetim düştü.
-//! - Satır içi kaynaklar: tek değerli ve teşhis testleri geçici bir `p` projesinde koşar
-//!   (konum denetimleri `p.erkin:satır:sütun` bakar).
+//! There are two layouts:
+//! - `tests/m42/<project>/`: programs with many checks. `cases/<name>.erkin` is copied to the project's entry
+//!   and run; if the program returns 0 all checks hold, if it returns n the n-th check failed.
+//! - Inline sources: single-value and diagnostic tests run in a temporary project `p`
+//!   (position checks look at `p.erkin:line:column`).
 //!
-//! Teşhis konumları çekirdeğin düğüm konumlarından gelir: ikili düğüm sol işlenenin başı,
-//! tekli `-` işaretin kendisi, `param` düğümü fonksiyonun konumu (`fn` kelimesi).
+//! Diagnostic positions come from the node positions of the core: a binary node is the start of the left operand,
+//! a unary `-` is the sign itself, a `param` node is the position of the function (the `fn` word).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Depo kökü (`crates/uncle` iki seviye yukarıda).
+/// Root of the repository (`crates/uncle` is two levels up).
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
+    // The counter keeps the directories of two tests that pick the same label apart.
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("uncle-m42-{}-{}-{}", std::process::id(), n, tag));
@@ -30,10 +30,10 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn contracts_dir() -> PathBuf {
-    std::fs::canonicalize(root().join("contracts")).expect("depo kökünde contracts/ olmalı")
+    std::fs::canonicalize(root().join("contracts")).expect("contracts/ must exist at the repo root")
 }
 
-/// Kurulum dizini depodaki `contracts/`; kullanıcı dizini boş bir geçici dizin.
+/// The install directory is the repo's `contracts/`; the user directory is an empty temporary directory.
 fn uncle(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_uncle"));
     c.env("UNCLE_CONTRACTS_DIR", contracts_dir()).env("ERKIN_HOME", home);
@@ -44,13 +44,13 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-fn komut(alt: &str, dir: &Path) -> Output {
+fn command(sub: &str, dir: &Path) -> Output {
     let home = temp_dir("home");
-    uncle(&home).arg(alt).arg(dir).output().unwrap()
+    uncle(&home).arg(sub).arg(dir).output().unwrap()
 }
 
-/// `tests/m42/<ad>` projesini (cache/target hariç) geçici bir dizine kopyalar.
-fn kopyala(ad: &str) -> PathBuf {
+/// Copies project `tests/m42/<name>` (except cache/target) to a temporary directory.
+fn copy_project(name: &str) -> PathBuf {
     fn rec(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for e in std::fs::read_dir(from).unwrap() {
@@ -63,81 +63,81 @@ fn kopyala(ad: &str) -> PathBuf {
             if f.is_dir() { rec(&f, &t) } else { std::fs::copy(&f, &t).map(|_| ()).unwrap() }
         }
     }
-    let to = temp_dir(ad).join(ad);
-    rec(&root().join("tests/m42").join(ad), &to);
+    let to = temp_dir(name).join(name);
+    rec(&root().join("tests/m42").join(name), &to);
     to
 }
 
-/// Projeyi kopyalar ve `vakalar/<vaka>.erkin` dosyasını girişin yerine koyar.
-fn vaka(proje: &str, ad: &str) -> PathBuf {
-    let dir = kopyala(proje);
-    let kaynak = std::fs::read_to_string(dir.join(format!("cases/{ad}.erkin"))).unwrap();
-    std::fs::write(dir.join(format!("src/{proje}.erkin")), kaynak).unwrap();
+/// Copies the project and puts `cases/<case>.erkin` in place of the entry.
+fn case(project: &str, name: &str) -> PathBuf {
+    let dir = copy_project(project);
+    let source = std::fs::read_to_string(dir.join(format!("cases/{name}.erkin"))).unwrap();
+    std::fs::write(dir.join(format!("src/{project}.erkin")), source).unwrap();
     dir
 }
 
-/// Kopyadaki config'in `contracts = [...]` satırını `liste` yapar.
-fn liste_degistir(dir: &Path, liste: &str) {
+/// Makes the `contracts = [...]` line of the copy's config `list`.
+fn set_list(dir: &Path, list: &str) {
     let yol = dir.join("src/config.erkin");
     let cfg = std::fs::read_to_string(&yol).unwrap();
-    let yeni: Vec<String> = cfg
+    let new_project: Vec<String> = cfg
         .lines()
-        .map(|l| if l.starts_with("contracts") { format!("contracts = {liste}") } else { l.to_string() })
+        .map(|l| if l.starts_with("contracts") { format!("contracts = {list}") } else { l.to_string() })
         .collect();
-    std::fs::write(&yol, yeni.join("\n") + "\n").unwrap();
+    std::fs::write(&yol, new_project.join("\n") + "\n").unwrap();
 }
 
-/// Geçici `p` projesi: config katmanı `katman`, kontratlar `liste`, giriş `kaynak`.
-fn yeni(katman: &str, liste: &str, kaynak: &str) -> PathBuf {
+/// Temporary project `p`: config layer `layer`, contracts `list`, entry `source`.
+fn new_project(layer: &str, list: &str, source: &str) -> PathBuf {
     let dir = temp_dir("p").join("p");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/config.erkin"),
-        format!("layer = {katman}\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {liste}\n"),
+        format!("layer = {layer}\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {list}\n"),
     )
     .unwrap();
-    std::fs::write(dir.join("src/p.erkin"), kaynak).unwrap();
+    std::fs::write(dir.join("src/p.erkin"), source).unwrap();
     dir
 }
 
-/// `uncle run`: çıkış `beklenen` olmalı ve stderr boş kalmalı (teşhisin çıkış kodu da 2'dir;
-/// stderr denetimi olmasa 2 bekleyen bir test teşhisle yanlışlıkla geçerdi).
-fn kosar(dir: &Path, beklenen: i32, gerekce: &str) {
-    let o = komut("run", dir);
-    assert!(o.stderr.is_empty(), "teşhis olmamalı ({gerekce}): {}", out(&o));
-    assert_eq!(o.status.code(), Some(beklenen), "{gerekce}: {}", out(&o));
+/// `uncle run`: the exit must be `expected` and stderr must stay empty (the exit code of a diagnostic is 2 too;
+/// without the stderr check a test expecting 2 would pass by accident on a diagnostic).
+fn runs(dir: &Path, expected: i32, reason: &str) {
+    let o = command("run", dir);
+    assert!(o.stderr.is_empty(), "there must be no diagnostic ({reason}): {}", out(&o));
+    assert_eq!(o.status.code(), Some(expected), "{reason}: {}", out(&o));
 }
 
-/// `types` ile satır içi kaynağı koşar.
-fn tur_kosar(katman: &str, kaynak: &str, beklenen: i32, gerekce: &str) {
-    kosar(&yeni(katman, "[types]", kaynak), beklenen, gerekce);
+/// Runs an inline source with `types`.
+fn typed_runs(layer: &str, source: &str, expected: i32, reason: &str) {
+    runs(&new_project(layer, "[types]", source), expected, reason);
 }
 
-/// Çok denetimli vaka: 0 dönmeli; başka bir değer düşen denetimin numarasıdır.
-fn vaka_gecer(proje: &str, ad: &str) {
-    let o = komut("run", &vaka(proje, ad));
-    assert!(o.stderr.is_empty(), "{proje}/{ad}: teşhis olmamalı: {}", out(&o));
-    assert_eq!(o.status.code(), Some(0), "{proje}/{ad}: çıkış kodu düşen denetimin numarası: {}", out(&o));
+/// A case with many checks: it must return 0; any other value is the number of the check that failed.
+fn case_passes(project: &str, name: &str) {
+    let o = command("run", &case(project, name));
+    assert!(o.stderr.is_empty(), "{project}/{name}: there must be no diagnostic: {}", out(&o));
+    assert_eq!(o.status.code(), Some(0), "{project}/{name}: the exit code is the number of the failed check: {}", out(&o));
 }
 
-/// Teşhis beklenir: çıkış 2, stdout boş, çıktı dosyası yazılmamış; stderr döner.
-fn teshis(o: &Output, dir: &Path) -> String {
-    assert_eq!(o.status.code(), Some(2), "teşhis çıkış kodu 2 olmalı: {}", out(o));
-    assert!(o.stdout.is_empty(), "stdout boş olmalı: {}", out(o));
-    assert!(!dir.join("target").exists(), "teşhiste çıktı yazılmamalı");
+/// A diagnostic is expected: exit 2, empty stdout, no output file written; returns stderr.
+fn expect_diag(o: &Output, dir: &Path) -> String {
+    assert_eq!(o.status.code(), Some(2), "the diagnostic exit code must be 2: {}", out(o));
+    assert!(o.stdout.is_empty(), "stdout must be empty: {}", out(o));
+    assert!(!dir.join("target").exists(), "no output must be written on a diagnostic");
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// `types` ile `check`: kontratın kendi teşhisi (E0045, mesajda `types`) beklenir. Konum
-/// `p.erkin:<konum>` olmalı ve mesaj `parcalar`'ın hepsini içermeli.
-fn red(katman: &str, kaynak: &str, konum: &str, parcalar: &[&str]) -> String {
-    let dir = yeni(katman, "[types]", kaynak);
-    let e = teshis(&komut("check", &dir), &dir);
-    assert!(e.contains("E0045") && e.contains("types"), "`types` kontratının E0045 teşhisi: {e}");
-    // Konum tam eşleşir: "2:1" aranırken "2:18" kabul edilmez.
-    assert!(e.contains(&format!("p.erkin:{konum}\n")), "konum {konum} olmalı: {e}");
-    for p in parcalar {
-        assert!(e.contains(p), "mesaj `{p}` içermeli: {e}");
+/// `check` with `types`: the contract's own diagnostic (E0045, `types` in the message) is expected. The position
+/// must be `p.erkin:<position>` and the message must contain all of `parts`.
+fn rejects(layer: &str, source: &str, position: &str, parts: &[&str]) -> String {
+    let dir = new_project(layer, "[types]", source);
+    let e = expect_diag(&command("check", &dir), &dir);
+    assert!(e.contains("E0045") && e.contains("types"), "the E0045 diagnostic of the `types` contract: {e}");
+    // The position matches exactly: when looking for "2:1", "2:18" is not accepted.
+    assert!(e.contains(&format!("p.erkin:{position}\n")), "the position must be {position}: {e}");
+    for p in parts {
+        assert!(e.contains(p), "the message must contain `{p}`: {e}");
     }
     e
 }
@@ -145,653 +145,653 @@ fn red(katman: &str, kaynak: &str, konum: &str, parcalar: &[&str]) -> String {
 // ───────────────────────── Sarma ─────────────────────────
 
 #[test]
-fn sarma_proje_girisi() {
-    // x: u8 = 0 − 1 → 255; y: i8 = 127 + 1 → −128 doğrulanır, 255 döner.
-    kosar(&kopyala("wrap"), 255, "u8 0 − 1 = 255 olmalı (i8 denetimi düşerse 1)");
+fn wrap_project_entry() {
+    // x: u8 = 0 − 1 → 255; y: i8 = 127 + 1 → −128 is verified, 255 is returned.
+    runs(&copy_project("wrap"), 255, "u8 0 − 1 = 255 must hold (1 if the i8 check fails)");
 }
 
 #[test]
-fn sarma_u8() {
-    vaka_gecer("wrap", "u8");
+fn wrap_u8() {
+    case_passes("wrap", "u8");
 }
 
 #[test]
-fn sarma_u16() {
-    vaka_gecer("wrap", "u16");
+fn wrap_u16() {
+    case_passes("wrap", "u16");
 }
 
 #[test]
-fn sarma_u32() {
-    vaka_gecer("wrap", "u32");
+fn wrap_u32() {
+    case_passes("wrap", "u32");
 }
 
 #[test]
-fn sarma_i8() {
-    vaka_gecer("wrap", "i8");
+fn wrap_i8() {
+    case_passes("wrap", "i8");
 }
 
 #[test]
-fn sarma_i16() {
-    vaka_gecer("wrap", "i16");
+fn wrap_i16() {
+    case_passes("wrap", "i16");
 }
 
 #[test]
-fn sarma_i32() {
-    vaka_gecer("wrap", "i32");
+fn wrap_i32() {
+    case_passes("wrap", "i32");
 }
 
 #[test]
-fn sarma_64_bit_dokunulmaz() {
-    vaka_gecer("wrap", "wide");
+fn wrap_64_bit_untouched() {
+    case_passes("wrap", "wide");
 }
 
 #[test]
-fn sarma_atamada_da_kanonik() {
-    // İnceleme odağı 1: `x = x - 1` u8'de 255, `y = y + 1` i8'de −128 (as u8 → 0x80 = 128).
-    let kaynak = "@metal\nfn main() {\n    let x: u8 = 0\n    x = x - 1\n    let y: i8 = 127\n    y = y + 1\n    if x != 255 { return 1 }\n    return y as u8\n}\n";
-    tur_kosar("metal", kaynak, 128, "y = 127 + 1 → −128; as u8 → 128");
+fn wrap_in_assignment_canonical() {
+    // Focus of the review 1: `x = x - 1` is 255 in u8, `y = y + 1` is −128 in i8 (as u8 → 0x80 = 128).
+    let source = "@metal\nfn main() {\n    let x: u8 = 0\n    x = x - 1\n    let y: i8 = 127\n    y = y + 1\n    if x != 255 { return 1 }\n    return y as u8\n}\n";
+    typed_runs("metal", source, 128, "y = 127 + 1 → −128; as u8 → 128");
 }
 
-// ───────────────────────── İşaretli ─────────────────────────
+// ───────────────────────── Signed ─────────────────────────
 
 #[test]
-fn isaretli_proje_girisi() {
-    // `a > b` yanlış (−1 > 1), −7 / 2 = −3 → as u8 = 0xFD = 253.
-    kosar(&kopyala("signed"), 253, "−7 / 2 = −3; as u8 → 253");
-}
-
-#[test]
-fn isaretli_karsilastirma_i8() {
-    vaka_gecer("signed", "cmp_i8");
+fn signed_project_entry() {
+    // `a > b` is false (−1 > 1), −7 / 2 = −3 → as u8 = 0xFD = 253.
+    runs(&copy_project("signed"), 253, "−7 / 2 = −3; as u8 → 253");
 }
 
 #[test]
-fn isaretli_karsilastirma_i32() {
-    vaka_gecer("signed", "cmp_i32");
+fn signed_comparison_i8() {
+    case_passes("signed", "cmp_i8");
 }
 
 #[test]
-fn isaretli_karsilastirma_i64() {
-    vaka_gecer("signed", "cmp_i64");
+fn signed_comparison_i32() {
+    case_passes("signed", "cmp_i32");
 }
 
 #[test]
-fn isaretli_bolme_i8() {
-    vaka_gecer("signed", "div_i8");
+fn signed_comparison_i64() {
+    case_passes("signed", "cmp_i64");
 }
 
 #[test]
-fn isaretli_bolme_i32() {
-    vaka_gecer("signed", "div_i32");
+fn signed_division_i8() {
+    case_passes("signed", "div_i8");
 }
 
 #[test]
-fn isaretli_bolme_i64() {
-    vaka_gecer("signed", "div_i64");
+fn signed_division_i32() {
+    case_passes("signed", "div_i32");
 }
 
 #[test]
-fn isaretsiz_bolme_udiv() {
-    vaka_gecer("signed", "div_unsigned");
+fn signed_division_i64() {
+    case_passes("signed", "div_i64");
 }
 
 #[test]
-fn isaretli_sag_kaydirma_sar() {
-    vaka_gecer("signed", "shift_right");
+fn unsigned_division_udiv() {
+    case_passes("signed", "div_unsigned");
 }
 
 #[test]
-fn isaretli_eksi_yedi_bolu_iki() {
-    // İnceleme odağı 2: −7 / 2 = −3 (0xFD = 253), −7 % 2 = −1 (0xFF = 255); 253 + 255 = 508 → & 255 = 252.
-    let kaynak = "@metal\nfn main() {\n    let a: i32 = -7\n    let q = a / 2\n    let r = a % 2\n    return (q as u8) + (r as u8)\n}\n";
-    tur_kosar("metal", kaynak, 252, "(−3 as u8) + (−1 as u8) = 253 + 255 = 508 → u8'de 252");
+fn signed_right_shift_sar() {
+    case_passes("signed", "shift_right");
 }
 
-// ───────────────────────── Kaydırma maskesi ─────────────────────────
+#[test]
+fn signed_minus_seven_divided_by_two() {
+    // Focus of the review 2: −7 / 2 = −3 (0xFD = 253), −7 % 2 = −1 (0xFF = 255); 253 + 255 = 508 → & 255 = 252.
+    let source = "@metal\nfn main() {\n    let a: i32 = -7\n    let q = a / 2\n    let r = a % 2\n    return (q as u8) + (r as u8)\n}\n";
+    typed_runs("metal", source, 252, "(−3 as u8) + (−1 as u8) = 253 + 255 = 508 → u8'de 252");
+}
+
+// ───────────────────────── Shift mask ─────────────────────────
 
 #[test]
-fn kaydirma_maskesi_u32_otuz_uc() {
+fn shift_mask_u32_thirty_three() {
     // 33 & 31 = 1 → 1 << 1 = 2 (maskesiz olsa 1 << 33 = 2^33 → & 0xFFFFFFFF = 0).
-    tur_kosar("metal", "@metal\nfn main() {\n    let x: u32 = 1\n    return x << 33\n}\n", 2, "u32 1 << 33 → 2");
+    typed_runs("metal", "@metal\nfn main() {\n    let x: u32 = 1\n    return x << 33\n}\n", 2, "u32 1 << 33 → 2");
 }
 
 #[test]
-fn kaydirma_maskesi_u32_otuz_iki() {
+fn shift_mask_u32_thirty_two() {
     // 32 & 31 = 0 → 1 (maskesiz olsa 2^32 → & 0xFFFFFFFF = 0).
-    tur_kosar("metal", "@metal\nfn main() {\n    let x: u32 = 1\n    return x << 32\n}\n", 1, "u32 1 << 32 → 1");
+    typed_runs("metal", "@metal\nfn main() {\n    let x: u32 = 1\n    return x << 32\n}\n", 1, "u32 1 << 32 → 1");
 }
 
 #[test]
-fn kaydirma_maskesi_u8_dokuz() {
+fn shift_mask_u8_nine() {
     // 9 & 7 = 1 → 2 (maskesiz olsa 0x200 → & 0xFF = 0).
-    tur_kosar("metal", "@metal\nfn main() {\n    let y: u8 = 1\n    return y << 9\n}\n", 2, "u8 1 << 9 → 2");
+    typed_runs("metal", "@metal\nfn main() {\n    let y: u8 = 1\n    return y << 9\n}\n", 2, "u8 1 << 9 → 2");
 }
 
 #[test]
-fn kaydirma_maskesi_u16_on_yedi() {
+fn shift_mask_u16_seventeen() {
     // 17 & 15 = 1 → 2 (maskesiz olsa 0x20000 → & 0xFFFF = 0).
-    tur_kosar("metal", "@metal\nfn main() {\n    let y: u16 = 1\n    return y << 17\n}\n", 2, "u16 1 << 17 → 2");
+    typed_runs("metal", "@metal\nfn main() {\n    let y: u16 = 1\n    return y << 17\n}\n", 2, "u16 1 << 17 → 2");
 }
 
 #[test]
-fn kaydirma_maskesi_sag_u8() {
+fn shift_mask_right_u8() {
     // 9 & 7 = 1 → 128 >> 1 = 64 (maskesiz olsa 128 >> 9 = 0).
-    tur_kosar("metal", "@metal\nfn main() {\n    let y: u8 = 128\n    return y >> 9\n}\n", 64, "u8 128 >> 9 → 64");
+    typed_runs("metal", "@metal\nfn main() {\n    let y: u8 = 128\n    return y >> 9\n}\n", 64, "u8 128 >> 9 → 64");
 }
 
 #[test]
-fn kaydirma_maskesi_sag_i8() {
+fn shift_mask_right_i8() {
     // 9 & 7 = 1 → sar(−128, 1) = −64 → as u8 = 0xC0 = 192 (maskesiz olsa sar(−128, 9) = −1 → 255).
-    tur_kosar("metal", "@metal\nfn main() {\n    let y: i8 = -128\n    return (y >> 9) as u8\n}\n", 192, "i8 −128 >> 9 → −64 → 192");
+    typed_runs("metal", "@metal\nfn main() {\n    let y: i8 = -128\n    return (y >> 9) as u8\n}\n", 192, "i8 −128 >> 9 → −64 → 192");
 }
 
 #[test]
-fn kaydirma_u64_cekirdek_maskesi() {
-    // u64'te maske yazılmaz; çekirdek 64'e göre maskeler: 65 & 63 = 1 → 2.
-    tur_kosar("metal", "@metal\nfn main() {\n    let y: u64 = 1\n    return y << 65\n}\n", 2, "u64 1 << 65 → 2");
+fn shift_u64_core_mask() {
+    // No mask is written for u64; the core masks by 64: 65 & 63 = 1 → 2.
+    typed_runs("metal", "@metal\nfn main() {\n    let y: u64 = 1\n    return y << 65\n}\n", 2, "u64 1 << 65 → 2");
 }
 
 // ───────────────────────── as ─────────────────────────
 
 #[test]
-fn as_tablosu() {
-    kosar(&kopyala("conversion"), 0, "as tablosu: çıkış kodu düşen satırın numarası");
+fn as_table() {
+    runs(&copy_project("conversion"), 0, "the `as` table: the exit code is the number of the failed row");
 }
 
 #[test]
-fn as_sysde_word_donusumu() {
-    // `as` için katman sınırı yok: @sys'te word 300 → u8 = 300 & 0xFF = 44; u8 → u64 örtük.
-    let kaynak = "@sys\nfn main() -> u64 {\n    let w: word = 300\n    return w as u8\n}\n";
-    tur_kosar("sys", kaynak, 44, "word 300 as u8 → 44");
+fn as_in_sys_word_conversion() {
+    // There is no layer limit for `as`: in @sys word 300 → u8 = 300 & 0xFF = 44; u8 → u64 is implicit.
+    let source = "@sys\nfn main() -> u64 {\n    let w: word = 300\n    return w as u8\n}\n";
+    typed_runs("sys", source, 44, "word 300 as u8 → 44");
 }
 
 #[test]
-fn as_ust_uste_soldan() {
+fn as_upper_stacked_from_left() {
     // `-x as u32` = `(-x) as u32`: x: i8 = 1 → −1 → as u32 = 0xFFFFFFFF; >> 24 → 255.
-    let kaynak = "@metal\nfn main() {\n    let x: i8 = 1\n    let y = -x as u32\n    return y >> 24\n}\n";
-    tur_kosar("metal", kaynak, 255, "(−1 as u32) >> 24 = 255");
+    let source = "@metal\nfn main() {\n    let x: i8 = 1\n    let y = -x as u32\n    return y >> 24\n}\n";
+    typed_runs("metal", source, 255, "(−1 as u32) >> 24 = 255");
 }
 
-// ───────────────────────── Örtük dönüşüm: izin verilenler ─────────────────────────
+// ───────────────────────── Implicit conversion: the allowed ones ─────────────────────────
 
 #[test]
-fn ortuk_isaretsiz_genisletme() {
-    // u8 → u32: 200 + 200 = 400 u32'de taşmaz (u8 kalsa 144); 400 >> 4 = 25.
-    let kaynak = "@metal\nfn main() {\n    let a: u8 = 200\n    let b: u32 = a\n    let c: u32 = b + b\n    return c >> 4\n}\n";
-    tur_kosar("metal", kaynak, 25, "u8 → u32; 400 >> 4 = 25");
-}
-
-#[test]
-fn ortuk_isaretli_genisletme() {
-    // i8 → i64: −5 · 100 = −500 i64'te kalır; sar(−500, 8) = −2 → as u8 = 254 (i8 kalsa −500 → 12, 12 >> 8 = 0).
-    let kaynak = "@metal\nfn main() {\n    let a: i8 = -5\n    let b: i64 = a\n    let c: i64 = b * 100\n    return (c >> 8) as u8\n}\n";
-    tur_kosar("metal", kaynak, 254, "i8 → i64; (−500 >> 8) as u8 = 254");
+fn implicit_unsigned_widening() {
+    // u8 → u32: 200 + 200 = 400 does not overflow in u32 (it would be 144 if it stayed u8); 400 >> 4 = 25.
+    let source = "@metal\nfn main() {\n    let a: u8 = 200\n    let b: u32 = a\n    let c: u32 = b + b\n    return c >> 4\n}\n";
+    typed_runs("metal", source, 25, "u8 → u32; 400 >> 4 = 25");
 }
 
 #[test]
-fn ortuk_isaretsizden_genis_isaretliye() {
-    // u8 → i16: 255 i16'da 255; 255 − 256 = −1 → as u8 = 255. Sonra işaret denetimi: −1 < 0.
-    let kaynak = "@metal\nfn main() {\n    let a: u8 = 255\n    let b: i16 = a\n    let c: i16 = b - 256\n    if c >= 0 { return 1 }\n    return c as u8\n}\n";
-    tur_kosar("metal", kaynak, 255, "u8 → i16; 255 − 256 = −1 → 255");
+fn implicit_signed_widening() {
+    // i8 → i64: −5 · 100 = −500 stays in i64; sar(−500, 8) = −2 → as u8 = 254 (if it stayed i8, −500 → 12, 12 >> 8 = 0).
+    let source = "@metal\nfn main() {\n    let a: i8 = -5\n    let b: i64 = a\n    let c: i64 = b * 100\n    return (c >> 8) as u8\n}\n";
+    typed_runs("metal", source, 254, "i8 → i64; (−500 >> 8) as u8 = 254");
 }
 
 #[test]
-fn ortuk_her_tur_worde() {
-    // i8 → word: −1 kanonik hepsi 1; word >> mantıksal: 0xFF…FF >> 56 = 255.
-    let kaynak = "@metal\nfn main() {\n    let a: i8 = -1\n    let w: word = a\n    return w >> 56\n}\n";
-    tur_kosar("metal", kaynak, 255, "i8 → word; >> 56 = 255");
+fn implicit_from_unsigned_wide_to_signed() {
+    // u8 → i16: 255 is 255 in i16; 255 − 256 = −1 → as u8 = 255. Then the sign check: −1 < 0.
+    let source = "@metal\nfn main() {\n    let a: u8 = 255\n    let b: i16 = a\n    let c: i16 = b - 256\n    if c >= 0 { return 1 }\n    return c as u8\n}\n";
+    typed_runs("metal", source, 255, "u8 → i16; 255 − 256 = −1 → 255");
 }
 
 #[test]
-fn ortuk_metalde_word_turlu() {
-    // @metal'de word → u8 örtük olur: 7 (sığan değer; sığmayanın anlamı sözleşmede yok).
-    let kaynak = "@metal\nfn main() {\n    let w: word = 7\n    let u: u8 = w\n    return u\n}\n";
-    tur_kosar("metal", kaynak, 7, "@metal word → u8 = 7");
+fn implicit_every_type_to_word() {
+    // i8 → word: −1 is canonically all ones; word >> logical: 0xFF…FF >> 56 = 255.
+    let source = "@metal\nfn main() {\n    let a: i8 = -1\n    let w: word = a\n    return w >> 56\n}\n";
+    typed_runs("metal", source, 255, "i8 → word; >> 56 = 255");
 }
 
 #[test]
-fn ortuk_ikili_genis_ture_cikar() {
-    // u8 + u32 → u32: 255 + 1 = 256 sarmaz; 256 >> 8 = 1 (u8'de birleşse 0).
-    let kaynak = "@metal\nfn main() {\n    let a: u8 = 255\n    let b: u32 = 1\n    let c = a + b\n    return c >> 8\n}\n";
-    tur_kosar("metal", kaynak, 1, "u8 + u32 = u32 256; >> 8 = 1");
+fn implicit_in_metal_word_typed() {
+    // In @metal word → u8 is implicit: 7 (a value that fits; the meaning of one that does not is not in the specification).
+    let source = "@metal\nfn main() {\n    let w: word = 7\n    let u: u8 = w\n    return u\n}\n";
+    typed_runs("metal", source, 7, "@metal word → u8 = 7");
 }
 
 #[test]
-fn ortuk_ikili_isaretli_genis() {
+fn implicit_binary_wide_to_type_promoted() {
+    // u8 + u32 → u32: 255 + 1 = 256 does not wrap; 256 >> 8 = 1 (0 if they combined in u8).
+    let source = "@metal\nfn main() {\n    let a: u8 = 255\n    let b: u32 = 1\n    let c = a + b\n    return c >> 8\n}\n";
+    typed_runs("metal", source, 1, "u8 + u32 = u32 256; >> 8 = 1");
+}
+
+#[test]
+fn implicit_binary_signed_wide() {
     // i8 + i32 → i32: −128 + −1 = −129; sar(−129, 8) = −1 → as u8 = 255 (i8'de sarsa 127 >> 8 = 0).
-    let kaynak = "@metal\nfn main() {\n    let a: i8 = -128\n    let b: i32 = -1\n    let c = a + b\n    return (c >> 8) as u8\n}\n";
-    tur_kosar("metal", kaynak, 255, "i8 + i32 = i32 −129; (>> 8) as u8 = 255");
+    let source = "@metal\nfn main() {\n    let a: i8 = -128\n    let b: i32 = -1\n    let c = a + b\n    return (c >> 8) as u8\n}\n";
+    typed_runs("metal", source, 255, "i8 + i32 = i32 −129; (>> 8) as u8 = 255");
 }
 
 #[test]
-fn ortuk_ikili_isaretsiz_isaretli() {
+fn implicit_binary_unsigned_signed() {
     // u8 + i16 → i16: 200 + (−300) = −100 → as u8 = 156.
-    let kaynak = "@metal\nfn main() {\n    let a: u8 = 200\n    let b: i16 = -300\n    let c = a + b\n    return c as u8\n}\n";
-    tur_kosar("metal", kaynak, 156, "u8 + i16 = i16 −100; as u8 = 156");
+    let source = "@metal\nfn main() {\n    let a: u8 = 200\n    let b: i16 = -300\n    let c = a + b\n    return c as u8\n}\n";
+    typed_runs("metal", source, 156, "u8 + i16 = i16 −100; as u8 = 156");
 }
 
 #[test]
-fn ortuk_metalde_word_obur_ture_uyar() {
+fn implicit_in_metal_word_other_to_type_adapts() {
     // @metal'de word + u8 → u8: 255 + 1 = 256 → & 0xFF = 0; 0 >> 8 = 0 (word kalsa 256 >> 8 = 1).
-    let kaynak = "@metal\nfn main() {\n    let w: word = 255\n    let b: u8 = 1\n    let c = w + b\n    return (c >> 8) + 3\n}\n";
-    tur_kosar("metal", kaynak, 3, "@metal word + u8 = u8 0; 0 + 3 = 3");
+    let source = "@metal\nfn main() {\n    let w: word = 255\n    let b: u8 = 1\n    let c = w + b\n    return (c >> 8) + 3\n}\n";
+    typed_runs("metal", source, 3, "@metal word + u8 = u8 0; 0 + 3 = 3");
 }
 
 #[test]
-fn ortuk_tursuz_let_ifadenin_turu() {
+fn implicit_untyped_let_of_expression_type() {
     // `let b = a` → u8; b + 100 = 300 → & 0xFF = 44.
-    let kaynak = "@metal\nfn main() {\n    let a: u8 = 200\n    let b = a\n    let c = b + 100\n    return c\n}\n";
-    tur_kosar("metal", kaynak, 44, "türsüz let u8 alır; 300 → 44");
+    let source = "@metal\nfn main() {\n    let a: u8 = 200\n    let b = a\n    let c = b + 100\n    return c\n}\n";
+    typed_runs("metal", source, 44, "an untyped let takes u8; 300 → 44");
 }
 
-// ───────────────────────── Örtük dönüşüm: reddedilenler ─────────────────────────
+// ───────────────────────── Implicit conversion: the rejected ones ─────────────────────────
 
 #[test]
-fn ortuk_red_daraltma() {
-    // u32 → u8 değer kaybettirir: teşhis, konum değer ifadesi `a` (4:17).
-    red("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: u8 = a\n    return b\n}\n", "4:17", &["u32", "u8", "as"]);
-}
-
-#[test]
-fn ortuk_red_isaret_degisimi() {
-    // i8 → u16: işaretliden işaretsize örtük yol yok (kural 2 yalnız uN → iM verir). Konum 4:18.
-    red("metal", "@metal\nfn main() {\n    let a: i8 = 1\n    let b: u16 = a\n    return b\n}\n", "4:18", &["i8", "u16", "as"]);
+fn implicit_rejected_narrowing() {
+    // u32 → u8 loses a value: a diagnostic, the position is the value expression `a` (4:17).
+    rejects("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: u8 = a\n    return b\n}\n", "4:17", &["u32", "u8", "as"]);
 }
 
 #[test]
-fn ortuk_red_u32_i32() {
-    // u32 → i32: aynı genişlikte işaretsizden işaretliye sığmaz (M > N değil). Konum 4:18.
-    red("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: i32 = a\n    return b\n}\n", "4:18", &["u32", "i32", "as"]);
+fn implicit_rejected_sign_change() {
+    // i8 → u16: there is no implicit way from signed to unsigned (rule 2 gives only uN → iM). Position 4:18.
+    rejects("metal", "@metal\nfn main() {\n    let a: i8 = 1\n    let b: u16 = a\n    return b\n}\n", "4:18", &["i8", "u16", "as"]);
 }
 
 #[test]
-fn ortuk_red_sysde_word_u64() {
-    // Kural 4: word → T yalnız @metal'de; @sys'te teşhis. Konum 4:18.
-    red("sys", "@sys\nfn main() -> u64 {\n    let w: word = 5\n    let u: u64 = w\n    return u\n}\n", "4:18", &["word", "u64", "as"]);
+fn implicit_rejected_u32_i32() {
+    // u32 → i32: from unsigned to signed of the same width does not fit (not M > N). Position 4:18.
+    rejects("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: i32 = a\n    return b\n}\n", "4:18", &["u32", "i32", "as"]);
 }
 
 #[test]
-fn ortuk_red_atama() {
-    // `b = a` (u32 → u8) atamada da denetlenir; konum değer `a` (5:9).
-    red("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: u8 = 0\n    b = a\n    return b\n}\n", "5:9", &["u32", "u8", "as"]);
+fn implicit_rejected_in_sys_word_u64() {
+    // Rule 4: word → T only in @metal; a diagnostic in @sys. Position 4:18.
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let w: word = 5\n    let u: u64 = w\n    return u\n}\n", "4:18", &["word", "u64", "as"]);
 }
 
 #[test]
-fn ortuk_red_ikili_birlesemez() {
-    // u32 + i32: hiçbir yöne örtük dönüşüm yok; konum ikili düğüm = sol işlenen `a` (5:13).
-    red("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: i32 = 2\n    let c = a + b\n    return c\n}\n", "5:13", &["u32", "i32"]);
+fn implicit_rejected_assignment() {
+    // `b = a` (u32 → u8) is checked in an assignment too; the position is the value `a` (5:9).
+    rejects("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: u8 = 0\n    b = a\n    return b\n}\n", "5:9", &["u32", "u8", "as"]);
 }
 
 #[test]
-fn ortuk_red_karsilastirma_birlesemez() {
-    // `==` iki tarafı da birleştirir: u8 ile i8 birleşemez; konum sol işlenen `a` (5:8).
-    red("metal", "@metal\nfn main() {\n    let a: u8 = 1\n    let b: i8 = 1\n    if a == b { return 1 }\n    return 0\n}\n", "5:8", &["u8", "i8"]);
+fn implicit_rejected_binary_cannot_combine() {
+    // u32 + i32: there is no implicit conversion either way; the position of the binary node = the left operand `a` (5:13).
+    rejects("metal", "@metal\nfn main() {\n    let a: u32 = 1\n    let b: i32 = 2\n    let c = a + b\n    return c\n}\n", "5:13", &["u32", "i32"]);
+}
+
+#[test]
+fn implicit_rejected_comparison_cannot_combine() {
+    // `==` combines both sides: u8 and i8 cannot combine; the position is the left operand `a` (5:8).
+    rejects("metal", "@metal\nfn main() {\n    let a: u8 = 1\n    let b: i8 = 1\n    if a == b { return 1 }\n    return 0\n}\n", "5:8", &["u8", "i8"]);
 }
 
 // ───────────────────────── Literal ─────────────────────────
 
 #[test]
-fn literal_u8_ust_sinir() {
-    // 255 u8'e sığar.
-    tur_kosar("metal", "@metal\nfn main() {\n    let x: u8 = 255\n    return x\n}\n", 255, "u8 = 255");
+fn literal_u8_upper_bound() {
+    // 255 fits u8.
+    typed_runs("metal", "@metal\nfn main() {\n    let x: u8 = 255\n    return x\n}\n", 255, "u8 = 255");
 }
 
 #[test]
-fn literal_u8_256_red() {
-    // 256 > 255: teşhis literalde (3:17).
-    red("metal", "@metal\nfn main() {\n    let x: u8 = 256\n    return x\n}\n", "3:17", &["256", "u8"]);
+fn literal_u8_256_rejected() {
+    // 256 > 255: the diagnostic is at the literal (3:17).
+    rejects("metal", "@metal\nfn main() {\n    let x: u8 = 256\n    return x\n}\n", "3:17", &["256", "u8"]);
 }
 
 #[test]
-fn literal_i8_alt_sinir() {
-    // `-128` tekli `-` ile birlikte değerlendirilir: i8'e sığar; as u8 → 0x80 = 128.
-    tur_kosar("metal", "@metal\nfn main() {\n    let y: i8 = -128\n    return y as u8\n}\n", 128, "i8 = −128; as u8 → 128");
+fn literal_i8_lower_bound() {
+    // `-128` is evaluated together with the unary `-`: it fits i8; as u8 → 0x80 = 128.
+    typed_runs("metal", "@metal\nfn main() {\n    let y: i8 = -128\n    return y as u8\n}\n", 128, "i8 = −128; as u8 → 128");
 }
 
 #[test]
-fn literal_i8_eksi_129_red() {
-    // −129 < −128: teşhis `-literal`in başında, yani `-` işaretinde (3:17).
-    red("metal", "@metal\nfn main() {\n    let y: i8 = -129\n    return y\n}\n", "3:17", &["-129", "i8"]);
+fn literal_i8_minus_129_rejected() {
+    // −129 < −128: the diagnostic is at the start of the `-literal`, that is at the `-` sign (3:17).
+    rejects("metal", "@metal\nfn main() {\n    let y: i8 = -129\n    return y\n}\n", "3:17", &["-129", "i8"]);
 }
 
 #[test]
-fn literal_i8_128_red() {
-    // 128 > 127: teşhis (3:17).
-    red("metal", "@metal\nfn main() {\n    let y: i8 = 128\n    return y\n}\n", "3:17", &["128", "i8"]);
+fn literal_i8_128_rejected() {
+    // 128 > 127: a diagnostic (3:17).
+    rejects("metal", "@metal\nfn main() {\n    let y: i8 = 128\n    return y\n}\n", "3:17", &["128", "i8"]);
 }
 
 #[test]
-fn literal_u8_eksi_bir_red() {
-    // −1 işaretsiz türe sığmaz: teşhis `-` işaretinde (3:17).
-    red("metal", "@metal\nfn main() {\n    let z: u8 = -1\n    return z\n}\n", "3:17", &["-1", "u8"]);
+fn literal_u8_minus_one_rejected() {
+    // −1 does not fit an unsigned type: the diagnostic is at the `-` sign (3:17).
+    rejects("metal", "@metal\nfn main() {\n    let z: u8 = -1\n    return z\n}\n", "3:17", &["-1", "u8"]);
 }
 
 #[test]
-fn literal_onaltilik_u32_olur() {
-    // 0xFFFFFFFF = 2^32 − 1 u32'ye sığar: (a >> 28) + (a & 15) = 15 + 15 = 30.
-    let kaynak = "@metal\nfn main() {\n    let a: u32 = 0xFFFFFFFF\n    return (a >> 28) + (a & 15)\n}\n";
-    tur_kosar("metal", kaynak, 30, "0xFFFFFFFF u32: 15 + 15 = 30");
+fn literal_hex_u32_works() {
+    // 0xFFFFFFFF = 2^32 − 1 fits u32: (a >> 28) + (a & 15) = 15 + 15 = 30.
+    let source = "@metal\nfn main() {\n    let a: u32 = 0xFFFFFFFF\n    return (a >> 28) + (a & 15)\n}\n";
+    typed_runs("metal", source, 30, "0xFFFFFFFF u32: 15 + 15 = 30");
 }
 
 #[test]
-fn literal_onaltilik_i32_red() {
-    // 0xFFFFFFFF = 4294967295 > 2^31 − 1: i32'ye sığmaz (3:18). Değerin yazılışı (ondalık/onaltılık) serbest.
-    let e = red("metal", "@metal\nfn main() {\n    let b: i32 = 0xFFFFFFFF\n    return b\n}\n", "3:18", &["i32"]);
+fn literal_hex_i32_rejected() {
+    // 0xFFFFFFFF = 4294967295 > 2^31 − 1: does not fit i32 (3:18). How the value is written (decimal/hex) is free.
+    let e = rejects("metal", "@metal\nfn main() {\n    let b: i32 = 0xFFFFFFFF\n    return b\n}\n", "3:18", &["i32"]);
     assert!(
         e.contains("4294967295") || e.contains("0xFFFFFFFF") || e.contains("0xffffffff"),
-        "mesaj literal değerini içermeli: {e}"
+        "the message must contain the literal value: {e}"
     );
 }
 
 #[test]
-fn literal_i64_en_kucuk() {
-    // −9223372036854775808 = −2^63 i64'e sığar (2^63 tek başına i64'e sığmasa da `-literal` birlikte değerlendirilir);
+fn literal_i64_smallest() {
+    // −9223372036854775808 = −2^63 fits i64 (even though 2^63 alone does not fit i64, the `-literal` is evaluated together);
     // −2^63 >> 56 (sar) = −128 → as u8 = 128.
-    let kaynak = "@metal\nfn main() {\n    let m: i64 = -9223372036854775808\n    return (m >> 56) as u8\n}\n";
-    tur_kosar("metal", kaynak, 128, "−2^63 >> 56 = −128 → 128");
+    let source = "@metal\nfn main() {\n    let m: i64 = -9223372036854775808\n    return (m >> 56) as u8\n}\n";
+    typed_runs("metal", source, 128, "−2^63 >> 56 = −128 → 128");
 }
 
 #[test]
-fn literal_baglamsiz_u64() {
-    // Bağlamsız literal u64: `let a = 300` → u64, `let b: u8 = a` daraltma teşhisi (4:17).
-    red("metal", "@metal\nfn main() {\n    let a = 300\n    let b: u8 = a\n    return b\n}\n", "4:17", &["u64", "u8", "as"]);
+fn literal_contextless_u64() {
+    // A contextless literal is u64: `let a = 300` → u64, `let b: u8 = a` is a narrowing diagnostic (4:17).
+    rejects("metal", "@metal\nfn main() {\n    let a = 300\n    let b: u8 = a\n    return b\n}\n", "4:17", &["u64", "u8", "as"]);
 }
 
-// ───────────────────────── Karşılaştırma sonucu ─────────────────────────
+// ───────────────────────── Comparison result ─────────────────────────
 
 #[test]
-fn karsilastirma_sonucu_sysde_as_istemez() {
-    // `a < 3` literal türünde: u64 dönüşe `as` istemeden sığar. f(2) + f(5) = 1 + 0 = 1.
-    let kaynak = "@sys\nfn f(a: u32) -> u64 {\n    return a < 3\n}\nfn main() -> u64 {\n    return f(2) + f(5)\n}\n";
-    tur_kosar("sys", kaynak, 1, "f(2) = 1, f(5) = 0");
+fn comparison_result_in_sys_as_needs_no() {
+    // `a < 3` has the literal type: it fits a u64 return without `as`. f(2) + f(5) = 1 + 0 = 1.
+    let source = "@sys\nfn f(a: u32) -> u64 {\n    return a < 3\n}\nfn main() -> u64 {\n    return f(2) + f(5)\n}\n";
+    typed_runs("sys", source, 1, "f(2) = 1, f(5) = 0");
 }
 
 #[test]
-fn mantiksal_sonuc_dar_ture_sigar() {
-    // `&&` sonucu literal türünde: u8 dönüşe sığar. g(5) = 1, g(−5) = 0 → u8 + u8 = 1.
-    let kaynak = "@sys\nfn g(a: i32) -> u8 {\n    return a > 0 && a < 10\n}\nfn main() -> u64 {\n    return g(5) + g(-5)\n}\n";
-    tur_kosar("sys", kaynak, 1, "g(5) + g(−5) = 1 + 0");
+fn logical_result_narrow_to_type_fits() {
+    // The result of `&&` has the literal type: it fits a u8 return. g(5) = 1, g(−5) = 0 → u8 + u8 = 1.
+    let source = "@sys\nfn g(a: i32) -> u8 {\n    return a > 0 && a < 10\n}\nfn main() -> u64 {\n    return g(5) + g(-5)\n}\n";
+    typed_runs("sys", source, 1, "g(5) + g(−5) = 1 + 0");
 }
 
-// ───────────────────────── Yerleşikler ─────────────────────────
+// ───────────────────────── Builtins ─────────────────────────
 
 #[test]
-fn yerlesik_load8_u8() {
+fn builtin_load8_u8() {
     // load8 → u8: x + 100 = 200 + 100 = 300 u8'de sarar → 44.
-    let kaynak = "@metal\nstatic b[8]\nfn main() {\n    store8(b, 200)\n    let x: u8 = load8(b)\n    let y: u8 = x + 100\n    return y\n}\n";
-    tur_kosar("metal", kaynak, 44, "load8 u8: 300 → 44");
+    let source = "@metal\nstatic b[8]\nfn main() {\n    store8(b, 200)\n    let x: u8 = load8(b)\n    let y: u8 = x + 100\n    return y\n}\n";
+    typed_runs("metal", source, 44, "load8 u8: 300 → 44");
 }
 
 #[test]
-fn yerlesik_load8_i8_red() {
-    // u8 → i8 örtük değil (aynı genişlik): teşhis değer ifadesinde `load8(b)` (4:17).
-    red("metal", "@metal\nstatic b[8]\nfn main() {\n    let y: i8 = load8(b)\n    return y\n}\n", "4:17", &["u8", "i8", "as"]);
+fn builtin_load8_i8_rejected() {
+    // u8 → i8 is not implicit (same width): a diagnostic at the value expression `load8(b)` (4:17).
+    rejects("metal", "@metal\nstatic b[8]\nfn main() {\n    let y: i8 = load8(b)\n    return y\n}\n", "4:17", &["u8", "i8", "as"]);
 }
 
 #[test]
-fn yerlesik_load16_u16() {
-    // load16 → u16: u32'ye genişler (izinli); u8'e daralmaz.
-    let kaynak = "@metal\nstatic b[8]\nfn main() {\n    store16(b, 0x1234)\n    let x: u32 = load16(b)\n    return x >> 8\n}\n";
-    tur_kosar("metal", kaynak, 0x12, "load16 0x1234 >> 8 = 0x12 = 18");
-    red("metal", "@metal\nstatic b[8]\nfn main() {\n    let y: u8 = load16(b)\n    return y\n}\n", "4:17", &["u16", "u8", "as"]);
+fn builtin_load16_u16() {
+    // load16 → u16: widens to u32 (allowed); does not narrow to u8.
+    let source = "@metal\nstatic b[8]\nfn main() {\n    store16(b, 0x1234)\n    let x: u32 = load16(b)\n    return x >> 8\n}\n";
+    typed_runs("metal", source, 0x12, "load16 0x1234 >> 8 = 0x12 = 18");
+    rejects("metal", "@metal\nstatic b[8]\nfn main() {\n    let y: u8 = load16(b)\n    return y\n}\n", "4:17", &["u16", "u8", "as"]);
 }
 
 #[test]
-fn yerlesik_syscall_i64() {
+fn builtin_syscall_i64() {
     // syscall → i64: getpid (39) pozitif; `r > 0` → 1.
-    let kaynak = "@metal\nfn main() {\n    let r: i64 = syscall(39)\n    return r > 0\n}\n";
-    tur_kosar("metal", kaynak, 1, "getpid > 0");
+    let source = "@metal\nfn main() {\n    let r: i64 = syscall(39)\n    return r > 0\n}\n";
+    typed_runs("metal", source, 1, "getpid > 0");
 }
 
 #[test]
-fn yerlesik_syscall_u64_red() {
-    // i64 → u64 örtük değil (işaret değişimi), @metal'de de: teşhis (3:18).
-    red("metal", "@metal\nfn main() {\n    let r: u64 = syscall(39)\n    return r\n}\n", "3:18", &["i64", "u64", "as"]);
+fn builtin_syscall_u64_rejected() {
+    // i64 → u64 is not implicit (sign change), in @metal too: a diagnostic (3:18).
+    rejects("metal", "@metal\nfn main() {\n    let r: u64 = syscall(39)\n    return r\n}\n", "3:18", &["i64", "u64", "as"]);
 }
 
 #[test]
-fn yerlesik_argc_u64() {
-    // argc → u64: u8'e daralmaz (word olsaydı @metal'de geçerdi): teşhis (3:17).
-    red("metal", "@metal\nfn main() {\n    let n: u8 = argc()\n    return n\n}\n", "3:17", &["u64", "u8", "as"]);
+fn builtin_argc_u64() {
+    // argc → u64: does not narrow to u8 (it would be valid in @metal if it were word): a diagnostic (3:17).
+    rejects("metal", "@metal\nfn main() {\n    let n: u8 = argc()\n    return n\n}\n", "3:17", &["u64", "u8", "as"]);
 }
 
 #[test]
-fn yerlesik_len_u64() {
-    // len → u64: u32'ye daralmaz: teşhis (3:18).
-    red("metal", "@metal\nfn main() {\n    let l: u32 = len(\"abc\")\n    return l\n}\n", "3:18", &["u64", "u32", "as"]);
+fn builtin_len_u64() {
+    // len → u64: does not narrow to u32: a diagnostic (3:18).
+    rejects("metal", "@metal\nfn main() {\n    let l: u32 = len(\"abc\")\n    return l\n}\n", "3:18", &["u64", "u32", "as"]);
 }
 
 #[test]
-fn yerlesik_udiv_word() {
-    // udiv → word: @metal'de u8'e örtük olur (7 / 2 = 3); @sys'te u64'e `as` ister.
-    tur_kosar("metal", "@metal\nfn main() {\n    let q: u8 = udiv(7, 2)\n    return q\n}\n", 3, "udiv(7, 2) = 3");
-    red("sys", "@sys\nfn main() -> u64 {\n    let q: u64 = udiv(7, 2)\n    return q\n}\n", "3:18", &["word", "u64", "as"]);
+fn builtin_udiv_word() {
+    // udiv → word: implicit to u8 in @metal (7 / 2 = 3); needs `as` to u64 in @sys.
+    typed_runs("metal", "@metal\nfn main() {\n    let q: u8 = udiv(7, 2)\n    return q\n}\n", 3, "udiv(7, 2) = 3");
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let q: u64 = udiv(7, 2)\n    return q\n}\n", "3:18", &["word", "u64", "as"]);
 }
 
 #[test]
-fn yerlesik_argv_word() {
-    // argv → `*u8` (M4-3; M4-2'de word'dü): @sys'te u64'e `as` ister (3:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let a: u64 = argv(0)\n    return a\n}\n", "3:18", &["*u8", "u64", "as"]);
+fn builtin_argv_word() {
+    // argv → `*u8` (M4-3; it was word in M4-2): needs `as` to u64 in @sys (3:18).
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let a: u64 = argv(0)\n    return a\n}\n", "3:18", &["*u8", "u64", "as"]);
 }
 
 #[test]
-fn yerlesik_adres_word() {
-    // `&x` → `*u64` (M4-3; M4-2'de word'dü): @sys'te u64'e `as` ister (4:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let x: u64 = 1\n    let p: u64 = &x\n    return p\n}\n", "4:18", &["*u64", "u64", "as"]);
+fn builtin_address_word() {
+    // `&x` → `*u64` (M4-3; it was word in M4-2): needs `as` to u64 in @sys (4:18).
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let x: u64 = 1\n    let p: u64 = &x\n    return p\n}\n", "4:18", &["*u64", "u64", "as"]);
 }
 
 #[test]
-fn yerlesik_dize_word() {
-    // Dize literali → `*u8` (M4-3; M4-2'de word'dü): @sys'te u64'e `as` ister (3:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let s: u64 = \"abc\"\n    return 0\n}\n", "3:18", &["*u8", "u64", "as"]);
+fn builtin_string_word() {
+    // A string literal → `*u8` (M4-3; it was word in M4-2): needs `as` to u64 in @sys (3:18).
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let s: u64 = \"abc\"\n    return 0\n}\n", "3:18", &["*u8", "u64", "as"]);
 }
 
 #[test]
-fn yerlesik_tampon_word() {
-    // `let t[8]` tamponunun adı word: @sys'te u64'e `as` ister (4:18).
-    red("sys", "@sys\nfn main() -> u64 {\n    let t[8]\n    let a: u64 = t\n    return a\n}\n", "4:18", &["word", "u64", "as"]);
+fn builtin_buffer_word() {
+    // The type of the `let t[8]` buffer is word: needs `as` to u64 in @sys (4:18).
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let t[8]\n    let a: u64 = t\n    return a\n}\n", "4:18", &["word", "u64", "as"]);
 }
 
 #[test]
-fn yerlesik_argumanlari_her_turu_alir() {
-    // store8'in değeri i8 olabilir: −1 → düşük bayt 0xFF; load8 sıfırla genişletir → 255.
-    let kaynak = "@sys\nstatic b[8]\nfn main() -> u64 {\n    let v: i8 = -1\n    store8(b, v)\n    return load8(b)\n}\n";
-    tur_kosar("sys", kaynak, 255, "store8(i8 −1) → load8 = 255");
+fn builtin_arguments_every_type_accepts() {
+    // The value of store8 may be i8: −1 → low byte 0xFF; load8 widens with zero → 255.
+    let source = "@sys\nstatic b[8]\nfn main() -> u64 {\n    let v: i8 = -1\n    store8(b, v)\n    return load8(b)\n}\n";
+    typed_runs("sys", source, 255, "store8(i8 −1) → load8 = 255");
 }
 
-// ───────────────────────── Çağrılar ─────────────────────────
+// ───────────────────────── Calls ─────────────────────────
 
 #[test]
-fn cagri_arguman_red() {
-    // u32 argüman u8 parametreye daralmaz: konum argüman `x` (7:14).
-    let kaynak = "@metal\nfn f(a: u8) {\n    return a\n}\nfn main() {\n    let x: u32 = 5\n    return f(x)\n}\n";
-    red("metal", kaynak, "7:14", &["u32", "u8", "as"]);
-}
-
-#[test]
-fn cagri_arguman_literal_sigmaz() {
-    // 256 u8 parametreye sığmaz: literal teşhisi, konum argüman (6:14).
-    let kaynak = "@metal\nfn f(a: u8) {\n    return a\n}\nfn main() {\n    return f(256)\n}\n";
-    red("metal", kaynak, "6:14", &["256", "u8"]);
+fn call_argument_rejected() {
+    // A u32 argument does not narrow to a u8 parameter: the position is the argument `x` (7:14).
+    let source = "@metal\nfn f(a: u8) {\n    return a\n}\nfn main() {\n    let x: u32 = 5\n    return f(x)\n}\n";
+    rejects("metal", source, "7:14", &["u32", "u8", "as"]);
 }
 
 #[test]
-fn cagri_arguman_genisler() {
+fn call_argument_literal_does_not_fit() {
+    // 256 does not fit a u8 parameter: a literal diagnostic, the position is the argument (6:14).
+    let source = "@metal\nfn f(a: u8) {\n    return a\n}\nfn main() {\n    return f(256)\n}\n";
+    rejects("metal", source, "6:14", &["256", "u8"]);
+}
+
+#[test]
+fn call_argument_widens() {
     // u8 → u32 parametre: g(255) = 255 + 1 = 256 (u32'de sarmaz); 256 >> 8 = 1.
-    let kaynak = "@metal\nfn g(a: u32) -> u32 {\n    return a + 1\n}\nfn main() {\n    let x: u8 = 255\n    return g(x) >> 8\n}\n";
-    tur_kosar("metal", kaynak, 1, "g(255) = 256; >> 8 = 1");
+    let source = "@metal\nfn g(a: u32) -> u32 {\n    return a + 1\n}\nfn main() {\n    let x: u8 = 255\n    return g(x) >> 8\n}\n";
+    typed_runs("metal", source, 1, "g(255) = 256; >> 8 = 1");
 }
 
 #[test]
-fn cagri_donus_red() {
-    // u32 değer u8 dönüşe daralmaz: konum dönüş ifadesi `x` (4:12).
-    let kaynak = "@metal\nfn h() -> u8 {\n    let x: u32 = 300\n    return x\n}\nfn main() {\n    return h()\n}\n";
-    red("metal", kaynak, "4:12", &["u32", "u8", "as"]);
+fn call_return_rejected() {
+    // A u32 value does not narrow to a u8 return: the position is the return expression `x` (4:12).
+    let source = "@metal\nfn h() -> u8 {\n    let x: u32 = 300\n    return x\n}\nfn main() {\n    return h()\n}\n";
+    rejects("metal", source, "4:12", &["u32", "u8", "as"]);
 }
 
 #[test]
-fn cagri_donus_turu_kullanilir() {
-    // k() u8 döner: k() + k() = 400 u8'de sarar → 144.
-    let kaynak = "@metal\nfn k() -> u8 {\n    return 200\n}\nfn main() {\n    let a = k() + k()\n    return a\n}\n";
-    tur_kosar("metal", kaynak, 144, "200 + 200 = 400 → & 0xFF = 144");
+fn call_return_type_is_used() {
+    // k() returns u8: k() + k() = 400 wraps in u8 → 144.
+    let source = "@metal\nfn k() -> u8 {\n    return 200\n}\nfn main() {\n    let a = k() + k()\n    return a\n}\n";
+    typed_runs("metal", source, 144, "200 + 200 = 400 → & 0xFF = 144");
 }
 
 #[test]
-fn cagri_tursuz_metal_word_doner() {
-    // Türsüz @metal fonksiyonu word döner, word → i8 @metal'de örtük; türlü argüman word parametreye geçer.
+fn call_untyped_metal_word_returns() {
+    // An untyped @metal function returns word, word → i8 is implicit in @metal; a typed argument passes to a word parameter.
     // x = 5, z = w(−1) = −1 → x + z = 4.
-    let kaynak = "@metal\nfn w(a) {\n    return a\n}\nfn main() {\n    let x: i8 = w(5)\n    let y: i64 = -1\n    let z: i8 = w(y)\n    return x + z\n}\n";
-    tur_kosar("metal", kaynak, 4, "5 + (−1) = 4");
+    let source = "@metal\nfn w(a) {\n    return a\n}\nfn main() {\n    let x: i8 = w(5)\n    let y: i64 = -1\n    let z: i8 = w(y)\n    return x + z\n}\n";
+    typed_runs("metal", source, 4, "5 + (−1) = 4");
 }
 
 #[test]
-fn cagri_sysde_word_donus_red() {
-    // @sys'te word (udiv sonucu) u64 dönüşe örtük geçmez: konum dönüş ifadesi `udiv(a, 2)` (3:12).
-    let kaynak = "@sys\nfn f(a: u64) -> u64 {\n    return udiv(a, 2)\n}\nfn main() -> u64 {\n    return f(8)\n}\n";
-    red("sys", kaynak, "3:12", &["word", "u64", "as"]);
+fn call_in_sys_word_return_rejected() {
+    // In @sys word (the result of udiv) does not pass implicitly to a u64 return: the position is the return expression `udiv(a, 2)` (3:12).
+    let source = "@sys\nfn f(a: u64) -> u64 {\n    return udiv(a, 2)\n}\nfn main() -> u64 {\n    return f(8)\n}\n";
+    rejects("sys", source, "3:12", &["word", "u64", "as"]);
 }
 
 // ───────────────────────── Katman ─────────────────────────
 
-const TURSUZ_TOPLA: &str = "fn topla(birinci, ikinci) {\n    return birinci + ikinci\n}\n";
+const UNTYPED_SUM: &str = "fn sum(first, second) {\n    return first + second\n}\n";
 
 #[test]
-fn katman_tursuz_fonksiyon_metalde_gecer() {
-    // @metal: türsüz parametre ve dönüş word; 2 + 3 = 5.
-    let kaynak = format!("@metal\n{TURSUZ_TOPLA}fn main() {{\n    return topla(2, 3)\n}}\n");
-    tur_kosar("metal", &kaynak, 5, "topla(2, 3) = 5");
+fn layer_untyped_function_in_metal_passes() {
+    // @metal: untyped parameters and return are word; 2 + 3 = 5.
+    let source = format!("@metal\n{UNTYPED_SUM}fn main() {{\n    return sum(2, 3)\n}}\n");
+    typed_runs("metal", &source, 5, "sum(2, 3) = 5");
 }
 
 #[test]
-fn katman_tursuz_fonksiyon_sysde_red() {
-    // Aynı fonksiyon @sys'te: parametre ya da dönüş teşhisi (hangisinin önce geldiği sözleşmede yok).
-    // Kontrat önce dönüşü denetler: konum fonksiyon (2:1). Parametre konumu artık adın kendisidir.
-    let kaynak = format!("@sys\n{TURSUZ_TOPLA}fn main() -> u64 {{\n    return topla(2, 3)\n}}\n");
-    let e = red("sys", &kaynak, "2:1", &[]);
-    let param = (e.contains("birinci") || e.contains("ikinci")) && e.contains("tür");
-    let donus = e.contains("topla") && e.contains("dönüş");
-    assert!(param || donus, "parametre (ad ve \"tür\") ya da dönüş (fonksiyon adı ve \"dönüş\") teşhisi: {e}");
+fn layer_untyped_function_in_sys_rejected() {
+    // The same function in @sys: a parameter or a return diagnostic (which comes first is not in the specification).
+    // The contract checks the return first: the position is the function (2:1). The parameter position is now the name itself.
+    let source = format!("@sys\n{UNTYPED_SUM}fn main() -> u64 {{\n    return sum(2, 3)\n}}\n");
+    let e = rejects("sys", &source, "2:1", &[]);
+    let param = (e.contains("first") || e.contains("second")) && e.contains("type");
+    let ret = e.contains("sum") && e.contains("return");
+    assert!(param || ret, "a parameter (name and \"type\") or a return (function name and \"return\") diagnostic: {e}");
 }
 
 #[test]
-fn katman_sysde_tursuz_parametre() {
-    // Yalnız `ikinci` türsüz: parametre teşhisi, konum parametrenin adı (2:18). PM kararıyla
-    // `param` düğümü kendi konumunu taşır; eski "2:1" beklentisi alt dize olarak "2:18"e uyuyordu.
-    let kaynak = "@sys\nfn topla(a: u64, ikinci) -> u64 {\n    return a\n}\nfn main() -> u64 {\n    return topla(2, 3)\n}\n";
-    red("sys", kaynak, "2:18", &["ikinci", "tür"]);
+fn layer_in_sys_untyped_parameter() {
+    // Only `second` is untyped: a parameter diagnostic, the position is the name of the parameter (2:16). By the PM decision
+    // the `param` node carries its own position; the old "2:1" expectation matched "2:18" as a substring.
+    let source = "@sys\nfn sum(a: u64, second) -> u64 {\n    return a\n}\nfn main() -> u64 {\n    return sum(2, 3)\n}\n";
+    rejects("sys", source, "2:16", &["second", "type"]);
 }
 
 #[test]
-fn katman_sysde_tursuz_donus() {
-    // Parametreler türlü, dönüş yazılmamış: dönüş teşhisi, konum fonksiyon (2:1).
-    let kaynak = "@sys\nfn topla(a: u64, b: u64) {\n    return a + b\n}\nfn main() -> u64 {\n    topla(2, 3)\n    return 0\n}\n";
-    red("sys", kaynak, "2:1", &["topla", "dönüş"]);
+fn layer_in_sys_untyped_return() {
+    // The parameters are typed, the return is not written: a return diagnostic, the position is the function (2:1).
+    let source = "@sys\nfn sum(a: u64, b: u64) {\n    return a + b\n}\nfn main() -> u64 {\n    sum(2, 3)\n    return 0\n}\n";
+    rejects("sys", source, "2:1", &["sum", "return"]);
 }
 
 #[test]
-fn katman_sysde_main_donus_zorunlu() {
-    // `main` dahil: @sys'te `fn main()` dönüş türsüz → teşhis (2:1).
-    red("sys", "@sys\nfn main() {\n    return 0\n}\n", "2:1", &["main", "dönüş"]);
+fn layer_in_sys_main_return_required() {
+    // Including `main`: in @sys `fn main()` has an untyped return → a diagnostic (2:1).
+    rejects("sys", "@sys\nfn main() {\n    return 0\n}\n", "2:1", &["main", "return"]);
 }
 
 #[test]
-fn katman_appte_main_donus_zorunlu() {
-    // @app de @sys gibi: dönüş türü zorunlu (2:1).
-    red("app", "@app\nfn main() {\n    return 0\n}\n", "2:1", &["main", "dönüş"]);
+fn layer_in_app_main_return_required() {
+    // @app is like @sys: the return type is required (2:1).
+    rejects("app", "@app\nfn main() {\n    return 0\n}\n", "2:1", &["main", "return"]);
 }
 
 #[test]
-fn katman_scriptte_parametre_zorunlu() {
-    // @script de: türsüz parametre teşhis. Konum parametrenin adı (2:6): PM kararıyla
-    // `param` düğümü kendi konumunu taşır (M4-2, `FnDef.param_spans`).
-    let kaynak = "@script\nfn f(sayi) -> u64 {\n    return 1\n}\nfn main() -> u64 {\n    return f(1)\n}\n";
-    red("script", kaynak, "2:6", &["sayi", "tür"]);
+fn layer_in_script_parameter_required() {
+    // @script too: an untyped parameter is a diagnostic. The position is the name of the parameter (2:6): by the PM decision
+    // the `param` node carries its own position (M4-2, `FnDef.param_spans`).
+    let source = "@script\nfn f(number) -> u64 {\n    return 1\n}\nfn main() -> u64 {\n    return f(1)\n}\n";
+    rejects("script", source, "2:6", &["number", "type"]);
 }
 
 #[test]
-fn katman_sysde_turlu_program_gecer() {
-    // @sys'te her şey türlü: 2 + 3 = 5.
-    let kaynak = "@sys\nfn topla(a: u64, b: u64) -> u64 {\n    return a + b\n}\nfn main() -> u64 {\n    return topla(2, 3)\n}\n";
-    tur_kosar("sys", kaynak, 5, "@sys topla(2, 3) = 5");
+fn layer_in_sys_typed_program_passes() {
+    // In @sys everything is typed: 2 + 3 = 5.
+    let source = "@sys\nfn sum(a: u64, b: u64) -> u64 {\n    return a + b\n}\nfn main() -> u64 {\n    return sum(2, 3)\n}\n";
+    typed_runs("sys", source, 5, "@sys sum(2, 3) = 5");
 }
 
 #[test]
-fn katman_dosya_satiri_belirler() {
-    // Config `app` olsa da dosya `@metal`: türsüz main geçer (meta.layer() dosyanın katmanı). 7 döner.
-    tur_kosar("app", "@metal\nfn main() {\n    return 7\n}\n", 7, "@metal dosyada türsüz main = 7");
+fn layer_file_line_decides() {
+    // Even if config is `app` the file is `@metal`: an untyped main passes (meta.layer() is the file's layer). Returns 7.
+    typed_runs("app", "@metal\nfn main() {\n    return 7\n}\n", 7, "an untyped main in an @metal file = 7");
 }
 
-// ───────────────────────── Bilinmeyen tür adı ─────────────────────────
+// ───────────────────────── Unknown type name ─────────────────────────
 
 #[test]
-fn bilinmeyen_tur_u33() {
-    // `u33` tür listesinde yok: konum tür işareti (3:12).
-    red("metal", "@metal\nfn main() {\n    let x: u33 = 1\n    return x\n}\n", "3:12", &["u33"]);
-}
-
-#[test]
-fn bilinmeyen_tur_isaretci() {
-    // `*u8` M4-3'te geçerli; işaretçinin içindeki bilinmeyen ad teşhis, konum ad (3:13).
-    red("metal", "@metal\nfn main() {\n    let p: *u33 = 0\n    return p\n}\n", "3:13", &["u33"]);
+fn unknown_type_u33() {
+    // `u33` is not in the type list: the position is the type annotation (3:12).
+    rejects("metal", "@metal\nfn main() {\n    let x: u33 = 1\n    return x\n}\n", "3:12", &["u33"]);
 }
 
 #[test]
-fn bilinmeyen_tur_dizi() {
-    // `[u8; 4]` M4-3'te geçerli; dizinin içindeki bilinmeyen ad teşhis, konum ad (3:13).
-    red("metal", "@metal\nfn main() {\n    let d: [u33; 4] = 0\n    return d\n}\n", "3:13", &["u33"]);
+fn unknown_type_pointer() {
+    // `*u8` is valid in M4-3; an unknown name inside the pointer is a diagnostic, the position is the name (3:13).
+    rejects("metal", "@metal\nfn main() {\n    let p: *u33 = 0\n    return p\n}\n", "3:13", &["u33"]);
 }
 
 #[test]
-fn bilinmeyen_tur_parametrede() {
-    // Parametre türü `u33`: konum tür işareti (2:9).
-    red("metal", "@metal\nfn f(a: u33) {\n    return a\n}\nfn main() {\n    return f(1)\n}\n", "2:9", &["u33"]);
+fn unknown_type_array() {
+    // `[u8; 4]` is valid in M4-3; an unknown name inside the array is a diagnostic, the position is the name (3:13).
+    rejects("metal", "@metal\nfn main() {\n    let d: [u33; 4] = 0\n    return d\n}\n", "3:13", &["u33"]);
 }
 
 #[test]
-fn bilinmeyen_tur_donuste() {
-    // Dönüş türü `i128`: konum tür işareti (2:11).
-    red("metal", "@metal\nfn f() -> i128 {\n    return 1\n}\nfn main() {\n    return f()\n}\n", "2:11", &["i128"]);
+fn unknown_type_in_parameter() {
+    // The parameter type `u33`: the position is the type annotation (2:9).
+    rejects("metal", "@metal\nfn f(a: u33) {\n    return a\n}\nfn main() {\n    return f(1)\n}\n", "2:9", &["u33"]);
+}
+
+#[test]
+fn unknown_type_in_return() {
+    // The return type `i128`: the position is the type annotation (2:11).
+    rejects("metal", "@metal\nfn f() -> i128 {\n    return 1\n}\nfn main() {\n    return f()\n}\n", "2:11", &["i128"]);
 }
 
 // ───────────────────────── Adlar ─────────────────────────
 
 #[test]
-fn tanimsiz_ad_cekirdege_kalir() {
-    // Tanımsız ad word sayılır (@metal'de u8'e örtük olur); teşhis çekirdeğin E0007'si, kendi konumunda (3:17).
-    let dir = yeni("metal", "[types]", "@metal\nfn main() {\n    let x: u8 = yok\n    return x\n}\n");
-    let e = teshis(&komut("check", &dir), &dir);
-    assert!(e.contains("E0007") && e.contains("p.erkin:3:17"), "tanımsız ad E0007, konum 3:17: {e}");
+fn undefined_name_to_core_stays() {
+    // An undefined name counts as word (implicit to u8 in @metal); the diagnostic is E0007 of the core, at its own position (3:17).
+    let dir = new_project("metal", "[types]", "@metal\nfn main() {\n    let x: u8 = yok\n    return x\n}\n");
+    let e = expect_diag(&command("check", &dir), &dir);
+    assert!(e.contains("E0007") && e.contains("p.erkin:3:17"), "an undefined name is E0007, position 3:17: {e}");
 }
 
-// ───────────────────────── Döngülerle ─────────────────────────
+// ───────────────────────── With loops ─────────────────────────
 
 #[test]
-fn turlu_while_sarar() {
-    // i: u8 250'den başlar, 255'ten sonra 0'a sarar; 4'te durur: 250→…→255→0→…→4 = 10 adım.
-    let kaynak = "@metal\nfn main() {\n    let i: u8 = 250\n    let n: u64 = 0\n    while i != 4 {\n        i = i + 1\n        n = n + 1\n    }\n    return n\n}\n";
-    kosar(&yeni("metal", "[types, while, for]", kaynak), 10, "u8 250 → 4 sararak 10 adım");
+fn typed_while_wraps() {
+    // i: u8 starts at 250, wraps to 0 after 255; stops at 4: 250→…→255→0→…→4 = 10 steps.
+    let source = "@metal\nfn main() {\n    let i: u8 = 250\n    let n: u64 = 0\n    while i != 4 {\n        i = i + 1\n        n = n + 1\n    }\n    return n\n}\n";
+    runs(&new_project("metal", "[types, while, for]", source), 10, "u8 250 → 4 by wrapping is 10 steps");
 }
 
 #[test]
-fn turlu_for_uretilen_adlar() {
-    // `for`un ürettiği `i` ve `$` adları türsüz let: literal türü u64; s: u64 += i → 0 + … + 9 = 45.
-    let kaynak = "@metal\nfn main() {\n    let s: u64 = 0\n    for i in 0..10 {\n        s = s + i\n    }\n    return s\n}\n";
-    kosar(&yeni("metal", "[types, while, for]", kaynak), 45, "0 + … + 9 = 45");
+fn typed_for_generated_names() {
+    // The `i` and `$` names generated by `for` are untyped lets: the literal type is u64; s: u64 += i → 0 + … + 9 = 45.
+    let source = "@metal\nfn main() {\n    let s: u64 = 0\n    for i in 0..10 {\n        s = s + i\n    }\n    return s\n}\n";
+    runs(&new_project("metal", "[types, while, for]", source), 45, "0 + … + 9 = 45");
 }
 
-// ───────────────────────── Bayt özdeşliği ─────────────────────────
+// ───────────────────────── Byte identity ─────────────────────────
 
-/// Projeyi `liste` ile derler; ikiliyi döndürür.
-fn derle(dir: &Path, liste: &str) -> Vec<u8> {
-    liste_degistir(dir, liste);
-    let o = komut("compile", dir);
-    assert!(o.status.success() && o.stderr.is_empty(), "`{liste}` ile teşhissiz derlenmeli: {}", out(&o));
-    let ad = dir.file_name().unwrap().to_string_lossy().into_owned();
-    std::fs::read(dir.join("target").join(ad)).unwrap()
+/// Compiles the project with `list`; returns the binary.
+fn compile(dir: &Path, list: &str) -> Vec<u8> {
+    set_list(dir, list);
+    let o = command("compile", dir);
+    assert!(o.status.success() && o.stderr.is_empty(), "must compile without a diagnostic with `{list}`: {}", out(&o));
+    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+    std::fs::read(dir.join("target").join(name)).unwrap()
 }
 
-/// İkiliyi çalıştırılabilir bir geçici dosyaya yazar; yolu döndürür.
-fn ikili_yaz(b: &[u8]) -> PathBuf {
+/// Writes the binary to an executable temporary file; returns the path.
+fn write_binary(b: &[u8]) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let yol = temp_dir("ikili").join("p");
     std::fs::write(&yol, b).unwrap();
@@ -800,48 +800,48 @@ fn ikili_yaz(b: &[u8]) -> PathBuf {
 }
 
 #[test]
-fn bayt_ozdes_kontratsizla() {
-    // Türsüz, label/goto döngülü, çağrılı program: `[]` ile `[types, while, for]` aynı ikili.
-    let a = derle(&kopyala("byte_identical"), "[]");
-    let b = derle(&kopyala("byte_identical"), "[types, while, for]");
-    assert_eq!(a, b, "türsüz programda `types` ikiliyi değiştirmemeli");
-    let o = Command::new(ikili_yaz(&b)).output().unwrap();
-    assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 olmalı");
+fn byte_identical_without_contract() {
+    // An untyped program with label/goto loops and calls: `[]` and `[types, while, for]` give the same binary.
+    let a = compile(&copy_project("byte_identical"), "[]");
+    let b = compile(&copy_project("byte_identical"), "[types, while, for]");
+    assert_eq!(a, b, "`types` must not change the binary of an untyped program");
+    let o = Command::new(write_binary(&b)).output().unwrap();
+    assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 expected");
 }
 
 #[test]
-fn bayt_ozdes_dongulerle() {
-    // while/for ve çağrı: `[while, for]` ile `[types, while, for]` aynı ikili.
-    let a = derle(&vaka("byte_identical", "loops"), "[while, for]");
-    let b = derle(&vaka("byte_identical", "loops"), "[types, while, for]");
-    assert_eq!(a, b, "türsüz döngülerde `types` ikiliyi değiştirmemeli");
-    let o = Command::new(ikili_yaz(&b)).output().unwrap();
-    assert_eq!(o.status.code(), Some(65), "45 + 20 = 65 olmalı");
+fn byte_identical_with_loops() {
+    // while/for and a call: `[while, for]` and `[types, while, for]` give the same binary.
+    let a = compile(&case("byte_identical", "loops"), "[while, for]");
+    let b = compile(&case("byte_identical", "loops"), "[types, while, for]");
+    assert_eq!(a, b, "`types` must not change the binary of untyped loops");
+    let o = Command::new(write_binary(&b)).output().unwrap();
+    assert_eq!(o.status.code(), Some(65), "45 + 20 = 65 expected");
 }
 
-// ───────────────────────── Kontratsız ─────────────────────────
+// ───────────────────────── Without contract ─────────────────────────
 
 #[test]
-fn kontratsiz_tur_isareti_e0052() {
-    // `contracts = []`: M4-1 davranışı korunur; `-> u64` E0052, konum tür (2:14), `types` ipucu.
-    let dir = yeni("sys", "[]", "@sys\nfn main() -> u64 {\n    return 0\n}\n");
-    let e = teshis(&komut("check", &dir), &dir);
+fn without_contract_type_annotation_e0052() {
+    // `contracts = []`: the M4-1 behaviour is kept; `-> u64` is E0052, the position is the type (2:14), a `types` hint.
+    let dir = new_project("sys", "[]", "@sys\nfn main() -> u64 {\n    return 0\n}\n");
+    let e = expect_diag(&command("check", &dir), &dir);
     assert!(e.contains("E0052") && e.contains("types"), "E0052 ve `types` ipucu: {e}");
-    assert!(e.contains("p.erkin:2:14"), "konum dönüş türü (2:14): {e}");
+    assert!(e.contains("p.erkin:2:14"), "the position must be the return type (2:14): {e}");
 }
 
 #[test]
-fn kontratsiz_let_turu_e0052() {
-    // Türlü `let` kontratsız E0052 (3. satır).
-    let dir = yeni("metal", "[]", "@metal\nfn main() {\n    let x: u8 = 1\n    return x\n}\n");
-    let e = teshis(&komut("check", &dir), &dir);
-    assert!(e.contains("E0052") && e.contains("types") && e.contains("p.erkin:3:"), "E0052, ipucu, 3. satır: {e}");
+fn without_contract_let_type_e0052() {
+    // A typed `let` without a contract is E0052 (line 3).
+    let dir = new_project("metal", "[]", "@metal\nfn main() {\n    let x: u8 = 1\n    return x\n}\n");
+    let e = expect_diag(&command("check", &dir), &dir);
+    assert!(e.contains("E0052") && e.contains("types") && e.contains("p.erkin:3:"), "E0052, the hint, line 3: {e}");
 }
 
 #[test]
-fn kontratsiz_as_e0053() {
-    // `as` kontratsız E0053 (3. satır).
-    let dir = yeni("metal", "[]", "@metal\nfn main() {\n    let x = 5 as u8\n    return x\n}\n");
-    let e = teshis(&komut("check", &dir), &dir);
-    assert!(e.contains("E0053") && e.contains("as") && e.contains("p.erkin:3:"), "E0053 ve 3. satır: {e}");
+fn without_contract_as_e0053() {
+    // `as` without a contract is E0053 (line 3).
+    let dir = new_project("metal", "[]", "@metal\nfn main() {\n    let x = 5 as u8\n    return x\n}\n");
+    let e = expect_diag(&command("check", &dir), &dir);
+    assert!(e.contains("E0053") && e.contains("as") && e.contains("p.erkin:3:"), "E0053 and line 3: {e}");
 }
