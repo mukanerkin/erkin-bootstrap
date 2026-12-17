@@ -13,8 +13,8 @@ Date: 2026-12-11 · Status: **approved by the user** (2026-12-11) · **M4 comple
 > 5. Byte identity: the `types` byte-identity test, `tests/m42/byte_identical`.
 > 6. A type annotation without `types` gives E0052 + a hint (M4-1).
 >
-> Task directories: [M4-1](../plans/m4/), [M4-1b](../plans/m4-interim/), [M4-2](../plans/m4-2/),
-> [M4-3](../plans/m4-3/). What was added during implementation (the `&` postfix chain, `meta.name_text`,
+> Task plans M4-1, M4-1b, M4-2 and M4-3 are in git history (see `docs/superpowers/plans/README.md`).
+> What was added during implementation (the `&` postfix chain, `meta.name_text`,
 > `peek_symbol`/`skip_newlines`) is in M4-3's `00-shared.md` under "Additions from wave 1"; the language as it is
 > today is in `docs/spec.md`.
 
