@@ -1,23 +1,23 @@
-### Görev 11: `uncle run`
+### Task 11: `uncle run`
 
-**Dosyalar:**
-- Değiştir: `crates/uncle/src/build.rs`, `crates/uncle/src/main.rs`
+**Files:**
+- Modify: `crates/uncle/src/build.rs`, `crates/uncle/src/main.rs`
 
-**Arayüzler:**
-- Üretir: `pub fn run(args: &BuildArgs) -> i32`. Dönen değer, çalıştırılan programın çıkış kodudur.
-- Kurallar:
-  - Tasarım §6'ya göre derleme çıktısı `<root>/cache/<ad>`'a gider. `to` verilirse `E0021` ("run çıktı dizini almaz").
-  - Program stdin/stdout/stderr devralınarak çalıştırılır.
-  - uncle'ın çıkış kodu, programın çıkış kodudur. Program sinyalle ölürse `128 + sinyal`.
-  - Derleme teşhisinde 2 döner ve program çalıştırılmaz.
+**Interfaces:**
+- Produces: `pub fn run(args: &BuildArgs) -> i32`. The return value is the exit code of the program that was run.
+- Rules:
+  - Per design §6, the build output goes to `<root>/cache/<name>`. If `to` is given → `E0021` ("run takes no output directory").
+  - The program runs with stdin/stdout/stderr inherited.
+  - uncle's exit code is the program's exit code. If the program dies from a signal, `128 + signal`.
+  - On a build diagnostic it returns 2 and the program is not run.
 
-- [ ] **Adım 1: Testleri yaz.**
+- [ ] **Step 1: Write the tests.**
 
 ```rust
-#[test] fn run_stdout_ve_cikis()     // uncle run p → stdout "merhaba, dünya\n", çıkış 0, p/cache/p var, p/target yok
-#[test] fn run_cikis_kodunu_tasir()  // main return 7 → uncle çıkışı 7
-#[test] fn run_hatada_calistirmaz()  // bozuk kaynak → çıkış 2, stdout boş
+#[test] fn run_stdout_and_exit()          // uncle run p → stdout "hello, world\n", exit 0, p/cache/p exists, p/target does not
+#[test] fn run_passes_exit_code()         // main return 7 → uncle exits with 7
+#[test] fn run_does_not_run_on_error()    // broken source → exit 2, stdout empty
 ```
 
-- [ ] **Adım 2:** FAIL. **Adım 3:** Uygula. **Adım 4:** PASS.
-- [ ] **Adım 5: Commit** ("M1: uncle run").
+- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS.
+- [ ] **Step 5: Commit** ("M1: uncle run").

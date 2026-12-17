@@ -1,29 +1,29 @@
-### Görev 9: IR → makine kodu ve `_start`
+### Task 9: IR → machine code and `_start`
 
-**Dosyalar:**
-- Oluştur: `crates/erkin_x86_64/src/codegen.rs`
-- Değiştir: `crates/erkin_x86_64/src/lib.rs`. `pub fn compile(module: &Module) -> Vec<u8>` (ELF baytları) burada açılır.
+**Files:**
+- Create: `crates/erkin_x86_64/src/codegen.rs`
+- Modify: `crates/erkin_x86_64/src/lib.rs`. `pub fn compile(module: &Module) -> Vec<u8>` (ELF bytes) is exposed here.
 
-**Arayüzler:**
-- Tüketir: `erkin_core::ir::*`, `Asm`, `layout`, `write_elf`
-- Arka yüzden not: başlıklar 0xB0 bayt; `layout(text_len).text_vaddr` = `BASE + 0xB0`. `_start` metnin başında olduğundan `write_elf`'e `entry` olarak bu değer verilir. Rodata boş olsa da iki segment yazılır.
-- Ön yüzden not: parametreli `main` indirmede E0009 ile reddedilir (`_start` argüman geçirmez).
-- Üretir: `pub fn compile(module: &erkin_core::ir::Module) -> Vec<u8>`
-- **Çağrı biçimi** (tasarım §5, mühendis önerisi):
-  - Argümanlar soldan sağa değerlendirilip push edilir. Çağıran, dönüşten sonra `add rsp, 8*n` ile temizler.
-  - Dönüş değeri `rax`'tadır.
-  - Parametre `i` (0 tabanlı, n parametre): `[rbp + 16 + 8*(n-1-i)]`.
-  - Yerel `j`: `[rbp - 8*(j+1)]`.
-  - Çerçeve boyutu `8*locals`, 16'ya yuvarlanır. Sıfırsa `sub` yayılmaz.
-- **Yığın modeli:** her `Push*` sonucu `rax`'a koyup `push rax` yapar. `Return` = `pop rax; leave; ret`.
+**Interfaces:**
+- Consumes: `erkin_core::ir::*`, `Asm`, `layout`, `write_elf`
+- Note from the back end: the headers are 0xB0 bytes; `layout(text_len).text_vaddr` = `BASE + 0xB0`. Since `_start` is at the start of the text, this value is passed to `write_elf` as `entry`. Two segments are written even when rodata is empty.
+- Note from the front end: a `main` with parameters is rejected with E0009 during lowering (`_start` passes no arguments).
+- Produces: `pub fn compile(module: &erkin_core::ir::Module) -> Vec<u8>`
+- **Calling convention** (design §5, the engineer's proposal):
+  - Arguments are evaluated left to right and pushed. The caller cleans up after the return with `add rsp, 8*n`.
+  - The return value is in `rax`.
+  - Parameter `i` (0-based, n parameters): `[rbp + 16 + 8*(n-1-i)]`.
+  - Local `j`: `[rbp - 8*(j+1)]`.
+  - Frame size is `8*locals`, rounded up to 16. If it is zero, no `sub` is emitted.
+- **Stack model:** every `Push*` puts its result in `rax` and does `push rax`. `Return` = `pop rax; leave; ret`.
 - **Syscall:**
-  - k argüman için `pop` sırası: önce `a(k-1)`, …, `a0`, en son `nr → rax`.
-  - Argüman yazmaçları sırayla `rdi, rsi, rdx, r10, r8, r9`.
-  - Sonra `syscall; push rax`.
-- **Dizeler:**
-  - Rodata'ya sırayla, her biri NUL ile biterek yazılır.
-  - `PushStr` = `lea rax,[rip+d]`. `d`, iki geçişle yamalanır: önce metin, sonra adresler.
-- **`_start`** metnin başındadır ve tam olarak şudur:
+  - For k arguments the `pop` order is: first `a(k-1)`, …, `a0`, and last `nr → rax`.
+  - The argument registers in order are `rdi, rsi, rdx, r10, r8, r9`.
+  - Then `syscall; push rax`.
+- **Strings:**
+  - Written into rodata in order, each ending with NUL.
+  - `PushStr` = `lea rax,[rip+d]`. `d` is patched in two passes: first the text, then the addresses.
+- **`_start`** is at the start of the text and is exactly:
 
   ```
   call main
@@ -32,18 +32,18 @@
   syscall
   ```
 
-  Baytları: `E8 rel32` · `48 89 C7` · `48 B8 3C 00 00 00 00 00 00 00` · `0F 05`. `argc`/`argv` saklama M2'ye kalır.
+  Its bytes: `E8 rel32` · `48 89 C7` · `48 B8 3C 00 00 00 00 00 00 00` · `0F 05`. Saving `argc`/`argv` is left to M2.
 
-- [ ] **Adım 1: Testleri yaz.** Gerçek çalıştırmalı uçtan uca testlerdir. Kaynaktan `erkin_syntax::parse` → `erkin_core::lower` → `compile` zinciri kurulur. `erkin_syntax`, `erkin_x86_64`'ün `[dev-dependencies]`'ine yol olarak eklenir. Çıktıyı geçici dosyaya yaz, `chmod 755` yap ve çalıştır.
+- [ ] **Step 1: Write the tests.** These are end-to-end tests with real execution. Build the chain source → `erkin_syntax::parse` → `erkin_core::lower` → `compile`. `erkin_syntax` is added by path to the `[dev-dependencies]` of `erkin_x86_64`. Write the output to a temporary file, `chmod 755` it and run it.
 
 ```rust
-#[test] fn return_42_cikis_kodu()                // fn main(){return 42} → çıkış 42
-#[test] fn merhaba_dunya_stdout()                // tasarım §5 programı → stdout "merhaba, dünya\n", çıkış 0
-#[test] fn parametre_sirasi()                    // fn f(a,b){return b} fn main(){return f(3,7)} → 7
-#[test] fn yerel_atama()                         // let x = 5 / x = 9 / return x → 9
-#[test] fn ic_ice_cagri_yigini_bozmaz()          // fn g(a){return a} fn f(a,b){return g(b)} ve main gövdesi İKİ SATIRDA: `f(1,2)` / `return f(4,5)` → 5 (deyimler satır sonuyla biter; aynı satırda iki deyim E0005)
-#[test] fn start_baytlari()                      // ELF'in giriş adresindeki ilk 1 bayt E8, ardından 48 89 C7 48 B8 3C…
+#[test] fn return_42_exit_code()                // fn main(){return 42} → exit 42
+#[test] fn hello_world_stdout()                 // the design §5 program → stdout "hello, world\n", exit 0
+#[test] fn parameter_order()                    // fn f(a,b){return b} fn main(){return f(3,7)} → 7
+#[test] fn local_assignment()                   // let x = 5 / x = 9 / return x → 9
+#[test] fn nested_call_keeps_stack()            // fn g(a){return a} fn f(a,b){return g(b)} and the main body ON TWO LINES: `f(1,2)` / `return f(4,5)` → 5 (statements end at the end of a line; two statements on one line is E0005)
+#[test] fn start_bytes()                        // the first byte at the ELF's entry address is E8, followed by 48 89 C7 48 B8 3C…
 ```
 
-- [ ] **Adım 2:** FAIL. **Adım 3:** Uygula. **Adım 4:** PASS.
-- [ ] **Adım 5: Commit** ("M1: kod üretici ve _start").
+- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS.
+- [ ] **Step 5: Commit** ("M1: code generator and _start").

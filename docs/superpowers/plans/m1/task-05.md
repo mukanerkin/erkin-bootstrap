@@ -1,11 +1,11 @@
-### Görev 5: AST ve parser
+### Task 5: AST and parser
 
-**Dosyalar:**
-- Oluştur: `crates/erkin_syntax/src/ast.rs`, `crates/erkin_syntax/src/parser.rs`
+**Files:**
+- Create: `crates/erkin_syntax/src/ast.rs`, `crates/erkin_syntax/src/parser.rs`
 
-**Arayüzler:**
-- Tüketir: `lex`, `Token`, `Tok`, `diag::*`
-- Üretir (`ast.rs`):
+**Interfaces:**
+- Consumes: `lex`, `Token`, `Tok`, `diag::*`
+- Produces (`ast.rs`):
 
 ```rust
 pub struct Program { pub layers: Vec<(String, Span)>, pub functions: Vec<FnDef> }
@@ -24,23 +24,23 @@ pub enum Expr {
 }
 ```
 
-- Üretir: `pub fn parse(src: &str) -> Result<Program, Diagnostic>` (lex'i kendisi çağırır)
-- Kurallar:
-  - Üst seviyede yalnız `@ad` ve `fn` olabilir. Başka bir kelime `E0006` verir. Örnek: `while`, `if`, `struct` → "çekirdekte yok; bir kontrat gerektirir".
-  - Gövde içinde deyimler `Newline` ya da `}` ile biter.
-  - `let`, `return`, `fn` M1'in tek anahtar kelimeleridir.
-  - İfade içinde `Other(c)` görülürse `E0006` verilir, kelime olarak `c` gösterilir.
+- Produces: `pub fn parse(src: &str) -> Result<Program, Diagnostic>` (it calls lex itself)
+- Rules:
+  - Only `@name` and `fn` may appear at the top level. Any other word gives `E0006`. Example: `while`, `if`, `struct` → "not in the core; it needs a contract".
+  - Inside a body, statements end with `Newline` or `}`.
+  - `let`, `return` and `fn` are M1's only keywords.
+  - If `Other(c)` appears inside an expression, `E0006` is given, showing `c` as the word.
 
-- [ ] **Adım 1: Testleri yaz.**
+- [ ] **Step 1: Write the tests.**
 
 ```rust
-#[test] fn merhaba_dunya_ayristirilir()    // tasarım §5 programı → 1 fn, 3 deyim, layers=[("metal",..)]
-#[test] fn parametreli_fonksiyon()          // "fn f(a, b) { return a }"
-#[test] fn eksik_kapanis_konumlu()          // "fn main() {\n  return 0\n" → E0005, span satır 3
-#[test] fn while_kontrat_ister()            // "fn main() {\n while x { }\n}" → E0006, mesaj "while" içerir
-#[test] fn operator_kontrat_ister()         // "fn main() { return 1 + 2 }" → E0006
-#[test] fn ust_seviye_ifade_reddedilir()    // "let x = 1" üst seviyede → E0006
+#[test] fn hello_world_parses()              // the design §5 program → 1 fn, 3 statements, layers=[("metal",..)]
+#[test] fn function_with_params()            // "fn f(a, b) { return a }"
+#[test] fn missing_close_with_location()     // "fn main() {\n  return 0\n" → E0005, span line 3
+#[test] fn while_needs_contract()            // "fn main() {\n while x { }\n}" → E0006, message contains "while"
+#[test] fn operator_needs_contract()         // "fn main() { return 1 + 2 }" → E0006
+#[test] fn top_level_expression_rejected()   // "let x = 1" at the top level → E0006
 ```
 
-- [ ] **Adım 2:** FAIL. **Adım 3:** Uygula (özyinelemeli iniş). **Adım 4:** PASS.
-- [ ] **Adım 5: Commit** ("M1: AST ve parser").
+- [ ] **Step 2:** FAIL. **Step 3:** Implement (recursive descent). **Step 4:** PASS.
+- [ ] **Step 5: Commit** ("M1: AST and parser").
