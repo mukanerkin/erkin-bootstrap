@@ -16,8 +16,8 @@ Bir oturum yalnız işinin gerektirdiği bölümü okur.
 
 | Dosya | Kapsam |
 |---|---|
-| [00-genel.md](00-genel.md) | §1 Niyet · §2 Hedefler · §3 Kısıtlar |
-| [04-kontrat-modeli.md](04-kontrat-modeli.md) | §4 Kontrat modeli (yaklaşım, kancalar, parser, meta-VM, profil/config, katmanlar, hedef) |
-| [05-cekirdek-dil.md](05-cekirdek-dil.md) | §5 Çekirdek dil (yapılar, başlangıç, ulaşılamayan kod) |
+| [00-overview.md](00-overview.md) | §1 Niyet · §2 Hedefler · §3 Kısıtlar |
+| [04-contract-model.md](04-contract-model.md) | §4 Kontrat modeli (yaklaşım, kancalar, parser, meta-VM, profil/config, katmanlar, hedef) |
+| [05-core-language.md](05-core-language.md) | §5 Çekirdek dil (yapılar, başlangıç, ulaşılamayan kod) |
 | [06-uncle.md](06-uncle.md) | §6 uncle araç zinciri · §7 Depo yapısı |
-| [08-yol-haritasi.md](08-yol-haritasi.md) | §8 Yol haritası · §9 Test stratejisi · §10 Kurucuya bırakılanlar |
+| [08-roadmap.md](08-roadmap.md) | §8 Yol haritası · §9 Test stratejisi · §10 Kurucuya bırakılanlar |

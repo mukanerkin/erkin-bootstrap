@@ -4,7 +4,7 @@
 
 ## 6. uncle — araç zinciri
 
-**Komut biçimi** (kullanıcı kararı; B0'da isimli biçime geçti, bkz. `b0-guvenlik-agi.md` §3):
+**Komut biçimi** (kullanıcı kararı; B0'da isimli biçime geçti, bkz. `b0-safety-net.md` §3):
 
 ```
 uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with anahtar:değer (and|,) anahtar:değer ...]
