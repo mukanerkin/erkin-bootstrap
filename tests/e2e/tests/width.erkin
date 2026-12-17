@@ -1,0 +1,13 @@
+// expected-exit: 255
+
+@metal
+
+static b[8]
+
+// store64 ile sıfırlanan 8 bayta yalnız en düşük bayt 0xFF yazılır:
+// load64 255 verir (load*/store* little-endian, sıfırla genişletir).
+fn main() {
+    store64(b, 0)
+    store8(b, 0xFF)
+    return load64(b)
+}

@@ -1,4 +1,4 @@
-// beklenen-cikis: 2
+// expected-exit: 2
 
 @metal
 

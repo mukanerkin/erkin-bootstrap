@@ -87,7 +87,7 @@ fn teshis(dir: &Path, kod: &str) -> String {
     assert!(o.stdout.is_empty(), "teşhiste stdout boş olmalı: {}", out(&o));
     assert!(!dir.join("target/p").exists(), "teşhiste çıktı yazılmamalı");
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(err.starts_with(&format!("hata[{kod}]")), "{kod} bekleniyordu: {err}");
+    assert!(err.starts_with(&format!("error[{kod}]")), "{kod} bekleniyordu: {err}");
     err
 }
 

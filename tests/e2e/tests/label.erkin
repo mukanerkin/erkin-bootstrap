@@ -1,0 +1,17 @@
+// expected-exit: 3
+
+@metal
+
+// İleri goto bir bloğu atlar; geri goto üç kez döner; sonuç sayaç.
+fn main() {
+    let n = 0
+    goto basla
+    n = 100
+    label basla
+    label tekrar
+    n = n + 1
+    if n < 3 {
+        goto tekrar
+    }
+    return n
+}

@@ -211,7 +211,7 @@ Resmi kütüphane (`text`, `io`, `args`, `rand`, `time`) uncle ile gelmez; `erki
 
 Hiçbirinde yoksa E0056; mesaj aranan bütün yolları sırayla listeler. **Proje kazanır:** aynı yol hem projede hem
 kütüphanede varsa projedeki seçilir. Sessiz kalmasın diye `uncle check` kütüphaneden gelen ve kütüphanedekini ezen
-her modül için `modül <yol> → <dosya>` satırı basar (kontrat satırlarından sonra; proje dosyası köke göreli,
+her modül için `module <yol> → <dosya>` satırı basar (kontrat satırlarından sonra; proje dosyası köke göreli,
 kütüphane dosyası mutlak). Proje dışındaki dosyalar **yalnız `use` ile ulaşılınca** derlemeye girer: kütüphanedeki
 kullanılmayan (hatta bozuk ya da `.erkin` olmayan) dosyalar ne derlenir ne denetlenir. Kütüphane dosyasının kendi
 `use`'u aynı sırayla çözülür (önce proje). Görünürlük, özel adlar ve dosya başına katman proje dosyalarındaki gibidir;
@@ -374,7 +374,7 @@ ifade düğümü, tür → tür düğümü, liste → `list`, blok → `block`.
 - Tür uyuşmazlığı (ifade yerine deyim, ifadeyi silmek, kökü değiştirmek …) E0050.
 - Kancanın `new_name`/`new_label` adları `$<kontrat>$p…` önekini alır.
 
-Örnek (`tests/m4/bolme`): `a / b` → `udiv(a, b)`:
+Örnek (`tests/m4/division`): `a / b` → `udiv(a, b)`:
 
 ```
 fn walk(h) {
@@ -507,7 +507,7 @@ git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 
 Başka yere klonlanırsa `ERKIN_HOME` klonun yoluna ayarlanır. uncle paketleri `$ERKIN_HOME/contracts/<ad>.erkin` ve
 `$ERKIN_HOME/lib/<yol>.erkin`'de bulur (arama sıraları yukarıda); bunun için uncle'da hiçbir özel durum yoktur.
-`match` ve `enum` `uses [while]` der; `while` kurulumdan gelir. Bu depoda paketler `paketler/erkin-contracts` git
+`match` ve `enum` `uses [while]` der; `while` kurulumdan gelir. Bu depoda paketler `packages/erkin-contracts` git
 submodule'üdür; testler onu `ERKIN_HOME` olarak verir (klonlanmamışsa `git submodule update --init` öneren
 hatayla düşerler).
 
@@ -712,7 +712,7 @@ yapı ve dize ilk değerleri hâlâ yok.
 
 
 **Hız:** `tests/m43/sha256` (207 satır, `contracts = [types, while, for]`) üzerinde kanca 266 373 adım koşar;
-`uncle check` debug'da ≈65 ms, release'te ≈10 ms (süreç başlatma dahil). `tests/m42/donusum` (49 satır) M4-2'de
+`uncle check` debug'da ≈65 ms, release'te ≈10 ms (süreç başlatma dahil). `tests/m42/conversion` (49 satır) M4-2'de
 40 268, M4-3'te 57 212 adımdır (bileşik tür denetimleri). `m43` takımı (81 test) debug'da ≈0,7 sn.
 
 ### Açılan kodda hata
@@ -791,7 +791,7 @@ verir.
 
 **Bilinen sınır.** Denetim bölge düzeyindedir: bir yerel tamponun ya da `static`'in taşması aynı
 çerçevedeki/veri bölgesindeki komşuya yazıyorsa yakalanmaz (makine kodunda da sessizdir). Dönmüş bir çerçevenin
-adresi, aynı yerde yeni bir çerçeve açıldıysa yeniden geçerlidir (`tests/b0/donen_cerceve`: yazma yakalanmaz,
+adresi, aynı yerde yeni bir çerçeve açıldıysa yeniden geçerlidir (`tests/b0/dangling_frame`: yazma yakalanmaz,
 çerçeve kapandıktan sonraki okuma yakalanır).
 
 **Teşhis.** Program o ana kadar yazdığını yazmış olabilir; teşhis stderr'e, çıkış kodu **2**. Konum hatayı
@@ -800,7 +800,7 @@ adını iç önek (`$<modül>$`) gizlenmiş olarak taşır. Konum bir kontrat ke
 hata** kuralı geçerlidir.
 
 ```
-hata[E0067]: vm: geçersiz bellek erişimi: 8 bayt okuma, adres 0x140000000 (`eleman` fonksiyonunda)
+error[E0067]: vm: geçersiz bellek erişimi: 8 bayt okuma, adres 0x140000000 (`eleman` fonksiyonunda)
   --> cok_dosya/src/dizi.erkin:7:12
 ```
 
@@ -808,14 +808,14 @@ hata[E0067]: vm: geçersiz bellek erişimi: 8 bayt okuma, adres 0x140000000 (`el
 üretici bu alanı okumaz: **ikililer bayt bayt değişmez.**
 
 **İki hedefte test.** `uncle test` her test programını makine kodunda ve VM'de koşturur; ikisi de beklentiyi
-tutmalıdır. VM'e `girdi` aynı baytlarla verilir (yoksa stdin boş), `argumanlar` aynı argv olur. Rapor hedefi
-adlandırır: `ok   ad (x86_64-linux-elf, vm)`, `HATA ad: başarısız (vm): …`; iki hedef farklı sonuç verirse
-ayrıca `makine kodu ile vm farklı: çıkış kodu 1 / 0` (yalnız farklı alanlar; teşhiste ikisinin tamamı).
-`// hedef:` başlığı testi tek hedefe bağlar (ör. `raw` kullanan test `// hedef: x86_64-linux-elf`).
+tutmalıdır. VM'e `stdin` aynı baytlarla verilir (yoksa stdin boş), `args` aynı argv olur. Rapor hedefi
+adlandırır: `ok   ad (x86_64-linux-elf, vm)`, `FAIL ad: failed (vm): …`; iki hedef farklı sonuç verirse
+ayrıca `machine code and vm differ: exit code 1 / 0` (yalnız farklı alanlar; teşhiste ikisinin tamamı).
+`// target:` başlığı testi tek hedefe bağlar (ör. `raw` kullanan test `// target: x86_64-linux-elf`).
 
-**Çapraz tarama** (`crates/uncle/tests/b0.rs`): `tests/**` altındaki her proje (ve `vakalar/` programları)
+**Çapraz tarama** (`crates/uncle/tests/b0.rs`): `tests/**` altındaki her proje (ve `cases/` programları)
 iki hedefte koşar, çıkış kodu, stdout ve stderr aynı olmalıdır; `tests/*.erkin` programları `uncle test` ile.
-`raw` kullananlar (`tests/b0/ham`) ve bilerek hatalı örnekler (`tests/b0/`: sınır dışı okuma/yazma, dönen
+`raw` kullananlar (`tests/b0/raw`) ve bilerek hatalı örnekler (`tests/b0/`: sınır dışı okuma/yazma, dönen
 çerçeve, sıfıra bölme, sonsuz özyineleme, çok dosyalı proje, `while` açılımı) açık listelerdedir: VM'de doğru
 kod, dosya, satır ve fonksiyonla teşhis, makine kodunda çöküş (≥128) doğrulanır. Liste dışında hiçbir proje
 atlanamaz.
@@ -824,11 +824,11 @@ atlanamaz.
 
 | Komut | Davranış |
 |---|---|
-| `uncle new <ad>` | Proje iskeleti (merhaba dünya + test); ad `[a-z_][a-z0-9_]*` (B1), aksi E0032 ve hiçbir dosya oluşmaz |
+| `uncle new <ad>` | Proje iskeleti (`hello, world` + test); ad `[a-z_][a-z0-9_]*` (B1), aksi E0032 ve hiçbir dosya oluşmaz |
 | `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`); hedef `vm` ise (config ya da `with target:vm`) konumsuz E0070, hiçbir şey yazılmaz |
 | `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal). Hedef `vm` ise ikili yazılmaz, program meta-VM'de koşar (`argv(0)` yine `cache/<ad>` yolu); VM teşhisi stderr'e, çıkış 2 |
-| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `sorun yok: <ad>` ve config'teki her kontrat için `kontrat <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak), ardından kütüphaneden gelen ya da onu ezen her modül için `modül <yol> → <dosya>` satırı (B1); çıkış 0 |
-| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// girdi: …` (stdin; yoksa stdin boş), `// hedef: x86_64-linux-elf\|vm` (testi yalnız o hedefte koşar; başka değer testi düşürür). Başlıksız her test **iki hedefte** koşar (bkz. **Meta-VM'de koşturma**); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
+| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `ok: <ad>` ve config'teki her kontrat için `contract <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak), ardından kütüphaneden gelen ya da onu ezen her modül için `module <yol> → <dosya>` satırı (B1); çıkış 0 |
+| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// expected-exit: N` (zorunlu), `// expected-stdout: …`, `// args: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// stdin: …` (yoksa stdin boş), `// target: x86_64-linux-elf\|vm` (testi yalnız o hedefte koşar; başka değer testi düşürür). Başlıksız her test **iki hedefte** koşar (bkz. **Meta-VM'de koşturma**); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez ya da eski (Türkçe) başlık adı testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
 
 **Komut biçimi (B0):** `to:` ve `as:` tek token, `with`'ten önce, her biri bir kez (`check` almaz,
 `run` `to:` almaz). `with`'ten sonra `anahtar:değer` öğeleri; aralarında `and` ya da `,` (ayrı token ya da
@@ -841,17 +841,17 @@ böler ve öğelerin kenar boşluklarını kırpar (öğe içinde boşluk olabil
 boşluklarıyla olduğu gibi kalır, `{{` ve `}}` atılır; öğenin herhangi bir yerinde, birden çok kez olabilir
 (`args:"title:{{Merhaba, dünya}}, repeat:5"` → `title:Merhaba, dünya` ve `repeat:5`). Bilinen sınırlar:
 grup dışında öğe içinde virgül, grubun içinde `}}` olamaz. Boş öğe (`a,,b`, `a, `), kapanmamış `{{` ve eşi
-olmayan `}}` hatadır; boş değer (`args:""`) boş listedir. Aynı kural `contracts` ve `// argumanlar:` için
+olmayan `}}` hatadır; boş değer (`args:""`) boş listedir. Aynı kural `contracts` ve `// args:` için
 geçerlidir. Bilinmeyen ya da
 tekrarlanan anahtar, eksik/fazla ayırıcı ve eski biçim (`to out`, `with -layer:sys`) CLI hatasıdır
-(`hata: …`, ipuçlu); geçersiz değer konumsuz E0021.
+(`error: …`, ipuçlu); geçersiz değer konumsuz E0021.
 
 Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1. Teşhiste stdout boş kalır ve çıktı dosyası
 yazılmaz (eski çıktı da korunur). Çıktı geçici dosyaya yazılıp `rename` edilir.
 
 ## Teşhis kodları
 
-Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `hata[KOD]: mesaj` + `  --> yol:satır:sütun`.
+Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `error[KOD]: mesaj` + `  --> yol:satır:sütun`.
 
 | Kod | Anlamı |
 |---|---|

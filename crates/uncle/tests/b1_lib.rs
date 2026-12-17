@@ -34,10 +34,10 @@ fn out(o: &Output) -> String {
 }
 
 /// Kütüphane uncle ile gelmez: `erkin-contracts`'tadır ve uncle onu kullanıcı kademesinden
-/// (`$ERKIN_HOME/lib`, `ERKIN_HOME` = `paketler/erkin-contracts`) bulur.
+/// (`$ERKIN_HOME/lib`, `ERKIN_HOME` = `packages/erkin-contracts`) bulur.
 /// Sınanan beş modülün yerinde olduğunu doğrular ve `ERKIN_HOME` olacak dizini döner.
 fn kutuphane_dizini() -> PathBuf {
-    let home = common::paketler();
+    let home = common::packages();
     let lib = home.join("lib");
     // Kütüphane büyüdükçe (B2: buf, list, map, mem) sayı değil, bu testin sınadığı beş modülün
     // varlığı denetlenir.
@@ -799,6 +799,6 @@ fn main() -> u64 {
 #[should_panic(expected = "klonlanmamış; depo kökünde `git submodule update --init` çalıştırın")]
 fn paketler_klonlanmamissa_adiyla_duser() {
     let kok = temp_dir("bos-kok");
-    std::fs::create_dir_all(kok.join("paketler/erkin-contracts")).unwrap();
-    common::paketler_kokte(&kok);
+    std::fs::create_dir_all(kok.join("packages/erkin-contracts")).unwrap();
+    common::packages_in(&kok);
 }

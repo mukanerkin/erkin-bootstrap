@@ -1,0 +1,27 @@
+@metal
+
+// `katman()` çağrısını dosyanın katman numarasıyla değiştirir (0 @metal … 3 @script).
+contract layer {
+    program(p) {
+        gez(p)
+        return 0
+    }
+
+    fn gez(h) {
+        if meta.is(h, "call") {
+            if meta.name_eq(h, "katman") {
+                meta.replace(h, meta.int(meta.layer()))
+                return 0
+            }
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        label top
+        if i < n {
+            gez(meta.child(h, i))
+            i = i + 1
+            goto top
+        }
+        return 0
+    }
+}

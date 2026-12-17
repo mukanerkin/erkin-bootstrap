@@ -41,7 +41,7 @@ fn e2e_projesi_m2_ile_gecer() {
     let o = uncle().arg("test").arg(root().join("tests/e2e")).output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(o.status.success(), "e2e testleri geçmeli: {out}{}", String::from_utf8_lossy(&o.stderr));
-    assert!(out.contains("12/12 geçti"), "12/12 geçmeli: {out}");
+    assert!(out.contains("12/12 passed"), "12/12 geçmeli: {out}");
 }
 
 #[test]

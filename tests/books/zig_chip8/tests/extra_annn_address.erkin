@@ -1,0 +1,18 @@
+// expected-exit: 0
+// ANNN (LD I, addr): I = NNN (12 bit); son yazılan geçerli.
+@sys
+use cpu
+
+static ROM: [u8; 4] = [0xAF, 0xFF, 0xA2, 0x34]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 4) == 0 { return 90 }
+    adim(&c)
+    if c.i != 0xFFF { return 1 }
+    adim(&c)
+    if c.i != 0x234 { return 2 }
+    if c.pc != 0x204 { return 3 }
+    return 0
+}

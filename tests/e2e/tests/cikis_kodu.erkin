@@ -1,7 +1,0 @@
-// beklenen-cikis: 42
-
-@metal
-
-fn main() {
-    return 42
-}

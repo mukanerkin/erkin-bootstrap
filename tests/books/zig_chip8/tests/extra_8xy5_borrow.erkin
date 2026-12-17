@@ -1,0 +1,30 @@
+// expected-exit: 0
+// 8XY5 (SUB Vx, Vy): VX = VX − VY (8 bitte sarar), VF = ödünç yoksa 1, varsa 0.
+// 5 − 7 = 0xFE, VF = 0; 7 − 5 = 2, VF = 1; 5 − 5 = 0, VF = 1 (eşitlikte ödünç yok: COSMAC VIP
+// davranışı ve başvuru; eski Cowgod metnindeki "VX > VY" eşitliği kapsamaz).
+@sys
+use cpu
+
+static ROM: [u8; 18] = [0x60, 0x05, 0x61, 0x07, 0x80, 0x15, 0x62, 0x07, 0x63, 0x05, 0x82, 0x35, 0x64, 0x05, 0x65, 0x05, 0x84, 0x55]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 18) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    if c.v[0] != 0xFE { return 1 }
+    if c.v[15] != 0 { return 2 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    if c.v[2] != 2 { return 3 }
+    if c.v[15] != 1 { return 4 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    if c.v[4] != 0 { return 5 }
+    if c.v[15] != 1 { return 6 }
+    return 0
+}

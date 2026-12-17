@@ -58,7 +58,7 @@ fn main() -> ExitCode {
             };
             match new::create_project(&cwd, &name) {
                 Ok(root) => {
-                    println!("proje oluşturuldu: {}", root.display());
+                    println!("created project: {}", root.display());
                     ExitCode::SUCCESS
                 }
                 Err(d) => report(d, &name),
@@ -66,7 +66,7 @@ fn main() -> ExitCode {
         }
         Command::Compile(args) => match build::compile(&args) {
             Ok(out) => {
-                println!("derlendi: {}", out.display());
+                println!("compiled: {}", out.display());
                 ExitCode::SUCCESS
             }
             Err(()) => ExitCode::from(2),
@@ -78,7 +78,7 @@ fn main() -> ExitCode {
 }
 
 fn fail(msg: &str) -> ExitCode {
-    eprintln!("hata: {msg}");
+    eprintln!("error: {msg}");
     ExitCode::from(2)
 }
 

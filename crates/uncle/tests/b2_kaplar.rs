@@ -60,7 +60,7 @@ pub fn mem_grow(p: *u8, old_n: u64, new_n: u64) -> *u8 {
 "#;
 
 /// `<geçici>/p` projesi: `src/p.erkin` = `main`, `src/mem.erkin` = sahte bellek; kaplar
-/// `$ERKIN_HOME/lib`'den (`paketler/erkin-contracts/lib`).
+/// `$ERKIN_HOME/lib`'den (`packages/erkin-contracts/lib`).
 fn proje(tag: &str, main: &str) -> PathBuf {
     let p = temp_dir(tag).join("p");
     std::fs::create_dir_all(p.join("src")).unwrap();
@@ -78,7 +78,7 @@ fn calistir(p: &Path, hedef: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(p.parent().unwrap())
         .env("UNCLE_CONTRACTS_DIR", contracts)
-        .env("ERKIN_HOME", common::paketler())
+        .env("ERKIN_HOME", common::packages())
         .env_remove("UNCLE_LIB_DIR")
         .args(["run", "p", "with", &format!("target:{hedef}")])
         .stdin(Stdio::null())

@@ -347,14 +347,14 @@ fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
     let width = listed.iter().map(|c| c.name.chars().count()).max().unwrap_or(0);
     for c in listed {
         let chain: Vec<String> = c.chain.iter().map(|p| shown(p)).collect();
-        println!("kontrat {:<width$} → {}", c.name, chain.join(" ⟶ "));
+        println!("contract {:<width$} → {}", c.name, chain.join(" ⟶ "));
     }
 }
 
 /// `uncle check` çıktısı: etkin profil ve seçilen dosyası (proje dosyası köke göreli).
 fn print_profile(project: &Project, profile: &Option<(String, PathBuf)>) {
     if let Some((name, p)) = profile {
-        println!("profil {name} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
+        println!("profile {name} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
     }
 }
 
@@ -362,7 +362,7 @@ fn print_profile(project: &Project, profile: &Option<(String, PathBuf)>) {
 /// dosya (proje dosyası köke göreli, kütüphane dosyası mutlak).
 fn print_modules(project: &Project, modules: &[(String, PathBuf)]) {
     for (m, p) in modules {
-        println!("modül {m} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
+        println!("module {m} → {}", p.strip_prefix(&project.root).unwrap_or(p).display());
     }
 }
 
@@ -370,7 +370,7 @@ fn print_modules(project: &Project, modules: &[(String, PathBuf)]) {
 pub fn check(args: &BuildArgs) -> i32 {
     match front_end_project(args) {
         Ok((project, fe)) => {
-            println!("sorun yok: {}", project.name);
+            println!("ok: {}", project.name);
             print_profile(&project, &fe.profile);
             print_contracts(&project, &fe.contracts);
             print_modules(&project, &fe.modules);

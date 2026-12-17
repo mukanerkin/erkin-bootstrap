@@ -90,9 +90,9 @@ fn teshis(dir: &Path) -> String {
 
 /// `gorunurluk/<vaka>` projesinin teşhisi: kod ve tam `--> <kopya>/src/<yer>` satırı.
 fn gorunurluk(vaka: &str, kod: &str, yer: &str) -> String {
-    let dir = kopyala(&format!("gorunurluk/{vaka}"));
+    let dir = kopyala(&format!("visibility/{vaka}"));
     let err = teshis(&dir);
-    assert!(err.starts_with(&format!("hata[{kod}]")), "{vaka}: {kod} bekleniyordu: {err}");
+    assert!(err.starts_with(&format!("error[{kod}]")), "{vaka}: {kod} bekleniyordu: {err}");
     let want = format!("  --> {}/src/{yer}\n", dir.display());
     assert!(err.contains(&want), "{vaka}: konum `{want}` bekleniyordu: {err}");
     err
@@ -104,14 +104,14 @@ fn gorunurluk(vaka: &str, kod: &str, yer: &str) -> String {
 fn uc_dosya_dogru_cikar() {
     // nokta_deger() = yardimci(20) = 21 (@metal), hesap_deger(&n) = 7*2 + 3 + 4 = 21 (@sys),
     // girişin yardimci(0) = 0: 42. Üç `yardimci` ve iki `sayac` birbirine karışırsa sonuç değişir.
-    kosar(&kopyala("uc_dosya"), 42, "üç dosyalı proje 42 ile çıkmalı");
+    kosar(&kopyala("three_files"), 42, "üç dosyalı proje 42 ile çıkmalı");
 }
 
 #[test]
 fn uc_dosya_check_gecer() {
-    let o = komut("check", &kopyala("uc_dosya"));
+    let o = komut("check", &kopyala("three_files"));
     assert_eq!(o.status.code(), Some(0), "check geçmeli: {}", out(&o));
-    assert!(String::from_utf8_lossy(&o.stdout).starts_with("sorun yok: uc_dosya"), "{}", out(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with("ok: three_files"), "{}", out(&o));
 }
 
 // ───────────────────────── Bitiş ölçütü 2: bölünmüş SHA-256 ─────────────────────────
@@ -119,7 +119,7 @@ fn uc_dosya_check_gecer() {
 #[test]
 fn sha256_bolunmus_uc_ozet() {
     // FIPS 180-4 Ek B'deki özetler; `tests/m43/sha256` ile aynı üç satır.
-    let s = kosar(&kopyala("sha256_bolunmus"), 0, "sha256_bolunmus 0 ile çıkmalı");
+    let s = kosar(&kopyala("sha256_split"), 0, "sha256_bolunmus 0 ile çıkmalı");
     assert_eq!(
         s,
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
@@ -138,7 +138,7 @@ fn sha256_bolunmus_m43_ile_ayni_cikti() {
         std::fs::copy(m43.join("src").join(f), tmp.join("src").join(f)).unwrap();
     }
     let a = kosar(&tmp, 0, "m43 sha256");
-    let b = kosar(&kopyala("sha256_bolunmus"), 0, "sha256_bolunmus");
+    let b = kosar(&kopyala("sha256_split"), 0, "sha256_split");
     assert_eq!(a, b, "bölünmüş program tek dosyalı M4 programıyla aynı çıktıyı vermeli");
 }
 
@@ -161,10 +161,10 @@ fn elf(dosya: &[u8]) -> (u64, Vec<(u32, u32, u64, u64, u64)>) {
 fn sha256_bolunmus_k_veri_segmentinde() {
     // K tablosu (64 × 4 = 256 bayt) dosyadan yüklenen RW bir segmentte: PF_R|PF_W = 6,
     // PF_X yok (W^X). Veri segmenti varken giriş 0x400120 (64 + 4 × 56 = 0x120).
-    let dir = kopyala("sha256_bolunmus");
+    let dir = kopyala("sha256_split");
     let o = komut("compile", &dir);
     assert_eq!(o.status.code(), Some(0), "derlenmeli: {}", out(&o));
-    let ikili = std::fs::read(dir.join("target/sha256_bolunmus")).unwrap();
+    let ikili = std::fs::read(dir.join("target/sha256_split")).unwrap();
     let (giris, ph) = elf(&ikili);
     assert_eq!(giris, 0x400120, "veri segmenti varken giriş adresi 0x400120 olmalı");
     let veri: Vec<_> = ph.iter().filter(|p| p.0 == 1 && p.1 == 6 && p.3 > 0).collect();
@@ -234,10 +234,10 @@ fn gorunurluk_e0062_pub_main() {
 #[test]
 fn gorunurluk_e0063_tanimsiz_dosya() {
     // Konumsuz teşhis: yol mesajda.
-    let dir = kopyala("gorunurluk/e0063");
+    let dir = kopyala("visibility/e0063");
     let e = teshis(&dir);
-    assert!(e.starts_with("hata[E0063]"), "E0063 bekleniyordu: {e}");
-    assert!(e.contains("`src/notlar.txt`"), "dosya yolu mesajda olmalı: {e}");
+    assert!(e.starts_with("error[E0063]"), "E0063 bekleniyordu: {e}");
+    assert!(e.contains("`src/notes.txt`"), "dosya yolu mesajda olmalı: {e}");
 }
 
 #[test]
@@ -249,9 +249,9 @@ fn gorunurluk_e0064_ilk_deger_bayti() {
 #[test]
 fn gorunurluk_yapi_use_edilmemis() {
     // `use` edilmemiş dosyanın `pub struct`'ı: `types` kontratının teşhisi, tür adının konumunda.
-    let e = gorunurluk("yapi_use", "E0045", "yapi_use.erkin:5:12");
+    let e = gorunurluk("struct_use", "E0045", "struct_use.erkin:5:12");
     assert!(e.contains("types") && e.contains("`Nokta`"), "mesaj kontratı ve yapıyı anmalı: {e}");
-    assert!(e.contains("`use nokta` ekle"), "ipucu bekleniyordu: {e}");
+    assert!(e.contains("`use point` ekle"), "ipucu bekleniyordu: {e}");
 }
 
 // ───────────────────────── Bitiş ölçütü 4: `uncle test` ve `use` ─────────────────────────
@@ -261,7 +261,7 @@ fn test_use_gecer() {
     let o = komut("test", &kopyala("test_use"));
     assert_eq!(o.status.code(), Some(0), "uncle test geçmeli: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    assert!(s.contains("ok   ozet_test") && s.contains("1/1 geçti"), "test sonucu: {s}");
+    assert!(s.contains("ok   digest_test") && s.contains("1/1 passed"), "test sonucu: {s}");
 }
 
 #[test]
@@ -275,17 +275,17 @@ fn test_use_giris_main_derlemeye_girmez() {
 #[test]
 fn tip_katman_metal_dosyasi_turusuz_kabul() {
     // ikile(5) = 10 (@metal, türsüz), uc_ekle(10) = 13 (@sys).
-    kosar(&kopyala("tip_katman"), 13, "@metal dosyası türsüz parametreyi kabul etmeli");
+    kosar(&kopyala("type_layer"), 13, "@metal dosyası türsüz parametreyi kabul etmeli");
 }
 
 #[test]
 fn tip_katman_sys_dosyasi_turusuz_red() {
-    let dir = kopyala("tip_katman");
-    std::fs::copy(dir.join("vakalar/sistem.erkin"), dir.join("src/sistem.erkin")).unwrap();
+    let dir = kopyala("type_layer");
+    std::fs::copy(dir.join("cases/system.erkin"), dir.join("src/system.erkin")).unwrap();
     let e = teshis(&dir);
-    assert!(e.starts_with("hata[E0045]") && e.contains("types"), "`types` teşhisi bekleniyordu: {e}");
+    assert!(e.starts_with("error[E0045]") && e.contains("types"), "`types` teşhisi bekleniyordu: {e}");
     assert!(e.contains("`x` parametresinin türü yazılmalı"), "mesaj parametreyi anmalı: {e}");
-    let want = format!("  --> {}/src/sistem.erkin:4:16\n", dir.display());
+    let want = format!("  --> {}/src/system.erkin:4:16\n", dir.display());
     assert!(e.contains(&want), "teşhis `@sys` dosyasında olmalı (`{want}`): {e}");
 }
 
@@ -294,9 +294,9 @@ fn tip_katman_sys_dosyasi_turusuz_red() {
 fn test_use_yapili(testler: &[(&str, &str)], ozet_ek: &str) -> PathBuf {
     let dir = kopyala("test_use");
     std::fs::write(dir.join("src/kayit.erkin"), "@sys\n\npub struct Kayit {\n    n: u64\n}\n").unwrap();
-    let ozet = std::fs::read_to_string(dir.join("src/ozet.erkin")).unwrap().replacen("@sys\n", "@sys\nuse kayit\n", 1);
-    std::fs::write(dir.join("src/ozet.erkin"), ozet + ozet_ek).unwrap();
-    std::fs::remove_file(dir.join("tests/ozet_test.erkin")).unwrap();
+    let ozet = std::fs::read_to_string(dir.join("src/digest.erkin")).unwrap().replacen("@sys\n", "@sys\nuse kayit\n", 1);
+    std::fs::write(dir.join("src/digest.erkin"), ozet + ozet_ek).unwrap();
+    std::fs::remove_file(dir.join("tests/digest_test.erkin")).unwrap();
     for (ad, icerik) in testler {
         std::fs::write(dir.join("tests").join(ad), icerik).unwrap();
     }
@@ -307,7 +307,7 @@ fn test_use_yapili(testler: &[(&str, &str)], ozet_ek: &str) -> PathBuf {
 fn test_dosyasi_use_edilmemis_yapi_modul_adi() {
     // Test dosyası `ozet`'i `use` eder, `kayit`'i etmez; `Kayit`'e başvurusu teşhis. İpucu
     // kullanıcının yazacağı modül adıdır; test dosyasının iç anahtarı (`tests/<ad>`) sızmaz.
-    let test = "// beklenen-cikis: 0\n@sys\nuse ozet\n\nfn main() -> u64 {\n    let k: Kayit\n    return k.n\n}\n";
+    let test = "// expected-exit: 0\n@sys\nuse digest\n\nfn main() -> u64 {\n    let k: Kayit\n    return k.n\n}\n";
     let dir = test_use_yapili(&[("yapi_test.erkin", test)], "");
     let o = komut("test", &dir);
     assert_eq!(o.status.code(), Some(2), "teşhis bekleniyordu: {}", out(&o));
@@ -322,13 +322,13 @@ fn test_dosyasi_use_edilmemis_yapi_modul_adi() {
 fn src_dosyasi_test_yapisini_goremez() {
     // `src` dosyası test dosyasının `pub struct`'ına başvuruyor: test dosyası `use` edilemez,
     // ipucu verilmez.
-    let test = "// beklenen-cikis: 0\n@sys\nuse ozet\n\npub struct Gizli {\n    n: u64\n}\n\nfn main() -> u64 {\n    return 0\n}\n";
+    let test = "// expected-exit: 0\n@sys\nuse digest\n\npub struct Gizli {\n    n: u64\n}\n\nfn main() -> u64 {\n    return 0\n}\n";
     let dir = test_use_yapili(&[("ters_test.erkin", test)], "\npub fn oku(p: *Gizli) -> u64 {\n    return p.n\n}\n");
     let o = komut("test", &dir);
     assert_eq!(o.status.code(), Some(2), "teşhis bekleniyordu: {}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(e.contains("`Gizli` yapısı `tests/ters_test.erkin` dosyasında `pub` ama bu dosya onu göremez"), "{e}");
     assert!(!e.contains("`use "), "test dosyası için `use` ipucu verilmemeli: {e}");
-    let want = format!("  --> {}/src/ozet.erkin:18:16\n", dir.display());
-    assert!(e.contains(&want), "konum `src/ozet.erkin` olmalı (`{want}`): {e}");
+    let want = format!("  --> {}/src/digest.erkin:18:16\n", dir.display());
+    assert!(e.contains(&want), "konum `src/digest.erkin` olmalı (`{want}`): {e}");
 }

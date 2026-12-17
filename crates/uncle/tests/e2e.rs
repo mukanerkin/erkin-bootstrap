@@ -26,7 +26,7 @@ fn e2e_projesi_gecer() {
     let o = test_et(&kok);
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "e2e projesi geçmeli: {out}{}", String::from_utf8_lossy(&o.stderr));
-    assert!(out.contains("12/12 geçti"), "özet `12/12 geçti` olmalı: {out}");
+    assert!(out.contains("12/12 passed"), "özet `12/12 passed` olmalı: {out}");
     // cache/ git'e girmemeli; üretilen dosyaları temizle.
     let _ = std::fs::remove_dir_all(kok.join("cache"));
 }
@@ -36,26 +36,26 @@ fn yeni_proje_testi_gecer() {
     let p = temp_proje("yeni");
     let o = test_et(&p);
     assert_eq!(o.status.code(), Some(0), "iskelet testi geçmeli: {}", String::from_utf8_lossy(&o.stdout));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("ok   merhaba"));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("ok   hello"));
 }
 
 #[test]
 fn yanlis_beklenti_basarisiz() {
     let p = temp_proje("yanlis");
-    std::fs::write(p.join("tests/merhaba.erkin"), "// beklenen-cikis: 1\n\n@metal\nfn main() {\n    return 0\n}\n").unwrap();
+    std::fs::write(p.join("tests/hello.erkin"), "// expected-exit: 1\n\n@metal\nfn main() {\n    return 0\n}\n").unwrap();
     let o = test_et(&p);
     assert_eq!(o.status.code(), Some(1), "çıkış kodu 1 olmalı");
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.contains("HATA merhaba"), "HATA satırı beklenirdi: {out}");
-    assert!(out.contains("0/1 geçti"), "özet beklenirdi: {out}");
+    assert!(out.contains("FAIL hello"), "FAIL satırı beklenirdi: {out}");
+    assert!(out.contains("0/1 passed"), "özet beklenirdi: {out}");
 }
 
 #[test]
 fn yanlis_stdout_basarisiz() {
     let p = temp_proje("stdout");
     std::fs::write(
-        p.join("tests/merhaba.erkin"),
-        "// beklenen-cikis: 0\n// beklenen-stdout: baska\\n\n\n@metal\nfn main() {\n    return 0\n}\n",
+        p.join("tests/hello.erkin"),
+        "// expected-exit: 0\n// expected-stdout: baska\\n\n\n@metal\nfn main() {\n    return 0\n}\n",
     )
     .unwrap();
     let o = test_et(&p);
@@ -65,17 +65,17 @@ fn yanlis_stdout_basarisiz() {
 #[test]
 fn beklenti_basligi_zorunlu() {
     let p = temp_proje("baslik");
-    std::fs::write(p.join("tests/merhaba.erkin"), "@metal\nfn main() {\n    return 0\n}\n").unwrap();
+    std::fs::write(p.join("tests/hello.erkin"), "@metal\nfn main() {\n    return 0\n}\n").unwrap();
     let o = test_et(&p);
     assert_eq!(o.status.code(), Some(1), "başlıksız dosya başarısız sayılmalı");
-    assert!(String::from_utf8_lossy(&o.stdout).contains("beklenen-cikis"), "neden belirtilmeli");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("expected-exit"), "neden belirtilmeli");
 }
 
 #[test]
 fn derleme_teshisi_cikis_iki() {
     let p = temp_proje("teshis");
-    std::fs::write(p.join("tests/merhaba.erkin"), "// beklenen-cikis: 0\n@metal\nfn main() {\n").unwrap();
+    std::fs::write(p.join("tests/hello.erkin"), "// expected-exit: 0\n@metal\nfn main() {\n").unwrap();
     let o = test_et(&p);
     assert_eq!(o.status.code(), Some(2), "derleme teşhisinde çıkış 2 olmalı");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("tests/merhaba.erkin:"), "teşhis dosya yolunu içermeli");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("tests/hello.erkin:"), "teşhis dosya yolunu içermeli");
 }

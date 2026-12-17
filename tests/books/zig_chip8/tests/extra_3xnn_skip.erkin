@@ -1,0 +1,19 @@
+// expected-exit: 0
+// 3XNN (SE Vx, byte): VX == NN ise bir komut atlar (pc += 2), değilse atlamaz.
+// 0x200: 6342 · 0x202: 3342 (eşit: atla) · 0x204: 0000 · 0x206: 3341 (eşit değil) · 0x208
+@sys
+use cpu
+
+static ROM: [u8; 8] = [0x63, 0x42, 0x33, 0x42, 0x00, 0x00, 0x33, 0x41]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 8) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    if c.pc != 0x206 { return 1 }
+    adim(&c)
+    if c.pc != 0x208 { return 2 }
+    return 0
+}

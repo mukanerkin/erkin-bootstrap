@@ -1,0 +1,18 @@
+// expected-exit: 0
+// 7XNN (ADD Vx, byte): 8 bitte sarar (0xFF + 2 = 1) ve VF'e dokunmaz (taşma bayrağı yok).
+@sys
+use cpu
+
+static ROM: [u8; 6] = [0x6F, 0x07, 0x60, 0xFF, 0x70, 0x02]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 6) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    if c.v[0] != 1 { return 1 }
+    if c.v[15] != 7 { return 2 }
+    return 0
+}

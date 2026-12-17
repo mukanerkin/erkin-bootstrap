@@ -1,0 +1,25 @@
+// expected-exit: 0
+// 8XY4 (ADD Vx, Vy): VF = toplam > 255 ise 1, değilse 0. Taşmasız toplama eski VF = 1'i
+// sıfırlar; 0x80 + 0x80 = 0x100 tam sınırda taşar (VX = 0, VF = 1).
+@sys
+use cpu
+
+static ROM: [u8; 14] = [0x6F, 0x01, 0x60, 0x0A, 0x61, 0x14, 0x80, 0x14, 0x62, 0x80, 0x63, 0x80, 0x82, 0x34]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 14) == 0 { return 90 }
+    adim(&c)                                // VF = 1
+    adim(&c)                                // V0 = 10
+    adim(&c)                                // V1 = 20
+    adim(&c)                                // V0 += V1
+    if c.v[0] != 30 { return 1 }
+    if c.v[15] != 0 { return 2 }
+    adim(&c)
+    adim(&c)
+    adim(&c)                                // V2 = 0x80 + 0x80
+    if c.v[2] != 0 { return 3 }
+    if c.v[15] != 1 { return 4 }
+    return 0
+}

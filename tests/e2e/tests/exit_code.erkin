@@ -1,0 +1,7 @@
+// expected-exit: 42
+
+@metal
+
+fn main() {
+    return 42
+}

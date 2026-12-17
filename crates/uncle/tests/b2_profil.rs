@@ -98,7 +98,7 @@ fn teshis(ortam: &Ortam, dir: &Path, ek: &[&str], kod: &str) -> String {
     assert!(o.stdout.is_empty(), "teşhiste stdout boş olmalı: {}", out(&o));
     assert!(!dir.join("target/p").exists(), "teşhiste çıktı yazılmamalı");
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(err.starts_with(&format!("hata[{kod}]")), "{kod} bekleniyordu: {err}");
+    assert!(err.starts_with(&format!("error[{kod}]")), "{kod} bekleniyordu: {err}");
     err
 }
 
@@ -165,7 +165,7 @@ fn profil_kontrat_getirir() {
     );
     assert_eq!(iki_hedef(&o, &dir, &[]), (10, String::new()));
     let c = check(&o, &dir);
-    assert!(c.contains("kontrat while"), "profilden gelen kontrat listelenmeli: {c}");
+    assert!(c.contains("contract while"), "profilden gelen kontrat listelenmeli: {c}");
 }
 
 #[test]
@@ -175,14 +175,14 @@ fn profil_config_birlesir() {
     let dir = proje("birlesir", &config("p", "for"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [while]\n}\n")]);
     assert_eq!(iki_hedef(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);
-    let kontrat_satirlari: Vec<&str> = c.lines().filter(|l| l.starts_with("kontrat ")).collect();
+    let kontrat_satirlari: Vec<&str> = c.lines().filter(|l| l.starts_with("contract ")).collect();
     assert_eq!(kontrat_satirlari.len(), 2, "iki kontrat listelenmeli: {c}");
-    assert!(kontrat_satirlari[0].starts_with("kontrat while"), "profil önce gelmeli: {c}");
+    assert!(kontrat_satirlari[0].starts_with("contract while"), "profil önce gelmeli: {c}");
     // Aynı kontrat profilde ve config'te: bir kez.
     let dir = proje("iki-kez", &config("p", "while, for"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [while, for]\n}\n")]);
     assert_eq!(iki_hedef(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);
-    assert_eq!(c.lines().filter(|l| l.starts_with("kontrat ")).count(), 2, "her kontrat bir kez listelenmeli: {c}");
+    assert_eq!(c.lines().filter(|l| l.starts_with("contract ")).count(), 2, "her kontrat bir kez listelenmeli: {c}");
 }
 
 #[test]
@@ -211,25 +211,25 @@ fn profil_arama_sirasi() {
     yaz(&o.profiles_dir, &[("p.erkin", prof)]);
     // Proje önce; yol köke göreli.
     let c = check(&o, &dir);
-    assert!(c.contains("profil p → src/profiles/p.erkin"), "proje profili seçilmeli: {c}");
-    let profil_satiri = c.lines().position(|l| l.starts_with("profil ")).unwrap();
-    let kontrat_satiri = c.lines().position(|l| l.starts_with("kontrat ")).unwrap();
+    assert!(c.contains("profile p → src/profiles/p.erkin"), "proje profili seçilmeli: {c}");
+    let profil_satiri = c.lines().position(|l| l.starts_with("profile ")).unwrap();
+    let kontrat_satiri = c.lines().position(|l| l.starts_with("contract ")).unwrap();
     assert!(profil_satiri < kontrat_satiri, "profil satırı kontrat satırlarından önce gelmeli: {c}");
     // Sonra ERKIN_HOME.
     std::fs::remove_file(dir.join("src/profiles/p.erkin")).unwrap();
     let c = check(&o, &dir);
     let ev = o.erkin_home.join("profiles/p.erkin");
-    assert!(c.contains(&format!("profil p → {}", ev.display())), "ERKIN_HOME profili seçilmeli: {c}");
+    assert!(c.contains(&format!("profile p → {}", ev.display())), "ERKIN_HOME profili seçilmeli: {c}");
     // Sonra kurulum (UNCLE_PROFILES_DIR).
     std::fs::remove_file(&ev).unwrap();
     let c = check(&o, &dir);
     let kur = o.profiles_dir.join("p.erkin");
-    assert!(c.contains(&format!("profil p → {}", kur.display())), "kurulum profili seçilmeli: {c}");
+    assert!(c.contains(&format!("profile p → {}", kur.display())), "kurulum profili seçilmeli: {c}");
     assert_eq!(iki_hedef(&o, &dir, &[]), (10, String::new()));
     // `profile = none` iken profil satırı basılmaz.
     let dir = proje("arama-none", &config("none", "while"), &[("src/p.erkin", WHILE_MAIN)]);
     let c = check(&o, &dir);
-    assert!(!c.contains("profil "), "`none` profil satırı basmamalı: {c}");
+    assert!(!c.contains("profile "), "`none` profil satırı basmamalı: {c}");
 }
 
 #[test]
@@ -379,7 +379,7 @@ fn libs_acilan_kodda_gorunur() {
     );
     assert_eq!(iki_hedef(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);
-    assert!(c.contains(&format!("modül m → {}", o.lib_dir.join("m.erkin").display())), "libs modülü listelenmeli: {c}");
+    assert!(c.contains(&format!("module m → {}", o.lib_dir.join("m.erkin").display())), "libs modülü listelenmeli: {c}");
     // Proje `src/`'sindeki modül kütüphanedekinden önce gelir (dizinli `use` araması).
     let dir = proje(
         "libs-proje",

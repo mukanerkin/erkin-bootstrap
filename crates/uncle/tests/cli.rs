@@ -46,7 +46,7 @@ fn new_proje_iskeleti_olusturur() {
     let tmp = temp_dir("new-iskelet");
     let o = uncle_in(&tmp, &["new", "p"]);
     assert!(o.status.success(), "new başarıyla çıkmalı: {}", String::from_utf8_lossy(&o.stderr));
-    for yol in ["src/p.erkin", "src/config.erkin", "tests/merhaba.erkin"] {
+    for yol in ["src/p.erkin", "src/config.erkin", "tests/hello.erkin"] {
         assert!(tmp.join("p").join(yol).is_file(), "`{yol}` dosyası oluşmalı");
     }
     assert!(tmp.join("p/src/contracts").is_dir(), "src/contracts/ dizini oluşmalı");
@@ -56,9 +56,9 @@ fn new_proje_iskeleti_olusturur() {
     }
     assert!(erkin_core::config::parse_config(&cfg).is_ok(), "üretilen config parse_config ile geçerli olmalı");
     let prog = std::fs::read_to_string(tmp.join("p/src/p.erkin")).unwrap();
-    assert!(prog.contains("@metal") && prog.contains("len(\"merhaba, dünya\\n\")"), "merhaba dünya programı olmalı");
-    let test = std::fs::read_to_string(tmp.join("p/tests/merhaba.erkin")).unwrap();
-    assert!(test.starts_with("// beklenen-cikis: 0\n// beklenen-stdout: merhaba, dünya\\n\n"), "test başlıkları olmalı");
+    assert!(prog.contains("@metal") && prog.contains("len(\"hello, world\\n\")"), "merhaba dünya programı olmalı");
+    let test = std::fs::read_to_string(tmp.join("p/tests/hello.erkin")).unwrap();
+    assert!(test.starts_with("// expected-exit: 0\n// expected-stdout: hello, world\\n\n"), "test başlıkları olmalı");
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn new_tanimlayici_olmayan_ad_reddedilir() {
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
         assert_eq!(o.status.code(), Some(2), "`{ad}` reddedilmeli: {err}");
         assert!(o.stdout.is_empty(), "`{ad}`: stdout boş olmalı");
-        assert!(err.starts_with("hata[E0032]"), "`{ad}`: E0032 bekleniyordu: {err}");
+        assert!(err.starts_with("error[E0032]"), "`{ad}`: E0032 bekleniyordu: {err}");
         match oneri {
             Some(o) => assert!(err.contains(&format!("`{o}`")), "`{ad}`: öneri `{o}` bekleniyordu: {err}"),
             None => assert!(!err.contains("öneri"), "`{ad}`: öneri beklenmiyordu: {err}"),
@@ -120,7 +120,7 @@ fn new_sonra_compile_sonra_calistir() {
     let o = uncle_in(&tmp, &["compile", "p"]);
     assert!(o.status.success(), "compile başarısız: {}", String::from_utf8_lossy(&o.stderr));
     let o = Command::new(p.join("target/p")).output().unwrap();
-    assert_eq!(o.stdout, "merhaba, dünya\n".as_bytes(), "ikili beklenen metni basmalı");
+    assert_eq!(o.stdout, "hello, world\n".as_bytes(), "ikili beklenen metni basmalı");
     assert_eq!(o.status.code(), Some(0));
 }
 
@@ -213,7 +213,7 @@ fn giris_dosyasi_yoksa_e0031() {
 fn run_stdout_ve_cikis() {
     let (tmp, p) = yeni_proje("r-stdout");
     let o = uncle_in(&tmp, &["run", "p"]);
-    assert_eq!(o.stdout, "merhaba, dünya\n".as_bytes(), "program çıktısı aktarılmalı");
+    assert_eq!(o.stdout, "hello, world\n".as_bytes(), "program çıktısı aktarılmalı");
     assert_eq!(o.status.code(), Some(0));
     assert!(p.join("cache/p").is_file(), "cache/p oluşmalı");
     assert!(!p.join("target").exists(), "run target/ oluşturmamalı");
@@ -249,7 +249,7 @@ fn check_temiz_proje() {
     let (tmp, p) = yeni_proje("c-temiz");
     let o = uncle_in(&tmp, &["check", "p"]);
     assert_eq!(o.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "sorun yok: p");
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "ok: p");
     assert!(!p.join("target").exists(), "target yazılmamalı");
     assert!(!p.join("cache").exists(), "cache yazılmamalı");
 }

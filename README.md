@@ -11,8 +11,8 @@ Araç zinciri tek bir ikilidir: **uncle** (UNiversal Computer Language Erkin).
 ```bash
 cargo build --release
 ./target/release/uncle help
-./target/release/uncle new merhaba
-./target/release/uncle run merhaba
+./target/release/uncle new hello
+./target/release/uncle run hello
 ./target/release/uncle run examples/cat with args:"README.md"
 ```
 
@@ -27,7 +27,7 @@ ve Erkin ile yazılmış kütüphane (`text`, `io`, `args`, `rand`, `time`) resm
 git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
-Bu depoyu geliştirirken paketler `paketler/erkin-contracts` submodule'üdür; testlerden önce:
+Bu depoyu geliştirirken paketler `packages/erkin-contracts` submodule'üdür; testlerden önce:
 
 ```bash
 git submodule update --init

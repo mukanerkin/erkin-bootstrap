@@ -1,0 +1,42 @@
+// expected-exit: 0
+// DXYN (DRW): pikseller XOR'lanır; açık bir piksel kapanırsa VF = 1, aksi VF = 0.
+// Aynı sprite iki kez → hepsi kapanır, VF = 1. Sonra font '1' (I = 5: 20 60 20 20 70) ve üstüne
+// '0' (F0 90 90 90 F0): 1. satırda piksel 2 ikisinde de açık → kapanır, VF = 1; 2. satırda
+// '1' 0x60 (piksel 1, 2) ile '0' 0x90 (piksel 0, 3) çakışmaz → dördü de açık.
+@sys
+use cpu
+
+static ROM: [u8; 18] = [0xA0, 0x00, 0x60, 0x00, 0x61, 0x00, 0xD0, 0x15, 0xD0, 0x15, 0xA0, 0x05, 0xD0, 0x15, 0xA0, 0x00, 0xD0, 0x15]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 18) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    adim(&c)                                // ilk çizim
+    if c.v[15] != 0 { return 1 }
+    adim(&c)                                // aynı yere ikinci çizim
+    if c.v[15] != 1 { return 2 }
+    let acik: u64 = 0
+    for k in 0..2048 {
+        acik = acik + (c.ekran[k] as u64)
+    }
+    if acik != 0 { return 3 }
+    adim(&c)                                // I = 5
+    adim(&c)                                // '1'
+    if c.v[15] != 0 { return 4 }
+    adim(&c)                                // I = 0
+    adim(&c)                                // '0' üstüne
+    if c.v[15] != 1 { return 5 }
+    if c.ekran[0] != 1 { return 6 }
+    if c.ekran[1] != 1 { return 7 }
+    if c.ekran[2] != 0 { return 8 }
+    if c.ekran[3] != 1 { return 9 }
+    if c.ekran[64] != 1 { return 10 }
+    if c.ekran[65] != 1 { return 11 }
+    if c.ekran[66] != 1 { return 12 }
+    if c.ekran[67] != 1 { return 13 }
+    return 0
+}

@@ -157,20 +157,20 @@ fn run_grup_degismez_kalir() {
         assert!(err.contains(neden), "{bad}: `{neden}` bekleniyordu: {err}");
     }
     let err = teshis(&uncle(&p, &["run", "p", "with", "contracts:{{while"]), "kapanmamış kontrat grubu");
-    assert!(err.starts_with("hata[E0021]"), "kontrat listesinde E0021 olmalı: {err}");
+    assert!(err.starts_with("error[E0021]"), "kontrat listesinde E0021 olmalı: {err}");
 }
 
 #[test]
 fn test_argumanlar_grubu() {
     let p = proje("t-grup", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "grup", &format!("// argumanlar: title:{{{{Merhaba, dünya}}}}, repeat:5\n// beklenen-cikis: 3\n// beklenen-stdout: title:Merhaba, dünya|repeat:5|\n{ECHO_PROG}"));
+    test_dosyasi(&p, "grup", &format!("// args: title:{{{{Merhaba, dünya}}}}, repeat:5\n// expected-exit: 3\n// expected-stdout: title:Merhaba, dünya|repeat:5|\n{ECHO_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(0), "grup başlıkta da çalışmalı: {}", out(&o));
-    test_dosyasi(&p, "grup", &format!("// argumanlar: {{{{a\n// beklenen-cikis: 2\n{ECHO_PROG}"));
+    test_dosyasi(&p, "grup", &format!("// args: {{{{a\n// expected-exit: 2\n{ECHO_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     let s = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(1), "kapanmamış grup testi düşürmeli: {}", out(&o));
-    assert!(s.contains("HATA grup") && s.contains("`argumanlar`") && s.contains("kapanmamış"), "{s}");
+    assert!(s.contains("FAIL grup") && s.contains("`args`") && s.contains("kapanmamış"), "{s}");
 }
 
 #[test]
@@ -232,19 +232,19 @@ fn with_degerleri_denetlenir() {
     // B2: `profile` her tanımlayıcıyı kabul eder; tanımlayıcı olmayan değer E0021 kalır.
     for (item, neden) in [("target:arm", "arm"), ("profile:1x", "profil"), ("layer:xyz", "katman")] {
         let err = teshis(&uncle(&p, &["compile", "p", "with", item]), neden);
-        assert!(err.starts_with("hata[E0021]"), "{neden}: E0021 bekleniyordu: {err}");
+        assert!(err.starts_with("error[E0021]"), "{neden}: E0021 bekleniyordu: {err}");
         let (k, v) = item.split_once(':').unwrap();
         assert!(err.contains(&format!("`{k}`")) && err.contains(&format!("`{v}`")), "{neden}: anahtar ve değer mesajda: {err}");
         assert!(!err.contains("-->"), "{neden}: komut satırı hatası konumsuz olmalı: {err}");
     }
     // B2: bulunamayan profil E0075, komut satırından geldiği için konumsuz.
     let err = teshis(&uncle(&p, &["compile", "p", "with", "profile:rocket"]), "profil yok");
-    assert!(err.starts_with("hata[E0075]") && err.contains("`rocket`"), "bulunamayan profil E0075 olmalı: {err}");
+    assert!(err.starts_with("error[E0075]") && err.contains("`rocket`"), "bulunamayan profil E0075 olmalı: {err}");
     assert!(!err.contains("-->"), "komut satırından gelen profil konumsuz olmalı: {err}");
     // Config yorumu ya da satır sonuyla kaçamaz.
     for item in ["target:x86_64-linux-elf//x", "profile:none\nlayer = app"] {
         let err = teshis(&uncle(&p, &["compile", "p", "with", item]), item);
-        assert!(err.starts_with("hata[E0021]"), "{item:?}: E0021 bekleniyordu: {err}");
+        assert!(err.starts_with("error[E0021]"), "{item:?}: E0021 bekleniyordu: {err}");
     }
     assert!(!p.join("target").exists(), "çıktı yazılmamalı");
     let o = uncle(&p, &["check", "p", "with", "target:x86_64-linux-elf", "and", "profile:none"]);
@@ -276,7 +276,7 @@ fn contracts_ezilir() {
     assert!(!err.contains("-->"), "komuttan gelen kontratın konumu config'i göstermemeli: {err}");
     for bad in ["contracts:while,,for", "contracts:while, ", "contracts:while for"] {
         let err = teshis(&uncle(&p, &["run", "p", "with", bad]), bad);
-        assert!(err.starts_with("hata[E0021]"), "{bad}: E0021 olmalı: {err}");
+        assert!(err.starts_with("error[E0021]"), "{bad}: E0021 olmalı: {err}");
     }
 }
 
@@ -307,27 +307,27 @@ fn main() {
 #[test]
 fn test_argumanlar_basligi() {
     let p = proje("t-args", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "args", &format!("// argumanlar: a, bc\n// beklenen-cikis: 3\n{ARGV_PROG}"));
-    test_dosyasi(&p, "bosluk", &format!("// argumanlar:  x y \n// beklenen-cikis: 2\n{BOSLUKLU_PROG}"));
-    test_dosyasi(&p, "bos", &format!("// beklenen-cikis: 1\n{ARGC_PROG}"));
+    test_dosyasi(&p, "args", &format!("// args: a, bc\n// expected-exit: 3\n{ARGV_PROG}"));
+    test_dosyasi(&p, "bosluk", &format!("// args:  x y \n// expected-exit: 2\n{BOSLUKLU_PROG}"));
+    test_dosyasi(&p, "bos", &format!("// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(0), "iki test geçmeli: {}", out(&o));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("3/3 geçti"), "{}", out(&o));
-    test_dosyasi(&p, "bosoge", &format!("// argumanlar: a,,b\n// beklenen-cikis: 4\n{ARGC_PROG}"));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("3/3 passed"), "{}", out(&o));
+    test_dosyasi(&p, "bosoge", &format!("// args: a,,b\n// expected-exit: 4\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(1), "boş öğe testi düşürmeli: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    assert!(s.contains("HATA bosoge") && s.contains("`argumanlar`") && s.contains("boş öğe"), "{s}");
+    assert!(s.contains("FAIL bosoge") && s.contains("`args`") && s.contains("boş öğe"), "{s}");
 }
 
 #[test]
 fn test_girdi_basligi() {
     let p = proje("t-girdi", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "cat", &format!("// girdi: abc\\n\\tx\n// beklenen-cikis: 0\n// beklenen-stdout: abc\\n\\tx\n{CAT_PROG}"));
+    test_dosyasi(&p, "cat", &format!("// stdin: abc\\n\\tx\n// expected-exit: 0\n// expected-stdout: abc\\n\\tx\n{CAT_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(0), "girdi stdout'a kopyalanmalı: {}", out(&o));
     // Yanlış beklenti kalmalı: girdi gerçekten stdin'e gidiyor.
-    test_dosyasi(&p, "cat", &format!("// girdi: abd\n// beklenen-cikis: 0\n// beklenen-stdout: abc\n{CAT_PROG}"));
+    test_dosyasi(&p, "cat", &format!("// stdin: abd\n// expected-exit: 0\n// expected-stdout: abc\n{CAT_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(1), "farklı stdout kalmalı: {}", out(&o));
 }
@@ -337,7 +337,7 @@ fn test_girdi_yoksa_stdin_bos() {
     let p = proje("t-stdin", "sys", "", ARGC_PROG);
     // read(0, …) hemen 0 dönmeli (dosya sonu); stdin uncle'ınkinden miras alınmaz.
     let prog = "@sys\nstatic buf[8]\n\nfn main() {\n    return syscall(0, 0, buf, 8)\n}\n";
-    test_dosyasi(&p, "stdin", &format!("// beklenen-cikis: 0\n// beklenen-stdout: \n{prog}"));
+    test_dosyasi(&p, "stdin", &format!("// expected-exit: 0\n// expected-stdout: \n{prog}"));
     let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(p.parent().unwrap())
         .args(["test", "p"])
@@ -350,41 +350,68 @@ fn test_girdi_yoksa_stdin_bos() {
 #[test]
 fn test_hedef_basligi() {
     let p = proje("t-hedef", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "elf", &format!("// hedef: x86_64-linux-elf\n// beklenen-cikis: 1\n{ARGC_PROG}"));
+    test_dosyasi(&p, "elf", &format!("// target: x86_64-linux-elf\n// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(0), "x86_64-linux-elf hedefi koşmalı: {}", out(&o));
-    test_dosyasi(&p, "arm", &format!("// hedef: arm\n// beklenen-cikis: 1\n{ARGC_PROG}"));
+    test_dosyasi(&p, "arm", &format!("// target: arm\n// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(1), "bilinmeyen hedef kalmalı: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    assert!(s.contains("HATA arm") && s.contains("`hedef`") && s.contains("`arm`"), "mesaj başlığı anmalı: {s}");
+    assert!(s.contains("FAIL arm") && s.contains("`target`") && s.contains("`arm`"), "mesaj başlığı anmalı: {s}");
 }
 
 #[test]
 fn test_hedef_vm_kosar() {
     let p = proje("t-vm", "sys", "", ARGC_PROG);
-    test_dosyasi(&p, "elf", &format!("// beklenen-cikis: 1\n{ARGC_PROG}"));
-    test_dosyasi(&p, "vmde", &format!("// hedef: vm\n// beklenen-cikis: 1\n{ARGC_PROG}"));
+    test_dosyasi(&p, "elf", &format!("// expected-exit: 1\n{ARGC_PROG}"));
+    test_dosyasi(&p, "vmde", &format!("// target: vm\n// expected-exit: 1\n{ARGC_PROG}"));
     let o = uncle(&p, &["test", "p"]);
     let s = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(o.status.code(), Some(0), "`hedef: vm` testi koşmalı: {}", out(&o));
-    assert!(s.contains("ok   vmde (vm)") && s.contains("2/2 geçti"), "vm testi koşup geçmeli: {s}");
+    assert_eq!(o.status.code(), Some(0), "`target: vm` testi koşmalı: {}", out(&o));
+    assert!(s.contains("ok   vmde (vm)") && s.contains("2/2 passed"), "vm testi koşup geçmeli: {s}");
     assert!(!p.join("cache/tests/vmde").exists(), "vm testi ikili yazmamalı");
 }
 
 #[test]
 fn test_cift_baslik() {
     let p = proje("t-cift", "sys", "", ARGC_PROG);
-    for (ad, baslik) in [("girdi", "girdi"), ("args", "argumanlar"), ("hedef", "hedef"), ("cikis", "beklenen-cikis"), ("stdout", "beklenen-stdout")] {
-        let ek = if baslik == "beklenen-cikis" { String::new() } else { "// beklenen-cikis: 1\n".to_string() };
-        let deger = if baslik == "hedef" { "x86_64-linux-elf" } else { "1" };
+    for (ad, baslik) in [("girdi", "stdin"), ("args", "args"), ("hedef", "target"), ("cikis", "expected-exit"), ("stdout", "expected-stdout")] {
+        let ek = if baslik == "expected-exit" { String::new() } else { "// expected-exit: 1\n".to_string() };
+        let deger = if baslik == "target" { "x86_64-linux-elf" } else { "1" };
         test_dosyasi(&p, ad, &format!("// {baslik}: {deger}\n// {baslik}: {deger}\n{ek}{ARGC_PROG}"));
     }
     let o = uncle(&p, &["test", "p"]);
     assert_eq!(o.status.code(), Some(1), "çift başlık kalmalı: {}", out(&o));
     let s = String::from_utf8_lossy(&o.stdout);
-    for (ad, baslik) in [("girdi", "girdi"), ("args", "argumanlar"), ("hedef", "hedef"), ("cikis", "beklenen-cikis"), ("stdout", "beklenen-stdout")] {
-        assert!(s.contains(&format!("HATA {ad}: `// {baslik}:` başlığı iki kez")), "{ad}: mesaj başlığı anmalı: {s}");
+    for (ad, baslik) in [("girdi", "stdin"), ("args", "args"), ("hedef", "target"), ("cikis", "expected-exit"), ("stdout", "expected-stdout")] {
+        assert!(s.contains(&format!("FAIL {ad}: `// {baslik}:` header given twice")), "{ad}: mesaj başlığı anmalı: {s}");
     }
-    assert!(s.contains("0/5 geçti"), "{s}");
+    assert!(s.contains("0/5 passed"), "{s}");
+}
+
+#[test]
+fn test_eski_baslik_adiyla_reddedilir() {
+    // Eski (Türkçe) başlık yazımları sessizce yok sayılmaz: test kalır, rapor eski ve yeni adı anar.
+    let p = proje("t-eski", "sys", "", ARGC_PROG);
+    let eski = [
+        ("cikis", "beklenen-cikis", "expected-exit"),
+        ("stdout", "beklenen-stdout", "expected-stdout"),
+        ("args", "argumanlar", "args"),
+        ("girdi", "girdi", "stdin"),
+        ("hedef", "hedef", "target"),
+    ];
+    for (ad, baslik, _) in eski {
+        let ek = if baslik == "beklenen-cikis" { String::new() } else { "// expected-exit: 1\n".to_string() };
+        test_dosyasi(&p, ad, &format!("// {baslik}: 1\n{ek}{ARGC_PROG}"));
+    }
+    let o = uncle(&p, &["test", "p"]);
+    assert_eq!(o.status.code(), Some(1), "eski başlık testi düşürmeli: {}", out(&o));
+    let s = String::from_utf8_lossy(&o.stdout);
+    for (ad, baslik, yeni) in eski {
+        assert!(
+            s.contains(&format!("FAIL {ad}: `// {baslik}:` is the old header name; write `// {yeni}:`")),
+            "{ad}: eski ve yeni ad anılmalı: {s}"
+        );
+    }
+    assert!(s.contains("0/5 passed"), "{s}");
 }

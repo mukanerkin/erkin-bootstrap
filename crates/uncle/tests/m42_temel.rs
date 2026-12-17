@@ -36,7 +36,7 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `tests/m42/temel/<ad>` projesini (cache/target hariç) geçici bir dizine kopyalar.
+/// `tests/m42/basic/<ad>` projesini (cache/target hariç) geçici bir dizine kopyalar.
 fn kopyala(ad: &str) -> PathBuf {
     fn rec(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
@@ -51,14 +51,14 @@ fn kopyala(ad: &str) -> PathBuf {
         }
     }
     let to = temp_dir(ad).join(ad);
-    rec(&root().join("tests/m42/temel").join(ad), &to);
+    rec(&root().join("tests/m42/basic").join(ad), &to);
     to
 }
 
 /// `tur` projesini kopyalar, girişine `kaynak` yazar; `liste` verilirse config'teki listeyi değiştirir.
 fn tur(kaynak: &str, liste: Option<&str>) -> PathBuf {
-    let dir = kopyala("tur");
-    std::fs::write(dir.join("src/tur.erkin"), kaynak).unwrap();
+    let dir = kopyala("type");
+    std::fs::write(dir.join("src/type.erkin"), kaynak).unwrap();
     if let Some(l) = liste {
         let yol = dir.join("src/config.erkin");
         let cfg = std::fs::read_to_string(&yol).unwrap();
@@ -141,7 +141,7 @@ fn daraltma_teshis() {
     let e = teshis("@metal\nfn main() {\n    let a: u64 = 1\n    let b: u32 = a\n    return b\n}\n");
     assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
     assert!(e.contains("u64") && e.contains("u32") && e.contains("as"), "mesaj iki türü ve `as`'ı anmalı: {e}");
-    assert!(e.contains("tur.erkin:4:18"), "konum değer ifadesi olmalı: {e}");
+    assert!(e.contains("type.erkin:4:18"), "konum değer ifadesi olmalı: {e}");
 }
 
 #[test]
@@ -149,20 +149,20 @@ fn sys_tursuz_parametre() {
     let e = teshis("@sys\nfn f(a) -> u64 {\n    return 1\n}\nfn main() -> u64 {\n    return f(1)\n}\n");
     assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
     assert!(e.contains("`a`") && e.contains("tür"), "mesaj parametre adını ve `tür`ü anmalı: {e}");
-    assert!(e.contains("tur.erkin:2:6"), "konum parametre olmalı: {e}");
+    assert!(e.contains("type.erkin:2:6"), "konum parametre olmalı: {e}");
 }
 
 #[test]
 fn sigmayan_literal_teshis() {
     let e = teshis("@metal\nfn main() {\n    let x: u8 = 256\n    return x\n}\n");
     assert!(e.contains("256") && e.contains("u8"), "mesaj literali ve türü anmalı: {e}");
-    assert!(e.contains("tur.erkin:3:17"), "konum literal olmalı: {e}");
+    assert!(e.contains("type.erkin:3:17"), "konum literal olmalı: {e}");
     assert_eq!(kos("@metal\nfn main() {\n    let y: i8 = -128\n    return y as u8\n}\n"), 128, "i8 -128 sığmalı");
 }
 
 #[test]
 fn karisim_projesi() {
-    let o = komut("run", &kopyala("karisim"));
+    let o = komut("run", &kopyala("mixed"));
     assert!(o.stderr.is_empty(), "teşhis olmamalı: {}", out(&o));
     // Beklenen değer Python ile ayrıca hesaplandı: a = 0xfa47197a, (−132 & 255) ^ 0xfa = 134.
     assert_eq!(o.status.code(), Some(134), "karışım sonucu 134 olmalı: {}", out(&o));
@@ -176,7 +176,7 @@ fn bayt_ozdes_types() {
         let dir = tur(kaynak, Some(liste));
         let o = komut("compile", &dir);
         assert!(o.status.success(), "`{liste}` ile derlenmeli: {}", out(&o));
-        ikililer.push(std::fs::read(dir.join("target/tur")).unwrap());
+        ikililer.push(std::fs::read(dir.join("target/type")).unwrap());
     }
     assert_eq!(ikililer[0], ikililer[1], "türsüz program types ile aynı ikiliyi vermeli");
 }

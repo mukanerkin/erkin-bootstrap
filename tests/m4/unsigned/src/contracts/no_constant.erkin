@@ -1,0 +1,19 @@
+@metal
+
+// Üst seviye `sabit AD = e` okur ama program kancası yoktur: bildirim işlenmeden kalır.
+// (`lower` yalnız deyim konumunda çağrılır; üst seviyede hiç koşmaz.)
+contract no_constant {
+    keywords [sabit]
+
+    parse(cur) {
+        let l = meta.list()
+        meta.list_push(l, meta.parse_ident(cur))
+        meta.expect_symbol(cur, "=")
+        meta.list_push(l, meta.parse_expr(cur))
+        return l
+    }
+
+    lower(form) {
+        return meta.block()
+    }
+}

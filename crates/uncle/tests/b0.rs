@@ -4,11 +4,11 @@
 //!   `compile` ile E0070. `uncle test` her testi iki hedefte koşturur.
 //! - Hatalı örnekler (`tests/b0/`): VM'de kod, dosya yolu, satır ve fonksiyon adıyla teşhis;
 //!   makine kodunda çöküş (128+sinyal).
-//! - Çapraz tarama: `tests/**` altındaki her proje (ve `vakalar/` programları) iki hedefte koşar;
+//! - Çapraz tarama: `tests/**` altındaki her proje (ve `cases/` programları) iki hedefte koşar;
 //!   çıkış kodu, stdout ve stderr aynı olmalı. `tests/*.erkin` programları `uncle test` ile (iki hedef
 //!   kendi içinde karşılaştırılır). `raw` kullananlar ve bilerek hatalı olanlar açık listelerde; liste
-//!   dışında hiçbir proje atlanamaz. `tests/kitap/` açık bir kuralla (`DEVREDILEN`) kitap
-//!   koşucusuna (`kitap.rs`) bırakılır.
+//!   dışında hiçbir proje atlanamaz. `tests/books/` açık bir kuralla (`DEVREDILEN`) kitap
+//!   koşucusuna (`books.rs`) bırakılır.
 //!
 //! Her proje geçici bir dizine kopyalanıp orada koşar (depodaki `cache/`'e yazılmaz; paralel
 //! testler aynı ikiliyi yazmaz).
@@ -155,11 +155,11 @@ fn run_vm_argumanlari_gecer() {
 fn compile_vm_e0070() {
     let p = proje("compile-vm", "x86_64-linux-elf", "", MERHABA);
     let err = teshis(&uncle(&p, &["compile", "p", "with", "target:vm"]), "with target:vm");
-    assert!(err.starts_with("hata[E0070]"), "E0070 bekleniyordu: {err}");
+    assert!(err.starts_with("error[E0070]"), "E0070 bekleniyordu: {err}");
     assert!(!p.join("target").exists(), "E0070'te çıktı yazılmamalı");
     let p = proje("compile-vm-cfg", "vm", "", MERHABA);
     let err = teshis(&uncle(&p, &["compile", "p"]), "config target = vm");
-    assert!(err.starts_with("hata[E0070]"), "config'teki vm hedefinde de E0070 bekleniyordu: {err}");
+    assert!(err.starts_with("error[E0070]"), "config'teki vm hedefinde de E0070 bekleniyordu: {err}");
     assert!(!p.join("target").exists(), "E0070'te çıktı yazılmamalı");
 }
 
@@ -172,11 +172,11 @@ fn check_vm_hedefini_kabul_eder() {
 
 #[test]
 fn run_vm_raw_e0065() {
-    let p = kopyala(&root().join("tests/b0/ham"));
-    let err = teshis(&uncle(&p, &["run", "ham", "with", "target:vm"]), "raw");
-    assert!(err.starts_with("hata[E0065]"), "raw vm'de E0065 vermeli: {err}");
-    assert!(err.contains(&format!("--> ham/src/ham.erkin:7:")), "teşhis raw deyimini göstermeli: {err}");
-    let o = uncle(&p, &["run", "ham"]);
+    let p = kopyala(&root().join("tests/b0/raw"));
+    let err = teshis(&uncle(&p, &["run", "raw", "with", "target:vm"]), "raw");
+    assert!(err.starts_with("error[E0065]"), "raw vm'de E0065 vermeli: {err}");
+    assert!(err.contains(&format!("--> raw/src/raw.erkin:7:")), "teşhis raw deyimini göstermeli: {err}");
+    let o = uncle(&p, &["run", "raw"]);
     assert_eq!(o.status.code(), Some(5), "raw makine kodunda koşmalı: {}", out(&o));
 }
 
@@ -197,7 +197,7 @@ fn test_dosyasi(p: &Path, ad: &str, icerik: &str) {
 #[test]
 fn test_iki_hedefte_kosar() {
     let p = proje("t-iki", "x86_64-linux-elf", "", MERHABA);
-    test_dosyasi(&p, "m", &format!("// beklenen-cikis: 7\n// beklenen-stdout: merhaba\\n\n{MERHABA}"));
+    test_dosyasi(&p, "m", &format!("// expected-exit: 7\n// expected-stdout: merhaba\\n\n{MERHABA}"));
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
     assert_eq!(o.status.code(), Some(0), "test iki hedefte geçmeli: {s}");
@@ -207,10 +207,10 @@ fn test_iki_hedefte_kosar() {
 #[test]
 fn test_hedef_vm_yalniz_vmde() {
     let p = proje("t-vm", "x86_64-linux-elf", "", MERHABA);
-    test_dosyasi(&p, "v", &format!("// hedef: vm\n// beklenen-cikis: 7\n{MERHABA}"));
+    test_dosyasi(&p, "v", &format!("// target: vm\n// expected-exit: 7\n{MERHABA}"));
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
-    assert_eq!(o.status.code(), Some(0), "`hedef: vm` testi koşmalı ve geçmeli: {s}");
+    assert_eq!(o.status.code(), Some(0), "`target: vm` testi koşmalı ve geçmeli: {s}");
     assert!(s.contains("ok   v (vm)"), "rapor yalnız vm'i adlandırmalı: {s}");
     assert!(!s.contains("atlandı"), "hiçbir test atlanmamalı: {s}");
     assert!(!p.join("cache/tests/v").exists(), "vm testi ikili yazmamalı");
@@ -219,7 +219,7 @@ fn test_hedef_vm_yalniz_vmde() {
 #[test]
 fn test_hedef_makine_yalniz_makinede() {
     let p = proje("t-elf", "x86_64-linux-elf", "", MERHABA);
-    let ham = "// hedef: x86_64-linux-elf\n// beklenen-cikis: 5\n@sys\nfn main() {\n    raw [0x90] clobbers [rax]\n    return 5\n}\n";
+    let ham = "// target: x86_64-linux-elf\n// expected-exit: 5\n@sys\nfn main() {\n    raw [0x90] clobbers [rax]\n    return 5\n}\n";
     test_dosyasi(&p, "h", ham);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
@@ -231,15 +231,15 @@ fn test_hedef_makine_yalniz_makinede() {
 fn test_vm_basarisizligi_hedefi_adlandirir() {
     let p = proje("t-vm-hata", "x86_64-linux-elf", "", MERHABA);
     // Makine kodunda SIGFPE (136); vm'de E0068 teşhisi.
-    let prog = "// beklenen-cikis: 136\n@sys\nfn main() {\n    return udiv(1, argc() - 1)\n}\n";
+    let prog = "// expected-exit: 136\n@sys\nfn main() {\n    return udiv(1, argc() - 1)\n}\n";
     test_dosyasi(&p, "b", prog);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
     assert_eq!(o.status.code(), Some(1), "vm'de teşhis veren test kalmalı: {s}");
-    assert!(s.contains("HATA b: başarısız (vm):") && s.contains("E0068"), "rapor vm'i ve teşhisi anmalı: {s}");
-    assert!(s.contains("makine kodu ile vm farklı:"), "iki hedefin farkı ayrıca yazılmalı: {s}");
-    assert!(!s.contains("başarısız (x86_64-linux-elf)"), "makine kodu beklentiyi tuttu: {s}");
-    assert!(s.contains("0/1 geçti"), "özet: {s}");
+    assert!(s.contains("FAIL b: failed (vm):") && s.contains("E0068"), "rapor vm'i ve teşhisi anmalı: {s}");
+    assert!(s.contains("machine code and vm differ:"), "iki hedefin farkı ayrıca yazılmalı: {s}");
+    assert!(!s.contains("failed (x86_64-linux-elf)"), "makine kodu beklentiyi tuttu: {s}");
+    assert!(s.contains("0/1 passed"), "özet: {s}");
 }
 
 #[test]
@@ -247,20 +247,20 @@ fn test_iki_hedef_farkli_sonuc() {
     let p = proje("t-fark", "x86_64-linux-elf", "", MERHABA);
     // static'in adresi iki hedefte farklıdır (makine 0x401000, vm 1<<32): adres yazdıran
     // program iki hedefte farklı sonuç verir.
-    let prog = "// beklenen-cikis: 1\n@sys\nstatic t[8]\nfn main() {\n    return (t >> 12) & 255\n}\n";
+    let prog = "// expected-exit: 1\n@sys\nstatic t[8]\nfn main() {\n    return (t >> 12) & 255\n}\n";
     test_dosyasi(&p, "f", prog);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
     assert_eq!(o.status.code(), Some(1), "farklı sonuç testi düşürmeli: {s}");
-    assert!(s.contains("başarısız (vm): çıkış kodu 0, beklenen 1"), "vm başarısızlığı adlandırılmalı: {s}");
-    assert!(!s.contains("başarısız (x86_64-linux-elf)"), "makine kodu beklentiyi tuttu: {s}");
-    assert!(s.contains("makine kodu ile vm farklı: çıkış kodu 1 / 0"), "fark yazılmalı: {s}");
+    assert!(s.contains("failed (vm): exit code 0, expected 1"), "vm başarısızlığı adlandırılmalı: {s}");
+    assert!(!s.contains("failed (x86_64-linux-elf)"), "makine kodu beklentiyi tuttu: {s}");
+    assert!(s.contains("machine code and vm differ: exit code 1 / 0"), "fark yazılmalı: {s}");
 }
 
 #[test]
 fn test_girdi_iki_hedefe_ayni_verilir() {
     let p = proje("t-girdi", "x86_64-linux-elf", "", MERHABA);
-    let cat = "// girdi: abc\\nde\n// beklenen-cikis: 0\n// beklenen-stdout: abc\\nde\n@sys\nstatic buf[4]\n\nfn main() {\n    label oku\n    let n = syscall(0, 0, buf, 4)\n    if slt(n, 1) {\n        return 0\n    }\n    syscall(1, 1, buf, n)\n    goto oku\n}\n";
+    let cat = "// stdin: abc\\nde\n// expected-exit: 0\n// expected-stdout: abc\\nde\n@sys\nstatic buf[4]\n\nfn main() {\n    label oku\n    let n = syscall(0, 0, buf, 4)\n    if slt(n, 1) {\n        return 0\n    }\n    syscall(1, 1, buf, n)\n    goto oku\n}\n";
     test_dosyasi(&p, "c", cat);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
@@ -272,23 +272,23 @@ fn test_girdi_iki_hedefe_ayni_verilir() {
 
 /// (proje, VM kodu, hatanın dosyası, satırı, fonksiyonu, makine kodundaki çıkış).
 const HATALI: &[(&str, &str, &str, u32, &str, i32)] = &[
-    ("sinir_disi_okuma", "E0067", "sinir_disi_okuma.erkin", 8, "oku", 139),
-    ("sinir_disi_yazma", "E0067", "sinir_disi_yazma.erkin", 8, "yaz", 139),
-    ("donen_cerceve", "E0067", "donen_cerceve.erkin", 23, "main", 139),
-    ("sifira_bolme", "E0068", "sifira_bolme.erkin", 7, "bol", 136),
-    ("sonsuz_ozyineleme", "E0069", "sonsuz_ozyineleme.erkin", 7, "derin", 139),
-    ("cok_dosya", "E0067", "dizi.erkin", 7, "eleman", 139),
-    ("while_acilimi", "E0067", "while_acilimi.erkin", 9, "tara", 139),
+    ("out_of_bounds_read", "E0067", "out_of_bounds_read.erkin", 8, "oku", 139),
+    ("out_of_bounds_write", "E0067", "out_of_bounds_write.erkin", 8, "yaz", 139),
+    ("dangling_frame", "E0067", "dangling_frame.erkin", 23, "main", 139),
+    ("divide_by_zero", "E0068", "divide_by_zero.erkin", 7, "bol", 136),
+    ("infinite_recursion", "E0069", "infinite_recursion.erkin", 7, "derin", 139),
+    ("multi_file", "E0067", "array.erkin", 7, "eleman", 139),
+    ("while_expansion", "E0067", "while_expansion.erkin", 9, "tara", 139),
 ];
 
 /// `raw` kullanan projeler: VM'de E0065 (yüklemede).
-const RAW: &[&str] = &["tests/b0/ham"];
+const RAW: &[&str] = &["tests/b0/raw"];
 
 fn hatali_ornek(proje: &str) {
     let &(_, kod, dosya, satir, fonk, makine) = HATALI.iter().find(|h| h.0 == proje).unwrap();
     let p = kopyala(&root().join("tests/b0").join(proje));
     let err = teshis(&uncle(&p, &["run", proje, "with", "target:vm"]), proje);
-    assert!(err.starts_with(&format!("hata[{kod}]: vm: ")), "{proje}: {kod} bekleniyordu: {err}");
+    assert!(err.starts_with(&format!("error[{kod}]: vm: ")), "{proje}: {kod} bekleniyordu: {err}");
     assert!(err.contains(&format!("(`{fonk}` fonksiyonunda)")), "{proje}: fonksiyon adı `{fonk}` olmalı: {err}");
     let yer = format!("  --> {proje}/src/{dosya}:{satir}:");
     assert!(err.contains(&yer), "{proje}: konum `{yer}` olmalı: {err}");
@@ -301,37 +301,37 @@ fn hatali_ornek(proje: &str) {
 
 #[test]
 fn hatali_sinir_disi_okuma() {
-    hatali_ornek("sinir_disi_okuma");
+    hatali_ornek("out_of_bounds_read");
 }
 
 #[test]
 fn hatali_sinir_disi_yazma() {
-    hatali_ornek("sinir_disi_yazma");
+    hatali_ornek("out_of_bounds_write");
 }
 
 #[test]
 fn hatali_donen_cerceve() {
-    hatali_ornek("donen_cerceve");
+    hatali_ornek("dangling_frame");
 }
 
 #[test]
 fn hatali_sifira_bolme() {
-    hatali_ornek("sifira_bolme");
+    hatali_ornek("divide_by_zero");
 }
 
 #[test]
 fn hatali_sonsuz_ozyineleme() {
-    hatali_ornek("sonsuz_ozyineleme");
+    hatali_ornek("infinite_recursion");
 }
 
 #[test]
 fn hatali_cok_dosya() {
-    hatali_ornek("cok_dosya");
+    hatali_ornek("multi_file");
 }
 
 #[test]
 fn hatali_while_acilimi() {
-    hatali_ornek("while_acilimi");
+    hatali_ornek("while_expansion");
 }
 
 // ---- Çapraz tarama ----
@@ -339,10 +339,10 @@ fn hatali_while_acilimi() {
 /// Taramanın bölüm kökleri; her biri ayrı bir test olarak (paralel) koşar.
 const BOLUMLER: &[&str] = &["tests/e2e", "tests/m3", "tests/m4", "tests/m42", "tests/m43", "tests/m5", "tests/b0"];
 
-/// Bu taramanın değil, kendi koşucusunun kapsadığı dizinler: (dizin, koşucu). `tests/kitap/`
-/// projeleri beklenen çıktılı örneklerle (`ornekler/`) iki hedefte `kitap.rs`'te koşar; iki hedef
+/// Bu taramanın değil, kendi koşucusunun kapsadığı dizinler: (dizin, koşucu). `tests/books/`
+/// projeleri beklenen çıktılı örneklerle (`examples/`) iki hedefte `books.rs`'te koşar; iki hedef
 /// karşılaştırması orada beklenen stdout ve çıkış koduyla, daha sıkı yapılır (B1).
-const DEVREDILEN: &[(&str, &str)] = &[("tests/kitap", "crates/uncle/tests/kitap.rs")];
+const DEVREDILEN: &[(&str, &str)] = &[("tests/books", "crates/uncle/tests/books.rs")];
 
 /// `dir` altındaki projeler (`src/config.erkin` taşıyan dizinler), depo köküne göreli, sıralı.
 fn projeler(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -369,7 +369,7 @@ fn iki_hedef(kaynak: &Path, vaka: Option<&Path>) -> Option<String> {
     let p = kopyala(kaynak);
     let ad = ad(&p).to_string();
     if let Some(v) = vaka {
-        // Vaka adıyla bir `src/` dosyası varsa onun yerine geçer (`tip_katman/vakalar/sistem`),
+        // Vaka adıyla bir `src/` dosyası varsa onun yerine geçer (`type_layer/cases/system`),
         // yoksa giriş dosyasının yerine.
         let stem = v.file_name().unwrap();
         let hedef = if p.join("src").join(stem).is_file() { p.join("src").join(stem) } else { p.join(format!("src/{ad}.erkin")) };
@@ -409,7 +409,7 @@ fn tara(bolum: &str) {
         if RAW.contains(&g.as_str()) {
             let p = kopyala(kaynak);
             let err = teshis(&uncle(&p, &["run", ad(&p), "with", "target:vm"]), &g);
-            assert!(err.starts_with("hata[E0065]"), "{g}: raw kullanan proje vm'de E0065 vermeli: {err}");
+            assert!(err.starts_with("error[E0065]"), "{g}: raw kullanan proje vm'de E0065 vermeli: {err}");
             sayi += 1;
             continue;
         }
@@ -422,12 +422,12 @@ fn tara(bolum: &str) {
             farklar.push(f);
         }
         sayi += 1;
-        let vakalar = kaynak.join("vakalar");
+        let vakalar = kaynak.join("cases");
         if vakalar.is_dir() {
             let mut vs: Vec<PathBuf> = std::fs::read_dir(&vakalar).unwrap().map(|e| e.unwrap().path()).collect();
             vs.sort();
             for v in vs {
-                assert_eq!(v.extension().and_then(|x| x.to_str()), Some("erkin"), "{g}: vakalar/ altında tanınmayan dosya: {}", v.display());
+                assert_eq!(v.extension().and_then(|x| x.to_str()), Some("erkin"), "{g}: cases/ altında tanınmayan dosya: {}", v.display());
                 if let Some(f) = iki_hedef(kaynak, Some(&v)) {
                     farklar.push(f);
                 }

@@ -1,0 +1,10 @@
+@metal
+
+contract bad_infinite {
+    keywords [sonsuz]
+    lower(form) {
+        label top
+        goto top
+        return meta.block()
+    }
+}

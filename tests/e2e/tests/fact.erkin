@@ -1,0 +1,14 @@
+// expected-exit: 120
+
+@metal
+
+fn fakt(n) {
+    if n <= 1 {
+        return 1
+    }
+    return n * fakt(n - 1)
+}
+
+fn main() {
+    return fakt(5)
+}

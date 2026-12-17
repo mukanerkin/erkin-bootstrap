@@ -85,7 +85,7 @@ fn teshis(ortam: &Ortam, dir: &Path, kod: &str) -> String {
     assert!(o.stdout.is_empty(), "teşhiste stdout boş olmalı: {}", out(&o));
     assert!(!dir.join("target/p").exists(), "teşhiste çıktı yazılmamalı");
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(err.starts_with(&format!("hata[{kod}]")), "{kod} bekleniyordu: {err}");
+    assert!(err.starts_with(&format!("error[{kod}]")), "{kod} bekleniyordu: {err}");
     err
 }
 
@@ -146,7 +146,7 @@ fn lib_kademesi() {
     let dir = proje("libkad", &[("src/p.erkin", GIRIS_YARDIM)]);
     assert_eq!(iki_hedef(&ortam, &dir).0, 7);
     let c = check(&ortam, &dir);
-    assert!(c.contains(&format!("modül yardim → {}/yardim.erkin\n", ortam.lib_dir.display())), "check dış modülü göstermeli: {c}");
+    assert!(c.contains(&format!("module yardim → {}/yardim.erkin\n", ortam.lib_dir.display())), "check dış modülü göstermeli: {c}");
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn proje_lib_i_ezer() {
     let dir = proje("ezer", &[("src/p.erkin", GIRIS_YARDIM), ("src/yardim.erkin", &yardim(3))]);
     assert_eq!(iki_hedef(&ortam, &dir).0, 3, "projedeki dosya kazanmalı");
     let c = check(&ortam, &dir);
-    assert!(c.contains("modül yardim → src/yardim.erkin\n"), "check seçilen proje dosyasını göstermeli: {c}");
+    assert!(c.contains("module yardim → src/yardim.erkin\n"), "check seçilen proje dosyasını göstermeli: {c}");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn erkin_home_lib_once() {
     let dir = proje("home", &[("src/p.erkin", GIRIS_YARDIM)]);
     assert_eq!(iki_hedef(&ortam, &dir).0, 8, "ERKIN_HOME/lib, UNCLE_LIB_DIR'den önce gelmeli");
     let c = check(&ortam, &dir);
-    assert!(c.contains(&format!("modül yardim → {}/lib/yardim.erkin\n", ortam.erkin_home.display())), "{c}");
+    assert!(c.contains(&format!("module yardim → {}/lib/yardim.erkin\n", ortam.erkin_home.display())), "{c}");
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn lib_dosyasinin_use_u() {
     let dir = proje("libuse", &[("src/p.erkin", "@sys\nuse a\n\nfn main() {\n    return a()\n}\n")]);
     assert_eq!(iki_hedef(&ortam, &dir).0, 11);
     let c = check(&ortam, &dir);
-    assert!(c.contains("modül a → ") && c.contains("modül b → "), "geçişli dış modül de gösterilmeli: {c}");
+    assert!(c.contains("module a → ") && c.contains("module b → "), "geçişli dış modül de gösterilmeli: {c}");
 }
 
 #[test]
@@ -298,7 +298,7 @@ fn test_dosyasi_lib_kullanir() {
         "testlib",
         &[
             ("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"),
-            ("tests/t.erkin", "// beklenen-cikis: 4\n@sys\nuse yardim\n\nfn main() {\n    return yardim()\n}\n"),
+            ("tests/t.erkin", "// expected-exit: 4\n@sys\nuse yardim\n\nfn main() {\n    return yardim()\n}\n"),
         ],
     );
     let o = uncle(&ortam, &["test", dir.to_str().unwrap()]);

@@ -1,0 +1,19 @@
+// expected-exit: 55
+
+@metal
+
+fn fib(n) {
+    let a = 0
+    let b = 1
+    while n != 0 {
+        let t = a + b
+        a = b
+        b = t
+        n = n - 1
+    }
+    return a
+}
+
+fn main() {
+    return fib(10)
+}

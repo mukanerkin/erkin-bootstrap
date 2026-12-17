@@ -1,0 +1,31 @@
+// Kitap koşucusunun örnek portu (kitaptan bağımsız): adı ilk argümandan, yoksa stdin'in ilk
+// satırından alır, "Selam, <ad>!" yazar ve adın bayt uzunluğuyla çıkar.
+@metal
+use textio/write
+
+static buf[256]
+
+fn main() {
+    yaz("Selam, ")
+    let ad = buf
+    if argc() > 1 {
+        ad = argv(1)
+    } else {
+        let n = syscall(0, 0, buf, 255)
+        if slt(n, 0) {
+            n = 0
+        }
+        let i = 0
+        label ara
+        if i < n {
+            if load8(buf + i) != 10 {
+                i = i + 1
+                goto ara
+            }
+        }
+        store8(buf + i, 0)
+    }
+    let k = yaz(ad)
+    yaz("!\n")
+    return k
+}

@@ -1,4 +1,4 @@
-// beklenen-cikis: 55
+// expected-exit: 55
 
 @metal
 

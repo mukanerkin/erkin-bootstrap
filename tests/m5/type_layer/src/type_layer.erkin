@@ -1,0 +1,8 @@
+@sys
+use free, system
+
+// Dosya başına katman: `serbest` `@metal`, `sistem` ve bu dosya `@sys`.
+// ikile(5) = 10 (`@metal` dönüşü `word`; `@sys`'te `as` gerekir), uc_ekle(10) = 13.
+fn main() -> u64 {
+    return uc_ekle(ikile(5) as u64)
+}

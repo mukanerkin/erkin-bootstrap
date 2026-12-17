@@ -13,9 +13,9 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    /// `hata[KOD]: mesaj` ve konum varsa `  --> yol:satır:sütun` satırı.
+    /// `error[KOD]: mesaj` ve konum varsa `  --> yol:satır:sütun` satırı.
     pub fn render(&self, path: &str) -> String {
-        let mut out = format!("hata[{}]: {}\n", self.code, self.message);
+        let mut out = format!("error[{}]: {}\n", self.code, self.message);
         if let Some(s) = self.span {
             out.push_str(&format!("  --> {}:{}:{}\n", path, s.line, s.col));
         }
@@ -733,7 +733,7 @@ mod tests {
         let d = unknown_name("x", Span::new(3, 7));
         assert_eq!(
             d.render("src/a.erkin"),
-            "hata[E0007]: tanımsız ad: `x`\n  --> src/a.erkin:3:7\n",
+            "error[E0007]: tanımsız ad: `x`\n  --> src/a.erkin:3:7\n",
             "konumlu teşhis iki satır olmalı"
         );
     }
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn render_konumsuz() {
         let d = missing_main();
-        assert_eq!(d.render("a.erkin"), "hata[E0010]: `main` fonksiyonu yok\n");
+        assert_eq!(d.render("a.erkin"), "error[E0010]: `main` fonksiyonu yok\n");
     }
 
     #[test]

@@ -8,8 +8,8 @@ const MAIN_SRC: &str = "\
 @metal
 
 fn main() {
-    let msg = \"merhaba, dünya\\n\"
-    syscall(1, 1, msg, len(\"merhaba, dünya\\n\"))   // write(stdout, ...)
+    let msg = \"hello, world\\n\"
+    syscall(1, 1, msg, len(\"hello, world\\n\"))   // write(stdout, ...)
     return 0
 }
 ";
@@ -22,8 +22,8 @@ contracts = []
 ";
 
 const TEST_HEADER: &str = "\
-// beklenen-cikis: 0
-// beklenen-stdout: merhaba, dünya\\n
+// expected-exit: 0
+// expected-stdout: hello, world\\n
 ";
 
 /// Ad kuralı: `[a-z_][a-z0-9_]*`. Proje adı giriş dosyasının (`src/<ad>.erkin`) modül adıdır;
@@ -50,6 +50,6 @@ pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf, Diagnostic> 
     fs::create_dir_all(root.join("tests")).map_err(io)?;
     fs::write(root.join("src").join(format!("{name}.erkin")), MAIN_SRC).map_err(io)?;
     fs::write(root.join("src/config.erkin"), CONFIG_SRC).map_err(io)?;
-    fs::write(root.join("tests/merhaba.erkin"), format!("{TEST_HEADER}\n{MAIN_SRC}")).map_err(io)?;
+    fs::write(root.join("tests/hello.erkin"), format!("{TEST_HEADER}\n{MAIN_SRC}")).map_err(io)?;
     Ok(root)
 }

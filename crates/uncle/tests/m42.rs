@@ -71,7 +71,7 @@ fn kopyala(ad: &str) -> PathBuf {
 /// Projeyi kopyalar ve `vakalar/<vaka>.erkin` dosyasını girişin yerine koyar.
 fn vaka(proje: &str, ad: &str) -> PathBuf {
     let dir = kopyala(proje);
-    let kaynak = std::fs::read_to_string(dir.join(format!("vakalar/{ad}.erkin"))).unwrap();
+    let kaynak = std::fs::read_to_string(dir.join(format!("cases/{ad}.erkin"))).unwrap();
     std::fs::write(dir.join(format!("src/{proje}.erkin")), kaynak).unwrap();
     dir
 }
@@ -147,42 +147,42 @@ fn red(katman: &str, kaynak: &str, konum: &str, parcalar: &[&str]) -> String {
 #[test]
 fn sarma_proje_girisi() {
     // x: u8 = 0 − 1 → 255; y: i8 = 127 + 1 → −128 doğrulanır, 255 döner.
-    kosar(&kopyala("sarma"), 255, "u8 0 − 1 = 255 olmalı (i8 denetimi düşerse 1)");
+    kosar(&kopyala("wrap"), 255, "u8 0 − 1 = 255 olmalı (i8 denetimi düşerse 1)");
 }
 
 #[test]
 fn sarma_u8() {
-    vaka_gecer("sarma", "u8");
+    vaka_gecer("wrap", "u8");
 }
 
 #[test]
 fn sarma_u16() {
-    vaka_gecer("sarma", "u16");
+    vaka_gecer("wrap", "u16");
 }
 
 #[test]
 fn sarma_u32() {
-    vaka_gecer("sarma", "u32");
+    vaka_gecer("wrap", "u32");
 }
 
 #[test]
 fn sarma_i8() {
-    vaka_gecer("sarma", "i8");
+    vaka_gecer("wrap", "i8");
 }
 
 #[test]
 fn sarma_i16() {
-    vaka_gecer("sarma", "i16");
+    vaka_gecer("wrap", "i16");
 }
 
 #[test]
 fn sarma_i32() {
-    vaka_gecer("sarma", "i32");
+    vaka_gecer("wrap", "i32");
 }
 
 #[test]
 fn sarma_64_bit_dokunulmaz() {
-    vaka_gecer("sarma", "genis");
+    vaka_gecer("wrap", "wide");
 }
 
 #[test]
@@ -197,47 +197,47 @@ fn sarma_atamada_da_kanonik() {
 #[test]
 fn isaretli_proje_girisi() {
     // `a > b` yanlış (−1 > 1), −7 / 2 = −3 → as u8 = 0xFD = 253.
-    kosar(&kopyala("isaretli"), 253, "−7 / 2 = −3; as u8 → 253");
+    kosar(&kopyala("signed"), 253, "−7 / 2 = −3; as u8 → 253");
 }
 
 #[test]
 fn isaretli_karsilastirma_i8() {
-    vaka_gecer("isaretli", "kars_i8");
+    vaka_gecer("signed", "cmp_i8");
 }
 
 #[test]
 fn isaretli_karsilastirma_i32() {
-    vaka_gecer("isaretli", "kars_i32");
+    vaka_gecer("signed", "cmp_i32");
 }
 
 #[test]
 fn isaretli_karsilastirma_i64() {
-    vaka_gecer("isaretli", "kars_i64");
+    vaka_gecer("signed", "cmp_i64");
 }
 
 #[test]
 fn isaretli_bolme_i8() {
-    vaka_gecer("isaretli", "bolme_i8");
+    vaka_gecer("signed", "div_i8");
 }
 
 #[test]
 fn isaretli_bolme_i32() {
-    vaka_gecer("isaretli", "bolme_i32");
+    vaka_gecer("signed", "div_i32");
 }
 
 #[test]
 fn isaretli_bolme_i64() {
-    vaka_gecer("isaretli", "bolme_i64");
+    vaka_gecer("signed", "div_i64");
 }
 
 #[test]
 fn isaretsiz_bolme_udiv() {
-    vaka_gecer("isaretli", "bolme_isaretsiz");
+    vaka_gecer("signed", "div_unsigned");
 }
 
 #[test]
 fn isaretli_sag_kaydirma_sar() {
-    vaka_gecer("isaretli", "sag_kaydirma");
+    vaka_gecer("signed", "shift_right");
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn kaydirma_u64_cekirdek_maskesi() {
 
 #[test]
 fn as_tablosu() {
-    kosar(&kopyala("donusum"), 0, "as tablosu: çıkış kodu düşen satırın numarası");
+    kosar(&kopyala("conversion"), 0, "as tablosu: çıkış kodu düşen satırın numarası");
 }
 
 #[test]
@@ -802,8 +802,8 @@ fn ikili_yaz(b: &[u8]) -> PathBuf {
 #[test]
 fn bayt_ozdes_kontratsizla() {
     // Türsüz, label/goto döngülü, çağrılı program: `[]` ile `[types, while, for]` aynı ikili.
-    let a = derle(&kopyala("bayt_ozdes"), "[]");
-    let b = derle(&kopyala("bayt_ozdes"), "[types, while, for]");
+    let a = derle(&kopyala("byte_identical"), "[]");
+    let b = derle(&kopyala("byte_identical"), "[types, while, for]");
     assert_eq!(a, b, "türsüz programda `types` ikiliyi değiştirmemeli");
     let o = Command::new(ikili_yaz(&b)).output().unwrap();
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 olmalı");
@@ -812,8 +812,8 @@ fn bayt_ozdes_kontratsizla() {
 #[test]
 fn bayt_ozdes_dongulerle() {
     // while/for ve çağrı: `[while, for]` ile `[types, while, for]` aynı ikili.
-    let a = derle(&vaka("bayt_ozdes", "donguler"), "[while, for]");
-    let b = derle(&vaka("bayt_ozdes", "donguler"), "[types, while, for]");
+    let a = derle(&vaka("byte_identical", "loops"), "[while, for]");
+    let b = derle(&vaka("byte_identical", "loops"), "[types, while, for]");
     assert_eq!(a, b, "türsüz döngülerde `types` ikiliyi değiştirmemeli");
     let o = Command::new(ikili_yaz(&b)).output().unwrap();
     assert_eq!(o.status.code(), Some(65), "45 + 20 = 65 olmalı");

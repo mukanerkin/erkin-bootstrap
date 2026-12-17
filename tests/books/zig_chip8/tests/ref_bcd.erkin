@@ -1,0 +1,19 @@
+// expected-exit: 0
+// Başvurudaki test 5: "FX33: BCD". V0 = 156 (0x9C), I = 0x300 → bellek 1, 5, 6.
+@sys
+use cpu
+
+static ROM: [u8; 6] = [0x60, 0x9C, 0xA3, 0x00, 0xF0, 0x33]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 6) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    if c.bellek[0x300] != 1 { return 1 }
+    if c.bellek[0x301] != 5 { return 2 }
+    if c.bellek[0x302] != 6 { return 3 }
+    return 0
+}

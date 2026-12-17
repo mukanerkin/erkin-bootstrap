@@ -1,0 +1,59 @@
+@metal
+
+// Üst seviye `sabit AD = <tamsayı>`: parse kancası [ad, değer] okur; program kancası
+// bildirimi siler ve programdaki her `AD` adını tamsayıyla değiştirir.
+contract constant {
+    keywords [sabit]
+
+    parse(cur) {
+        let ad = meta.parse_ident(cur)
+        meta.expect_symbol(cur, "=")
+        let l = meta.list()
+        meta.list_push(l, ad)
+        meta.list_push(l, meta.parse_expr(cur))
+        return l
+    }
+
+    program(p) {
+        let n = meta.child_count(p)
+        let i = 0
+        label top
+        if i < n {
+            let d = meta.child(p, i)
+            if meta.is(d, "decl") {
+                if meta.name_eq(d, "sabit") {
+                    let bicim = meta.child(d, 0)
+                    let ad = meta.child(bicim, 0)
+                    let deger = meta.child(bicim, 1)
+                    if meta.is(deger, "int") == 0 {
+                        meta.error(deger, "sabit değeri tamsayı literali olmalı")
+                    }
+                    let v = meta.int_value(deger)
+                    meta.replace(d, 0)
+                    yerine_koy(p, ad, v)
+                }
+            }
+            i = i + 1
+            goto top
+        }
+        return 0
+    }
+
+    fn yerine_koy(h, ad, v) {
+        if meta.is(h, "name") {
+            if meta.name_eq(h, ad) {
+                meta.replace(h, meta.int(v))
+                return 0
+            }
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        label top
+        if i < n {
+            yerine_koy(meta.child(h, i), ad, v)
+            i = i + 1
+            goto top
+        }
+        return 0
+    }
+}

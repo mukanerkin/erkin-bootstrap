@@ -1,9 +1,0 @@
-@metal
-
-contract kotu_sys {
-    keywords [sys]
-    lower(form) {
-        syscall(60, 0)
-        return meta.block()
-    }
-}

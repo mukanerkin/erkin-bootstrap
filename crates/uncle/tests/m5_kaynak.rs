@@ -75,7 +75,7 @@ fn teshis(dir: &Path) -> String {
 
 /// Teşhis kodu ve `--> <dizin>/src/<yol>` konumu tam olarak.
 fn konumda(err: &str, kod: &str, dir: &Path, yer: &str) {
-    assert!(err.starts_with(&format!("hata[{kod}]")), "{kod} bekleniyordu: {err}");
+    assert!(err.starts_with(&format!("error[{kod}]")), "{kod} bekleniyordu: {err}");
     let want = format!("  --> {}/src/{yer}\n", dir.display());
     assert!(err.contains(&want), "konum `{want}` bekleniyordu: {err}");
 }
@@ -241,16 +241,16 @@ fn taninmayan_dosya_e0063() {
     let giris = ("src/p.erkin", "fn main() {\n    return 0\n}\n");
     let dir = proje("e63t", "metal", "[]", &[giris, ("src/notlar.txt", "not\n")]);
     let err = teshis(&dir);
-    assert!(err.starts_with("hata[E0063]") && err.contains("notlar.txt"), "{err}");
+    assert!(err.starts_with("error[E0063]") && err.contains("notlar.txt"), "{err}");
 
     // B1: alt dizin serbest; adı tanımlayıcı olmayan dizin hâlâ E0063.
     let dir = proje("e63d", "metal", "[]", &[giris, ("src/alt-dizin/x.erkin", "\n")]);
     let err = teshis(&dir);
-    assert!(err.starts_with("hata[E0063]") && err.contains("`src/alt-dizin`"), "{err}");
+    assert!(err.starts_with("error[E0063]") && err.contains("`src/alt-dizin`"), "{err}");
 
     let dir = proje("e63a", "metal", "[]", &[giris, ("src/kötü-ad.erkin", "\n")]);
     let err = teshis(&dir);
-    assert!(err.starts_with("hata[E0063]") && err.contains("kötü-ad.erkin"), "{err}");
+    assert!(err.starts_with("error[E0063]") && err.contains("kötü-ad.erkin"), "{err}");
 
     // `src/contracts/` ve `config.erkin` tanınır; `.erkin` dosyası da.
     let dir = proje("e63ok", "metal", "[]", &[giris, ("src/contracts/benim.erkin", "\n")]);
@@ -352,14 +352,14 @@ fn test_dosyasi_use() {
             ("src/a.erkin", "pub fn ikiye(x) {\n    return yardimci(x)\n}\n\nfn yardimci(x) {\n    return x * 2\n}\n"),
             ("src/p.erkin", "use a\n\npub fn bir() {\n    return 1\n}\n\nfn main() {\n    return ikiye(5)\n}\n"),
             // Test dosyası src'deki modülle aynı adı taşıyabilir; kendi özel `yardimci`'si a'nınkiyle çakışmaz.
-            ("tests/a.erkin", "// beklenen-cikis: 43\nuse a, p\n\nfn main() {\n    return ikiye(21) + yardimci()\n}\n\nfn yardimci() {\n    return bir() - 0\n}\n"),
-            ("tests/b.erkin", "// beklenen-cikis: 0\n\nfn main() {\n    return 0\n}\n"),
+            ("tests/a.erkin", "// expected-exit: 43\nuse a, p\n\nfn main() {\n    return ikiye(21) + yardimci()\n}\n\nfn yardimci() {\n    return bir() - 0\n}\n"),
+            ("tests/b.erkin", "// expected-exit: 0\n\nfn main() {\n    return 0\n}\n"),
         ],
     );
     let o = uncle("test", &dir);
     let s = out(&o);
     assert_eq!(o.status.code(), Some(0), "testler geçmeli: {s}");
-    assert!(s.contains("ok   a") && s.contains("ok   b") && s.contains("2/2 geçti"), "{s}");
+    assert!(s.contains("ok   a") && s.contains("ok   b") && s.contains("2/2 passed"), "{s}");
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn test_dosyasi_teshisi_dogru_dosyada() {
         &[
             ("src/a.erkin", "pub fn f() {\n    return yok\n}\n"),
             ("src/p.erkin", "fn main() {\n    return 0\n}\n"),
-            ("tests/t.erkin", "// beklenen-cikis: 0\nuse a\n\nfn main() {\n    return f()\n}\n"),
+            ("tests/t.erkin", "// expected-exit: 0\nuse a\n\nfn main() {\n    return f()\n}\n"),
         ],
     );
     let o = uncle("test", &dir);
@@ -435,9 +435,9 @@ fn tek_dosya_bayt_ozdes() {
     // Beklenen değerler M5 Görev 3'ten önceki uncle (`main` 7967b7d) ile ölçüldü: tek dosyalı
     // projede birleştirme hiçbir şeyi değiştirmemeli.
     let beklenen: &[(&str, (usize, u64))] = &[
-        ("m3/dongu", (4096, 17943029532819810965)),
-        ("m4/tampon", (4096, 9909908698552910633)),
-        ("m42/temel/karisim", (4096, 8678669531677028995)),
+        ("m3/loop", (4096, 17943029532819810965)),
+        ("m4/buffer", (4096, 9909908698552910633)),
+        ("m42/basic/mixed", (4096, 8678669531677028995)),
         ("m43/sha256", (12350, 14114965008305709718)),
     ];
     for (yol, want) in beklenen {

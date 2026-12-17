@@ -1,0 +1,10 @@
+@metal
+
+// Program kancası hiç bitmez: adım sınırı (E0042) durdurmalı.
+contract infinite_program {
+    program(p) {
+        label top
+        goto top
+        return 0
+    }
+}

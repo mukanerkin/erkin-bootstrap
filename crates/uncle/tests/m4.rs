@@ -88,36 +88,36 @@ fn teshis(o: &Output, dir: &Path) -> String {
 
 #[test]
 fn bolme_kontrati_udiv_urem_yapar() {
-    let o = run("bolme");
+    let o = run("division");
     assert_eq!(o.status.code(), Some(16), "100 / 7 + 100 % 7 = 14 + 2 = 16 olmalı: {}", out(&o));
 }
 
 #[test]
 fn bolme_kontratsiz_e0006_ipucuyla() {
-    let dir = kopyala("bolme");
+    let dir = kopyala("division");
     let cfg = std::fs::read_to_string(dir.join("src/config.erkin")).unwrap();
     std::fs::write(dir.join("src/config.erkin"), cfg.replace("[div]", "[]")).unwrap();
     let e = teshis(&komut("compile", &dir), &dir);
     assert!(e.contains("E0006") && e.contains("`/`") && e.contains("types"), "`/` için E0006 ve `types` ipucu: {e}");
-    assert!(e.contains("bolme.erkin:5:12"), "konum bölme ifadesi (sol işlenen) olmalı: {e}");
+    assert!(e.contains("division.erkin:5:12"), "konum bölme ifadesi (sol işlenen) olmalı: {e}");
 }
 
 #[test]
 fn sabit_bildirimi_kirk_iki() {
-    let o = run("sabit");
+    let o = run("constant");
     assert_eq!(o.status.code(), Some(42), "`sabit X = 42` ile main X döndürmeli: {}", out(&o));
 }
 
 #[test]
 fn katman_dosyanin_katmani() {
-    let o = run("katman");
+    let o = run("layer");
     assert_eq!(o.status.code(), Some(1), "dosya @sys: layer() 1 olmalı (config app olsa da): {}", out(&o));
 }
 
 #[test]
 fn katman_yazilmamissa_configteki() {
-    let dir = kopyala("katman");
-    std::fs::write(dir.join("src/katman.erkin"), "fn main() {\n    return katman()\n}\n").unwrap();
+    let dir = kopyala("layer");
+    std::fs::write(dir.join("src/layer.erkin"), "fn main() {\n    return katman()\n}\n").unwrap();
     let o = komut("run", &dir);
     assert_eq!(o.status.code(), Some(2), "katman satırı yoksa config'teki (app = 2) olmalı: {}", out(&o));
     assert!(o.stderr.is_empty(), "teşhis olmamalı: {}", out(&o));
@@ -125,13 +125,13 @@ fn katman_yazilmamissa_configteki() {
 
 #[test]
 fn tampon_her_giriste_sifir() {
-    let o = run("tampon");
+    let o = run("buffer");
     assert_eq!(o.status.code(), Some(42), "iki çağrının her biri 21 vermeli (tampon sıfırlı, 8'e hizalı): {}", out(&o));
 }
 
 /// `isaretsiz` projesi `contracts = []` ile; giriş `kaynak` olur, `check` koşar.
 fn isaretsiz(liste: &str, kaynak: &str) -> String {
-    let dir = degistir("isaretsiz", liste, kaynak);
+    let dir = degistir("unsigned", liste, kaynak);
     teshis(&komut("check", &dir), &dir)
 }
 
@@ -139,61 +139,61 @@ fn isaretsiz(liste: &str, kaynak: &str) -> String {
 fn isaretsiz_tur_isareti_e0052() {
     let e = isaretsiz("[]", "@metal\nfn main() {\n    let x: u32 = 1\n    return x\n}\n");
     assert!(e.contains("E0052") && e.contains("types"), "E0052 ve `types` ipucu: {e}");
-    assert!(e.contains("isaretsiz.erkin:3:"), "konum `let` satırı olmalı: {e}");
+    assert!(e.contains("unsigned.erkin:3:"), "konum `let` satırı olmalı: {e}");
 }
 
 #[test]
 fn isaretsiz_bolme_e0006() {
     let e = isaretsiz("[]", "@metal\nfn main() {\n    let a = 6\n    let b = 3\n    return a / b\n}\n");
     assert!(e.contains("E0006") && e.contains("`/`") && e.contains("types"), "E0006, işleç ve ipucu: {e}");
-    assert!(e.contains("isaretsiz.erkin:5:12"), "konum bölme ifadesi olmalı: {e}");
+    assert!(e.contains("unsigned.erkin:5:12"), "konum bölme ifadesi olmalı: {e}");
 }
 
 #[test]
 fn isaretsiz_alan_erisimi_e0053() {
     let e = isaretsiz("[]", "@metal\nfn main() {\n    let h = 0\n    return h.f\n}\n");
     assert!(e.contains("E0053") && e.contains("alan erişimi") && e.contains("types"), "E0053, biçim adı ve ipucu: {e}");
-    assert!(e.contains("isaretsiz.erkin:4:"), "konum `h.f` satırı olmalı: {e}");
+    assert!(e.contains("unsigned.erkin:4:"), "konum `h.f` satırı olmalı: {e}");
 }
 
 #[test]
 fn isaretsiz_islenmeyen_bildirim_e0054() {
-    let e = isaretsiz("[sabitsiz]", "@metal\nsabit X = 1\nfn main() {\n    return 0\n}\n");
-    assert!(e.contains("E0054") && e.contains("`sabit`") && e.contains("`sabitsiz`"), "E0054, kelime ve kontrat: {e}");
-    assert!(e.contains("isaretsiz.erkin:2:1"), "konum bildirim kelimesi olmalı: {e}");
+    let e = isaretsiz("[no_constant]", "@metal\nsabit X = 1\nfn main() {\n    return 0\n}\n");
+    assert!(e.contains("E0054") && e.contains("`sabit`") && e.contains("`no_constant`"), "E0054, kelime ve kontrat: {e}");
+    assert!(e.contains("unsigned.erkin:2:1"), "konum bildirim kelimesi olmalı: {e}");
 }
 
 fn kotu(kontrat: &str, kaynak: &str) -> String {
-    let dir = degistir("kotu_program", &format!("[{kontrat}]"), kaynak);
+    let dir = degistir("bad_program", &format!("[{kontrat}]"), kaynak);
     teshis(&komut("check", &dir), &dir)
 }
 
 #[test]
 fn kotu_program_sonsuz_dongu_e0042() {
-    let e = kotu("sonsuz_program", "@metal\nfn main() {\n    return 0\n}\n");
-    assert!(e.contains("E0042") && e.contains("sonsuz_program") && e.contains("200000000"), "E0042, kontrat ve program sınırı: {e}");
+    let e = kotu("infinite_program", "@metal\nfn main() {\n    return 0\n}\n");
+    assert!(e.contains("E0042") && e.contains("infinite_program") && e.contains("200000000"), "E0042, kontrat ve program sınırı: {e}");
 }
 
 #[test]
 fn kotu_program_ifade_yerine_deyim_e0050() {
-    let e = kotu("ifade_deyim", "@metal\nfn main() {\n    return 7\n}\n");
-    assert!(e.contains("E0050") && e.contains("ifade_deyim") && e.contains("replace"), "E0050, kontrat ve işlev: {e}");
-    assert!(e.contains("kotu_program.erkin:3:12"), "konum değiştirilmek istenen ifade olmalı: {e}");
+    let e = kotu("expr_stmt", "@metal\nfn main() {\n    return 7\n}\n");
+    assert!(e.contains("E0050") && e.contains("expr_stmt") && e.contains("replace"), "E0050, kontrat ve işlev: {e}");
+    assert!(e.contains("bad_program.erkin:3:12"), "konum değiştirilmek istenen ifade olmalı: {e}");
 }
 
 #[test]
 fn kotu_program_genisletmede_is_e0045() {
-    let e = kotu("genislet_is", "@metal\nfn main() {\n    bak 1 {\n        let z = 0\n    }\n    return 0\n}\n");
-    assert!(e.contains("E0045") && e.contains("genislet_is") && e.contains("meta.is") && e.contains("program"), "E0045, kontrat ve işlev: {e}");
+    let e = kotu("expand_is", "@metal\nfn main() {\n    bak 1 {\n        let z = 0\n    }\n    return 0\n}\n");
+    assert!(e.contains("E0045") && e.contains("expand_is") && e.contains("meta.is") && e.contains("program"), "E0045, kontrat ve işlev: {e}");
 }
 
 #[test]
 fn program_kancasinin_kurdugu_kodda_hata_konumu() {
     // `katman` kontratı yalnız `katman()` çağrısını değiştirir; tanımsız `yok` kullanıcının satırında kalır.
-    let dir = kopyala("katman");
-    std::fs::write(dir.join("src/katman.erkin"), "@sys\nfn main() {\n    let a = katman()\n    return yok\n}\n").unwrap();
+    let dir = kopyala("layer");
+    std::fs::write(dir.join("src/layer.erkin"), "@sys\nfn main() {\n    let a = katman()\n    return yok\n}\n").unwrap();
     let e = teshis(&komut("check", &dir), &dir);
-    assert!(e.contains("E0007") && e.contains("katman.erkin:4:12"), "tanımsız ad kendi konumunda: {e}");
+    assert!(e.contains("E0007") && e.contains("layer.erkin:4:12"), "tanımsız ad kendi konumunda: {e}");
 }
 
 /// İkiliyi çalıştırılabilir bir geçici dosyaya yazar; yolu döndürür.

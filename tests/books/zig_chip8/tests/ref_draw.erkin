@@ -1,0 +1,24 @@
+// expected-exit: 0
+// Başvurudaki test 4: "DXYN: sprite çizer ve çarpışma". I = font '0' (0x000), V0 = V1 = 0,
+// D015. '0'ın ilk baytı 0xF0 = 11110000 → ilk 4 piksel açık, 5. kapalı; çarpışma yok.
+@sys
+use cpu
+
+static ROM: [u8; 8] = [0xA0, 0x00, 0x60, 0x00, 0x61, 0x00, 0xD0, 0x15]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 8) == 0 { return 90 }
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    adim(&c)
+    if c.ekran[0] != 1 { return 1 }
+    if c.ekran[1] != 1 { return 2 }
+    if c.ekran[2] != 1 { return 3 }
+    if c.ekran[3] != 1 { return 4 }
+    if c.ekran[4] != 0 { return 5 }
+    if c.v[15] != 0 { return 6 }
+    return 0
+}

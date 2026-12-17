@@ -1,0 +1,16 @@
+// expected-exit: 0
+// expected-stdout: tamam\n
+@sys
+use digest
+
+// `src/ozet.erkin`'in `pub` fonksiyonlarını sınar; düşen denetimin numarasıyla çıkar.
+fn main() -> u64 {
+    if topla(2, 3) != 5 {
+        return 1
+    }
+    if kare(7) != 49 {
+        return 2
+    }
+    syscall(1, 1, "tamam\n", 6)
+    return 0
+}

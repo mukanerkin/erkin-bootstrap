@@ -1,0 +1,73 @@
+// py_fraction — Python kitabı Kısım 3 mini-projesi: `dene.py`'nin Erkin sürümü. Kesir tipi `kesir`
+// modülünde (bkz. oradaki uyarlama notu).
+//
+// Uyarlama: `print("etiket:", x)` etiketten sonra bir boşluk koyar; burada etiket dizesi o
+// boşlukla yazılır. `True`/`False` elle. Python listesinin repr'i `[a, b]` elle.
+@sys
+use io, fraction
+
+fn bool_yaz(b: u64) -> u64 {
+    if b {
+        return print("True")
+    }
+    return print("False")
+}
+
+fn main() -> u64 {
+    let yarim: Kesir
+    kesir_yap(&yarim, 1, 2)
+    let ucte_bir: Kesir
+    kesir_yap(&ucte_bir, 1, 3)
+    let s: Kesir
+
+    print("yarım       : ")
+    kesir_yaz(&yarim)
+    newline()
+
+    print("1/2 + 1/3   : ")
+    kesir_topla(&yarim, &ucte_bir, &s)
+    kesir_yaz(&s)
+    newline()
+
+    print("1/2 * 1/3   : ")
+    kesir_carp(&yarim, &ucte_bir, &s)
+    kesir_yaz(&s)
+    newline()
+
+    // otomatik sadeleşme
+    let a: Kesir
+    let b: Kesir
+    kesir_yap(&a, 2, 4)
+    kesir_yap(&b, 1, 2)
+    print("2/4 == 1/2  : ")
+    bool_yaz(kesir_esit(&a, &b))
+    newline()
+
+    print("1/3 < 1/2   : ")
+    bool_yaz(kesir_kucuk(&ucte_bir, &yarim))
+    newline()
+
+    print("float(1/2)  : ")
+    kesir_float_yaz(&yarim)
+    newline()
+
+    print("repr        : ")
+    kesir_repr_yaz(&yarim)
+    newline()
+
+    // eşitler tekilleşir (küme), float'a göre sıralanır
+    let k: [Kesir; 3]
+    kesir_yap(&k[0], 1, 2)
+    kesir_yap(&k[1], 2, 4)
+    kesir_yap(&k[2], 1, 3)
+    let m: u64 = kesir_tekil_sirala(&k, 3)
+    print("küme        : [")
+    for i in 0..m {
+        if i > 0 {
+            print(", ")
+        }
+        kesir_repr_yaz(&k[i])
+    }
+    print("]\n")
+    return 0
+}

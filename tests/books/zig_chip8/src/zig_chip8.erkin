@@ -1,0 +1,20 @@
+// CHIP-8 emülatörü (kitap 4 capstone'unun Erkin portu): demo ROM'u yükler, 200 adım çalıştırır ve
+// ekranı basar. Klavye ve gerçek zamanlama yok; çıktı belirlenimci (demo ROM rastgele opcode
+// CXNN'i kullanmaz, tohum yalnız başvurudaki gibi işletim sisteminden alınır).
+@sys
+use cpu, screen, rom, io, rand
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, rng_seed_os())
+    if rom_yukle(&c, &DEMO, DEMO_UZUNLUK) == 0 {
+        eprint("hata: ROM belleğe sığmıyor\n")
+        return 1
+    }
+    // Demo ROM kısa; birkaç yüz adımda ekran kararlı hale gelir.
+    for k in 0..200 {
+        adim(&c)
+    }
+    ekran_ciz(&c)
+    return 0
+}

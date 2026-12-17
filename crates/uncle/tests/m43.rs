@@ -76,7 +76,7 @@ fn kopyala(ad: &str) -> PathBuf {
 /// Projeyi kopyalar ve `vakalar/<vaka>.erkin` dosyasını girişin yerine koyar.
 fn vaka(proje: &str, ad: &str) -> PathBuf {
     let dir = kopyala(proje);
-    let kaynak = std::fs::read_to_string(dir.join(format!("vakalar/{ad}.erkin"))).unwrap();
+    let kaynak = std::fs::read_to_string(dir.join(format!("cases/{ad}.erkin"))).unwrap();
     std::fs::write(dir.join(format!("src/{proje}.erkin")), kaynak).unwrap();
     dir
 }
@@ -211,7 +211,7 @@ fn index_header_tampondan_okunur() {
 #[test]
 fn index_header_alanlardan_yazilir() {
     // Ters yön: alanlar yazılır, baytlar elle hesaplanmış ofsetlerden okunur; dolgular sıfır kalır.
-    vaka_gecer("index_header", "yazma");
+    vaka_gecer("index_header", "write");
 }
 
 // ───────────────────────── Yerleşim ─────────────────────────
@@ -219,37 +219,37 @@ fn index_header_alanlardan_yazilir() {
 #[test]
 fn yerlesim_sozlesme_s_ornegi() {
     // S { a: u8, b: u32, c: u16 } → a@0, b@4, c@8, boyut 12 (dizide ikinci eleman @12).
-    proje_gecer("yerlesim");
+    proje_gecer("layout");
 }
 
 #[test]
 fn yerlesim_ic_ice_yapi() {
     // Dis { a: u8, ic: Ic { x: u8, y: u16 }, b: u8 } → ic@2, ic.y@4, b@6, boyut 8.
-    vaka_gecer("yerlesim", "ic_ice");
+    vaka_gecer("layout", "nested");
 }
 
 #[test]
 fn yerlesim_dizi_alani() {
     // D { a: u8, v: [u16; 3], b: u32 } → v@2 (dizi hizası eleman hizası), b@8, boyut 12.
-    vaka_gecer("yerlesim", "dizi_alani");
+    vaka_gecer("layout", "array_field");
 }
 
 #[test]
 fn yerlesim_u8_sonrasi_u64_dolgusu() {
     // P { a: u8, b: u64 } → b@8, boyut 16.
-    vaka_gecer("yerlesim", "dolgu_u64");
+    vaka_gecer("layout", "padding_u64");
 }
 
 #[test]
 fn yerlesim_boyut_hizaya_yuvarlanir() {
     // { u32, u8 } → 8; { u64, u8 } → 16; { u16, u8 } → 4; { u8, u8, u8 } → 3; { u8, *u8 } → 16.
-    vaka_gecer("yerlesim", "yuvarlama");
+    vaka_gecer("layout", "rounding");
 }
 
 #[test]
 fn yerlesim_ileri_bildirim_ve_kendine_isaretci() {
     // A { k: u8, b: B } B'den önce tanımlı → b@4; Dugum { deger: u32, sonraki: *Dugum } → boyut 16.
-    vaka_gecer("yerlesim", "ileri_bildirim");
+    vaka_gecer("layout", "forward_decl");
 }
 
 // ───────────────────────── Erişim ─────────────────────────
@@ -257,60 +257,60 @@ fn yerlesim_ileri_bildirim_ve_kendine_isaretci() {
 #[test]
 fn erisim_h_ve_p_ayni_adres() {
     // `h.b`/`p.b` ve `p.c`/`h.c` aynı belleği okuyup yazar; c@8.
-    proje_gecer("erisim");
+    proje_gecer("access");
 }
 
 #[test]
 fn erisim_yapi_alani() {
-    vaka_gecer("erisim", "yapi_alani");
+    vaka_gecer("access", "struct_field");
 }
 
 #[test]
 fn erisim_isaretci_alani() {
     // `fn doldur(p: *S, …)` ile yazılan alanlar çağıranın yerelinde görünür; 1 + 40 + 2 = 43.
-    vaka_gecer("erisim", "isaretci_alani");
+    vaka_gecer("access", "pointer_field");
 }
 
 #[test]
 fn erisim_dizi_indeksi() {
     // a[i] adresi taban + 4i: a[3] @12, a[7] @28; u8 ve i32 indeks.
-    vaka_gecer("erisim", "dizi_indeksi");
+    vaka_gecer("access", "array_index");
 }
 
 #[test]
 fn erisim_isaretci_indeksi() {
     // `*u16` indeksi: p[2] @4, p[4] @8.
-    vaka_gecer("erisim", "isaretci_indeksi");
+    vaka_gecer("access", "pointer_index");
 }
 
 #[test]
 fn erisim_dizi_isaretcisi_indeksi() {
     // `*[u32; 4]` indeksi eleman `u32` verir: pa[3] @12.
-    vaka_gecer("erisim", "dizi_isaretcisi_indeksi");
+    vaka_gecer("access", "array_pointer_index");
 }
 
 #[test]
 fn erisim_zincir() {
     // a.b[3].c @ 4 + 3·8 + 4 = 32; b[3].t @28; b[0].c @8.
-    vaka_gecer("erisim", "zincir");
+    vaka_gecer("access", "chain");
 }
 
 #[test]
 fn erisim_adres_alan() {
     // `&h.b` = &h + 4, `&h.c` = &h + 8.
-    vaka_gecer("erisim", "adres_alan");
+    vaka_gecer("access", "addr_field");
 }
 
 #[test]
 fn erisim_adres_eleman() {
     // `&a[2]` = &a + 8 (`[u32; 5]`); r[1] = a[3].
-    vaka_gecer("erisim", "adres_eleman");
+    vaka_gecer("access", "addr_element");
 }
 
 #[test]
 fn erisim_static_yapi_alani() {
     // `static g: S`: g.b @4; başka fonksiyondan yazılan değer okunur.
-    vaka_gecer("erisim", "static_yapi_alani");
+    vaka_gecer("access", "static_struct_field");
 }
 
 #[test]
@@ -326,19 +326,19 @@ fn erisim_sonuc_dogrudan_doner() {
 fn genislik_her_tamsayi_turunde_alan() {
     // T { u8@0 i8@1 u16@2 i16@4 u32@8 i32@12 u64@16 i64@24 }; ham baytlar ikiye tümleyen:
     // −100 → 0x9C = 156, −30000 → 35536, −2·10^9 → 2294967296, −5 → 0xFF…FB.
-    proje_gecer("genislik");
+    proje_gecer("width");
 }
 
 #[test]
 fn genislik_isaretli_alanlar_negatif() {
     // i8/i16/i32 alan ve i16 eleman okuması işaretle genişler: `as word >> 63` = 1.
-    vaka_gecer("genislik", "isaretli_negatif");
+    vaka_gecer("width", "signed_negative");
 }
 
 #[test]
 fn genislik_yazma_komsu_alani_bozmaz() {
     // 0xFF ile dolu yapıda her alan yazımı yalnız kendi baytlarını değiştirir.
-    vaka_gecer("genislik", "komsu_bozulmaz");
+    vaka_gecer("width", "neighbor_intact");
 }
 
 #[test]
@@ -353,23 +353,23 @@ fn genislik_i8_alan_dogrudan() {
 #[test]
 fn isaretci_olcekleme() {
     // *u32 + 1 → 4, + 3 → 12, − 2 → geri 8; *u8 + 3 → 3; *u64 + 1 → 8; *S + 1 → 12.
-    proje_gecer("isaretci");
+    proje_gecer("pointer");
 }
 
 #[test]
 fn isaretci_karsilastirma() {
-    vaka_gecer("isaretci", "karsilastirma");
+    vaka_gecer("pointer", "comparison");
 }
 
 #[test]
 fn isaretci_donusumler() {
     // 0 → *u32; *[u8; 4] → *u8 (let ve argüman); *u8 → word; `as` ile işaretçi ↔ işaretçi/tamsayı.
-    vaka_gecer("isaretci", "donusumler");
+    vaka_gecer("pointer", "conversions");
 }
 
 #[test]
 fn isaretci_metalde_word_ortuk() {
-    vaka_gecer("isaretci", "metal_word");
+    vaka_gecer("pointer", "metal_word");
 }
 
 #[test]
@@ -427,19 +427,19 @@ fn isaretci_carpma_red() {
 #[test]
 fn statik_turlu_skaler() {
     // `static s: u32`: 70000 + 1 = 70001 başka fonksiyonda; `static n: i16` = −3 işaretle genişler.
-    proje_gecer("statik");
+    proje_gecer("statics");
 }
 
 #[test]
 fn statik_u8_sarar() {
     // u8 static: 255 + 1 → 0.
-    vaka_gecer("statik", "u8_sarma");
+    vaka_gecer("statics", "u8_wrap");
 }
 
 #[test]
 fn statik_dizi_ve_yapi() {
     // tab[2] @4 (u16), Sayac.toplam @8; 10 + 20 + 30 = 60.
-    vaka_gecer("statik", "dizi_ve_yapi");
+    vaka_gecer("statics", "array_and_struct");
 }
 
 #[test]
@@ -454,17 +454,17 @@ fn statik_skaler_dogrudan() {
 #[test]
 fn yer_degersiz_skaler_sifir() {
     // `let x: u32` → 0; 0 + 5 = 5; `let y: i8` → 0 − 1 = −1.
-    proje_gecer("yer");
+    proje_gecer("zero_init");
 }
 
 #[test]
 fn yer_yapi_ve_dizi_her_cagrida_sifir() {
-    vaka_gecer("yer", "her_cagrida_sifir");
+    vaka_gecer("zero_init", "zero_each_call");
 }
 
 #[test]
 fn yer_dongude_sifir() {
-    vaka_gecer("yer", "dongude_sifir");
+    vaka_gecer("zero_init", "zero_in_loop");
 }
 
 #[test]
@@ -705,8 +705,8 @@ fn ikili_yaz(b: &[u8]) -> PathBuf {
 #[test]
 fn gerileme_bayt_ozdes_kontratsizla() {
     // M4-2'nin bayt özdeşliği programı: `[]` ile `[types, while, for]` hâlâ aynı ikili; çıkış 36.
-    let a = derle(&kopyala("gerileme"), "[]");
-    let b = derle(&kopyala("gerileme"), "[types, while, for]");
+    let a = derle(&kopyala("regression"), "[]");
+    let b = derle(&kopyala("regression"), "[types, while, for]");
     assert_eq!(a, b, "türsüz programda `types` ikiliyi değiştirmemeli");
     let o = Command::new(ikili_yaz(&b)).output().unwrap();
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 olmalı");
@@ -715,15 +715,15 @@ fn gerileme_bayt_ozdes_kontratsizla() {
 #[test]
 fn gerileme_kullanilmayan_yapi_ikiliyi_degistirmez() {
     // Aynı program + kullanılmayan `struct`: bildirim silinir, ikili bildirimsiz olanla aynı.
-    let a = derle(&kopyala("gerileme"), "[types, while, for]");
-    let b = derle(&vaka("gerileme", "yapi_bildirimli"), "[types, while, for]");
+    let a = derle(&kopyala("regression"), "[types, while, for]");
+    let b = derle(&vaka("regression", "with_struct_decl"), "[types, while, for]");
     assert_eq!(a, b, "kullanılmayan yapı bildirimi ikiliye iz bırakmamalı");
 }
 
 #[test]
 fn gerileme_m42_turlu_programi() {
-    // `tests/m42/sarma/vakalar/u8.erkin`'in aynısı: u8 sarma denetimleri hâlâ 0 döner.
-    vaka_gecer("gerileme", "turlu_m42");
+    // `tests/m42/wrap/cases/u8.erkin`'in aynısı: u8 sarma denetimleri hâlâ 0 döner.
+    vaka_gecer("regression", "typed_m42");
 }
 
 // ───────────────────────── Kontratsız ─────────────────────────

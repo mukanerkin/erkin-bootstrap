@@ -1,0 +1,17 @@
+// expected-exit: 0
+// Başvurudaki test 1 (`cpu.zig`): "6XNN ve 7XNN: ata ve ekle". 6XNN VX'e NN yazar, 7XNN NN ekler.
+@sys
+use cpu
+
+static ROM: [u8; 4] = [0x60, 0x0A, 0x70, 0x05]
+
+fn main() -> u64 {
+    let c: Cpu
+    cpu_init(&c, 0)
+    if rom_yukle(&c, &ROM, 4) == 0 { return 90 }
+    adim(&c)                                // 600A: V0 = 10
+    if c.v[0] != 10 { return 1 }
+    adim(&c)                                // 7005: V0 += 5
+    if c.v[0] != 15 { return 2 }
+    return 0
+}

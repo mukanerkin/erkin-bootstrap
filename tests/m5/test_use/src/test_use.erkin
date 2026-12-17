@@ -1,5 +1,5 @@
 @sys
-use ozet
+use digest
 
 // Giriş dosyasının `main`'i `uncle test`'te derlemeye girmez (testin kendi `main`'i var).
 fn main() -> u64 {

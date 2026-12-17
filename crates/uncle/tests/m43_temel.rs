@@ -36,7 +36,7 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `tests/m43/temel/<ad>` projesini (cache/target hariç) geçici bir dizine kopyalar.
+/// `tests/m43/basic/<ad>` projesini (cache/target hariç) geçici bir dizine kopyalar.
 fn kopyala(ad: &str) -> PathBuf {
     fn rec(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
@@ -51,14 +51,14 @@ fn kopyala(ad: &str) -> PathBuf {
         }
     }
     let to = temp_dir(ad).join(ad);
-    rec(&root().join("tests/m43/temel").join(ad), &to);
+    rec(&root().join("tests/m43/basic").join(ad), &to);
     to
 }
 
 /// `tur` projesini kopyalar, girişine `kaynak` yazar; `liste` verilirse config'teki listeyi değiştirir.
 fn tur(kaynak: &str, liste: Option<&str>) -> PathBuf {
-    let dir = kopyala("tur");
-    std::fs::write(dir.join("src/tur.erkin"), kaynak).unwrap();
+    let dir = kopyala("type");
+    std::fs::write(dir.join("src/type.erkin"), kaynak).unwrap();
     if let Some(l) = liste {
         let yol = dir.join("src/config.erkin");
         let cfg = std::fs::read_to_string(&yol).unwrap();
@@ -250,7 +250,7 @@ fn bilinmeyen_alan_teshis() {
     let e = teshis("@metal\nstruct H { n: u32 }\nfn main() {\n    let h: H\n    return h.yok\n}\n");
     assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
     assert!(e.contains("`yok`") && e.contains("`H`"), "mesaj alan adını ve yapı adını anmalı: {e}");
-    assert!(e.contains("tur.erkin:5:12\n"), "konum field düğümü olmalı: {e}");
+    assert!(e.contains("type.erkin:5:12\n"), "konum field düğümü olmalı: {e}");
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn app_isaretci_aritmetigi() {
     let e = teshis("@app\nfn f(p: *u32) -> u32 {\n    return (p + 1)[0]\n}\nfn main() -> u64 {\n    return 0\n}\n");
     assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
     assert!(e.contains("`@app`"), "mesaj `@app`'i anmalı: {e}");
-    assert!(e.contains("tur.erkin:3:13\n"), "konum ikili düğüm olmalı: {e}");
+    assert!(e.contains("type.erkin:3:13\n"), "konum ikili düğüm olmalı: {e}");
     let k = kos("@app\nfn f(p: *u32) -> u32 {\n    return p[1]\n}\nfn main() -> u64 {\n    let a: [u32; 2]\n    a[1] = 7\n    return f(&a) as u64\n}\n");
     assert_eq!(k, 7, "@app'te p[i] serbest olmalı");
 }
@@ -277,17 +277,17 @@ fn yapi_donen_fonksiyon_teshis() {
     let e = teshis("@sys\nstruct S { a: u8 }\nfn f() -> S {\n    return 0\n}\nfn main() -> u64 {\n    return 0\n}\n");
     assert!(e.contains("E0045") && e.contains("types"), "types kontratının E0045'i beklenir: {e}");
     assert!(e.contains("`f`") && e.contains("`S`") && e.contains("işaretçi"), "mesaj fonksiyonu, türü ve işaretçi önerisini anmalı: {e}");
-    assert!(e.contains("tur.erkin:3:1\n"), "konum fonksiyon olmalı: {e}");
+    assert!(e.contains("type.erkin:3:1\n"), "konum fonksiyon olmalı: {e}");
 }
 
 #[test]
 fn yapi_ile_karsilastirma_teshis() {
     let e = teshis("@sys\nstruct S { a: u8 }\nfn main() -> u64 {\n    let h: S\n    if h == 0 {\n        return 1\n    }\n    return 0\n}\n");
     assert!(e.contains("`S`") && e.contains("işaretçi"), "mesaj yapı adını ve işaretçi önerisini anmalı: {e}");
-    assert!(e.contains("tur.erkin:5:8\n"), "konum ikili düğüm olmalı: {e}");
+    assert!(e.contains("type.erkin:5:8\n"), "konum ikili düğüm olmalı: {e}");
     let e = teshis("@sys\nfn main() -> u64 {\n    let a: [u8; 4]\n    let x = a + 1\n    return 0\n}\n");
     assert!(e.contains("`[u8; 4]`"), "mesaj dizi türünü yazıldığı gibi anmalı: {e}");
-    assert!(e.contains("tur.erkin:4:13\n"), "konum ikili düğüm olmalı: {e}");
+    assert!(e.contains("type.erkin:4:13\n"), "konum ikili düğüm olmalı: {e}");
 }
 
 #[test]
@@ -295,5 +295,5 @@ fn yapiyi_word_parametreye_gecirme_teshis() {
     // Türsüz (`word`) parametre de yapıyı değerle alamaz: işaretçi önerilir, konum argüman.
     let e = teshis("@metal\nstruct S { a: u8 }\nfn g(x) {\n    return x\n}\nfn main() {\n    let h: S\n    return g(h)\n}\n");
     assert!(e.contains("`S`") && e.contains("işaretçi"), "mesaj yapı adını ve işaretçi önerisini anmalı: {e}");
-    assert!(e.contains("tur.erkin:8:14\n"), "konum argüman olmalı: {e}");
+    assert!(e.contains("type.erkin:8:14\n"), "konum argüman olmalı: {e}");
 }

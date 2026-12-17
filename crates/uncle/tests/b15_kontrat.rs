@@ -26,13 +26,13 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// Kurulum kontratları (`while`, `for`, `types`) depodaki `contracts/`; `match`, `enum` ve
-/// kütüphane kullanıcı kademesinden: `ERKIN_HOME` = `paketler/erkin-contracts`.
+/// kütüphane kullanıcı kademesinden: `ERKIN_HOME` = `packages/erkin-contracts`.
 fn uncle(args: &[&str]) -> Output {
     let contracts = std::fs::canonicalize(root().join("contracts")).expect("depo kökünde contracts/ olmalı");
     Command::new(env!("CARGO_BIN_EXE_uncle"))
         .env("UNCLE_CONTRACTS_DIR", contracts)
         .env_remove("UNCLE_LIB_DIR")
-        .env("ERKIN_HOME", common::paketler())
+        .env("ERKIN_HOME", common::packages())
         .args(args)
         .output()
         .unwrap()
@@ -76,7 +76,7 @@ fn red_dizin(dir: &Path, kod: &str, konum: &str, parcalar: &[&str]) -> String {
     assert!(o.stdout.is_empty(), "stdout boş olmalı: {}", out(&o));
     assert!(!dir.join("target").exists(), "teşhiste çıktı yazılmamalı");
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(e.starts_with(&format!("hata[{kod}]")), "{kod} bekleniyordu: {e}");
+    assert!(e.starts_with(&format!("error[{kod}]")), "{kod} bekleniyordu: {e}");
     assert!(e.contains(&format!("{konum}\n")), "konum {konum} olmalı: {e}");
     for p in parcalar {
         assert!(e.contains(p), "mesaj `{p}` içermeli: {e}");
@@ -842,7 +842,7 @@ fn derle(proje: &Path, kontratlar: &Path) -> Vec<u8> {
     let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .env("UNCLE_CONTRACTS_DIR", kontratlar)
         .env_remove("UNCLE_LIB_DIR")
-        .env("ERKIN_HOME", common::paketler())
+        .env("ERKIN_HOME", common::packages())
         .arg("compile")
         .arg(&dir)
         .output()
@@ -858,7 +858,7 @@ fn break_kullanmayan_dongu_bayt_ozdes() {
     kopyala(&yeni, &eski);
     std::fs::write(eski.join("while.erkin"), ESKI_WHILE).unwrap();
     std::fs::write(eski.join("for.erkin"), ESKI_FOR).unwrap();
-    for p in ["tests/m3/dongu", "tests/m3/iki_for", "tests/m3/genislet", "tests/m3/uses_ile", "tests/m43/sha256"] {
+    for p in ["tests/m3/loop", "tests/m3/two_for", "tests/m3/extend", "tests/m3/with_uses", "tests/m43/sha256"] {
         let proje = root().join(p);
         assert_eq!(derle(&proje, &eski), derle(&proje, &yeni), "{p}: break kullanmayan döngünün ikilisi değişmemeli");
     }

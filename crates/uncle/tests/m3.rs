@@ -71,26 +71,26 @@ fn kopyala(ad: &str) -> PathBuf {
 #[test]
 fn dongu_testleri_gecer() {
     let home = temp_dir("home");
-    let o = uncle(&home).arg("test").arg(kopyala("dongu")).output().unwrap();
+    let o = uncle(&home).arg("test").arg(kopyala("loop")).output().unwrap();
     assert!(o.status.success(), "dongu testleri geçmeli: {}", out(&o));
-    assert!(out(&o).contains("3/3 geçti"), "3/3 geçmeli: {}", out(&o));
+    assert!(out(&o).contains("3/3 passed"), "3/3 geçmeli: {}", out(&o));
 }
 
 #[test]
 fn dongu_run_fib_elli_bes() {
-    let o = run("dongu");
+    let o = run("loop");
     assert_eq!(o.status.code(), Some(55), "while ile fib(10) = 55 olmalı: {}", out(&o));
 }
 
 #[test]
 fn iki_for_doksan() {
-    let o = run("iki_for");
+    let o = run("two_for");
     assert_eq!(o.status.code(), Some(90), "iki ayrı `for i` döngüsü 90 vermeli: {}", out(&o));
 }
 
 #[test]
 fn liste_yok_e0006_ipucuyla_reddedilir() {
-    let o = run("liste_yok");
+    let o = run("no_list");
     assert_eq!(o.status.code(), Some(2), "teşhis çıkış kodu 2 olmalı: {}", out(&o));
     assert!(o.stdout.is_empty(), "stdout boş olmalı");
     let e = String::from_utf8_lossy(&o.stderr);
@@ -99,41 +99,41 @@ fn liste_yok_e0006_ipucuyla_reddedilir() {
 
 #[test]
 fn genislet_sayac_bes_ve_zincir_iki_halka() {
-    let o = run("genislet");
+    let o = run("extend");
     assert_eq!(o.status.code(), Some(5), "5 tur sonunda sayac == 5 olmalı: {}", out(&o));
-    let c = check(&proje("genislet"));
+    let c = check(&proje("extend"));
     assert!(c.status.success(), "check geçmeli: {}", out(&c));
     let beklenen = format!(
-        "kontrat while → src/contracts/while.erkin ⟶ {}\n",
+        "contract while → src/contracts/while.erkin ⟶ {}\n",
         contracts_dir().join("while.erkin").display()
     );
     let s = String::from_utf8_lossy(&c.stdout);
-    assert!(s.starts_with("sorun yok: genislet\n"), "ilk satır `sorun yok`: {s}");
+    assert!(s.starts_with("ok: extend\n"), "ilk satır `ok`: {s}");
     assert!(s.contains(&beklenen), "zincir iki halka olmalı: {s}");
 }
 
 #[test]
 fn ustune_yaz_tek_halka_ve_sonuc_farki() {
-    let o = run("ustune_yaz");
+    let o = run("override");
     assert_eq!(o.status.code(), Some(7), "gölgeleyen while gövdeyi bir kez koşmalı: {}", out(&o));
-    let c = check(&proje("ustune_yaz"));
+    let c = check(&proje("override"));
     let s = String::from_utf8_lossy(&c.stdout);
-    assert!(s.contains("kontrat while → src/contracts/while.erkin\n"), "zincir tek halka olmalı: {s}");
+    assert!(s.contains("contract while → src/contracts/while.erkin\n"), "zincir tek halka olmalı: {s}");
     assert!(!s.contains('⟶'), "alttaki gölgelendiği için ok olmamalı: {s}");
 }
 
 #[test]
 fn uses_ile_proje_kontrati_while_kullanir() {
-    let o = run("uses_ile");
+    let o = run("with_uses");
     assert_eq!(o.status.code(), Some(15), "repeat gövdeyi 3 kez açmalı: {}", out(&o));
 }
 
 #[test]
 fn kullanici_while_uses_ile_gelse_de_kullanilamaz() {
     // `while` yalnız `uses` ile geldi, config'te yok: kullanıcı kodunda E0006.
-    let dir = kopyala("uses_ile");
+    let dir = kopyala("with_uses");
     std::fs::write(
-        dir.join("src/uses_ile.erkin"),
+        dir.join("src/with_uses.erkin"),
         "@metal\nfn main() {\n    let n = 1\n    while n != 0 {\n        n = 0\n    }\n    return n\n}\n",
     )
     .unwrap();
@@ -144,37 +144,37 @@ fn kullanici_while_uses_ile_gelse_de_kullanilamaz() {
 
 /// `kotu_kontrat` projesini, config'e `kontrat` konup girişi `kaynak` yaparak sınar.
 fn kotu(kontrat: &str, kaynak: &str) -> (Output, PathBuf) {
-    let dir = kopyala("kotu_kontrat");
+    let dir = kopyala("bad_contract");
     let cfg = std::fs::read_to_string(dir.join("src/config.erkin")).unwrap();
     std::fs::write(dir.join("src/config.erkin"), cfg.replace("contracts = []", &format!("contracts = [{kontrat}]"))).unwrap();
-    std::fs::write(dir.join("src/kotu_kontrat.erkin"), kaynak).unwrap();
+    std::fs::write(dir.join("src/bad_contract.erkin"), kaynak).unwrap();
     (check(&dir), dir)
 }
 
 #[test]
 fn kotu_kontrat_syscall_e0041_dosya_yoluyla() {
-    let (o, _) = kotu("kotu_sys", "@metal\nfn main() {\n    return 0\n}\n");
+    let (o, _) = kotu("bad_sys", "@metal\nfn main() {\n    return 0\n}\n");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     assert!(o.stdout.is_empty(), "stdout boş olmalı");
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0041") && e.contains("kotu_sys"), "E0041 ve kontrat adı: {e}");
-    assert!(e.contains("src/contracts/kotu_sys.erkin"), "kontrat dosyasının yolu görünmeli: {e}");
+    assert!(e.contains("E0041") && e.contains("bad_sys"), "E0041 ve kontrat adı: {e}");
+    assert!(e.contains("src/contracts/bad_sys.erkin"), "kontrat dosyasının yolu görünmeli: {e}");
 }
 
 #[test]
 fn kotu_kontrat_sonsuz_dongu_e0042() {
-    let (o, _) = kotu("kotu_sonsuz", "@metal\nfn main() {\n    sonsuz 1 {\n        let z = 0\n    }\n    return 0\n}\n");
+    let (o, _) = kotu("bad_infinite", "@metal\nfn main() {\n    sonsuz 1 {\n        let z = 0\n    }\n    return 0\n}\n");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0042") && e.contains("kotu_sonsuz"), "E0042 ve kontrat adı: {e}");
+    assert!(e.contains("E0042") && e.contains("bad_infinite"), "E0042 ve kontrat adı: {e}");
 }
 
 #[test]
 fn kotu_kontrat_yanlis_tutamac_e0050() {
-    let (o, _) = kotu("kotu_tur", "@metal\nfn main() {\n    tur 1 {\n        let z = 0\n    }\n    return 0\n}\n");
+    let (o, _) = kotu("bad_type", "@metal\nfn main() {\n    tur 1 {\n        let z = 0\n    }\n    return 0\n}\n");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0050") && e.contains("kotu_tur"), "E0050 ve kontrat adı: {e}");
+    assert!(e.contains("E0050") && e.contains("bad_type"), "E0050 ve kontrat adı: {e}");
 }
 
 #[test]
@@ -196,11 +196,11 @@ fn bayt_ozdes_kullanilmayan_kontrat_ikiliye_girmez() {
 
 #[test]
 fn check_kurulum_kontratlarini_mutlak_yolla_listeler() {
-    let c = check(&proje("dongu"));
+    let c = check(&proje("loop"));
     assert!(c.status.success(), "{}", out(&c));
     let s = String::from_utf8_lossy(&c.stdout);
-    let w = format!("kontrat while → {}\n", contracts_dir().join("while.erkin").display());
-    let f = format!("kontrat for   → {}\n", contracts_dir().join("for.erkin").display());
+    let w = format!("contract while → {}\n", contracts_dir().join("while.erkin").display());
+    let f = format!("contract for   → {}\n", contracts_dir().join("for.erkin").display());
     assert!(s.contains(&w) && s.contains(&f), "iki kontrat da hizalı listelenmeli: {s}");
 }
 

@@ -1,4 +1,0 @@
-layer = app
-target = x86_64-linux-elf
-profile = none
-contracts = [katman]

@@ -2,11 +2,11 @@
 //! başlık yorumlarındaki beklentilerle karşılaştırır. Her test dosyası giriş dosyasıdır ve
 //! `use` ile `src/` dosyalarını içerebilir; `src/<proje>.erkin`'in `main`'i derlemeye girmez.
 //!
-//! Başlıklar: `// beklenen-cikis: N` (zorunlu), `// beklenen-stdout: …`, `// argumanlar: a b`,
-//! `// girdi: …` (stdin), `// hedef: x86_64-linux-elf|vm`. Kaçışlar `\n`, `\t`, `\\`. `argumanlar`
+//! Başlıklar: `// expected-exit: N` (zorunlu), `// expected-stdout: …`, `// args: a b`,
+//! `// stdin: …`, `// target: x86_64-linux-elf|vm`. Kaçışlar `\n`, `\t`, `\\`. `args`
 //! kaçış çözüldükten sonra `cli::split_list` ile bölünür (virgül; `{{ … }}` değişmez grup).
 //!
-//! Her test iki hedefte koşar (B0): makine kodu ve meta-VM; `hedef:` başlığı yalnız birini seçer.
+//! Her test iki hedefte koşar (B0): makine kodu ve meta-VM; `target:` başlığı yalnız birini seçer.
 //! Her hedef beklentiyi ayrı ayrı tutmalıdır; iki hedef farklı sonuç verirse bu ayrıca raporlanır
 //! (derleyiciyi bağımsız bir çalıştırıcıyla ölçmek: fark kod üreticinin ya da VM'in hatasıdır).
 
@@ -22,39 +22,54 @@ use std::process::{Command, Output, Stdio};
 struct Expect {
     exit: Option<String>,
     stdout: Option<Vec<u8>>,
-    /// `// argumanlar:` — kaçışlar çözüldükten sonra virgüllerden bölünür (`cli::split_list`).
+    /// `// args:` — kaçışlar çözüldükten sonra virgüllerden bölünür (`cli::split_list`).
     args: Vec<String>,
-    /// `// girdi:` — stdin'e yazılır; yoksa stdin boştur.
+    /// `// stdin:` — stdin'e yazılır; yoksa stdin boştur.
     stdin: Option<Vec<u8>>,
-    /// `// hedef:` — yalnız bu hedefte koşar.
+    /// `// target:` — yalnız bu hedefte koşar.
     target: Option<String>,
 }
 
-/// Başlıkları okur. Aynı başlığın iki kez verilmesi testin kalma nedenidir (`Err`).
+/// Başlık adları.
+const HEADERS: [&str; 5] = ["expected-exit", "expected-stdout", "args", "stdin", "target"];
+
+/// Eski (Türkçe) başlık adları ve yerlerine gelenler: sessizce yok sayılmaz, adıyla reddedilir.
+const OLD_HEADERS: [(&str, &str); 5] = [
+    ("beklenen-cikis", "expected-exit"),
+    ("beklenen-stdout", "expected-stdout"),
+    ("argumanlar", "args"),
+    ("girdi", "stdin"),
+    ("hedef", "target"),
+];
+
+/// Başlıkları okur. Aynı başlığın iki kez verilmesi ve eski başlık adı testin kalma nedenidir (`Err`).
 fn read_headers(src: &str) -> Result<Expect, String> {
     let mut e = Expect::default();
     let mut seen: Vec<&str> = Vec::new();
     for line in src.lines() {
         let Some(rest) = line.strip_prefix("// ") else { continue };
         let Some((name, value)) = rest.split_once(':') else { continue };
-        if !["beklenen-cikis", "beklenen-stdout", "argumanlar", "girdi", "hedef"].contains(&name) {
+        if let Some((_, new)) = OLD_HEADERS.iter().find(|(old, _)| *old == name) {
+            return Err(format!("`// {name}:` is the old header name; write `// {new}:`"));
+        }
+        if !HEADERS.contains(&name) {
             continue;
         }
         if seen.contains(&name) {
-            return Err(format!("`// {name}:` başlığı iki kez verildi"));
+            return Err(format!("`// {name}:` header given twice"));
         }
         seen.push(name);
         // Değerden önceki tek boşluk ayırıcıdır; kalanı (sondaki boşluklar dahil) değerdir.
         let raw = value.strip_prefix(' ').unwrap_or(value);
         match name {
-            "beklenen-cikis" => e.exit = Some(value.trim().to_string()),
-            "beklenen-stdout" => e.stdout = Some(unescape(raw)),
-            "argumanlar" => {
+            "expected-exit" => e.exit = Some(value.trim().to_string()),
+            "expected-stdout" => e.stdout = Some(unescape(raw)),
+            "args" => {
                 let text = String::from_utf8_lossy(&unescape(raw)).into_owned();
                 e.args = crate::cli::split_list(&text)
-                    .map_err(|why| format!("`argumanlar` başlığı geçersiz: {why}: `{}`", text.trim()))?;
+                    .map_err(|why| format!("invalid `args` header: {why}: `{}`", text.trim()))?;
             }
-            "girdi" => e.stdin = Some(unescape(raw)),
+            "stdin" => e.stdin = Some(unescape(raw)),
             _ => e.target = Some(value.trim().to_string()),
         }
     }
@@ -130,15 +145,15 @@ enum Outcome {
 #[derive(PartialEq)]
 enum Run {
     Exited { code: i32, stdout: Vec<u8> },
-    /// VM teşhisi, render edilmiş (`hata[E0067]: … --> yol:satır:sütun`).
+    /// VM teşhisi, render edilmiş (`error[E0067]: … --> yol:satır:sütun`).
     Diagnosed(String),
 }
 
 impl Run {
     fn describe(&self) -> String {
         match self {
-            Run::Exited { code, stdout } => format!("çıkış kodu {code}, stdout {:?}", String::from_utf8_lossy(stdout)),
-            Run::Diagnosed(text) => format!("teşhis {:?}", text.trim_end()),
+            Run::Exited { code, stdout } => format!("exit code {code}, stdout {:?}", String::from_utf8_lossy(stdout)),
+            Run::Diagnosed(text) => format!("diagnostic {:?}", text.trim_end()),
         }
     }
 
@@ -146,10 +161,10 @@ impl Run {
     fn check(&self, want_exit: i32, want_stdout: Option<&[u8]>) -> Option<String> {
         match self {
             Run::Diagnosed(text) => Some(text.trim_end().to_string()),
-            Run::Exited { code, .. } if *code != want_exit => Some(format!("çıkış kodu {code}, beklenen {want_exit}")),
+            Run::Exited { code, .. } if *code != want_exit => Some(format!("exit code {code}, expected {want_exit}")),
             Run::Exited { stdout, .. } => match want_stdout {
                 Some(want) if stdout != want => Some(format!(
-                    "stdout {:?}, beklenen {:?}",
+                    "stdout {:?}, expected {:?}",
                     String::from_utf8_lossy(stdout),
                     String::from_utf8_lossy(want)
                 )),
@@ -159,13 +174,13 @@ impl Run {
     }
 }
 
-/// İki hedefin farkı, yalnız farklı olan alanlarla (`çıkış kodu 2 / 0`).
+/// İki hedefin farkı, yalnız farklı olan alanlarla (`exit code 2 / 0`).
 fn difference(machine: &Run, vm: &Run) -> String {
     match (machine, vm) {
         (Run::Exited { code: a, stdout: sa }, Run::Exited { code: b, stdout: sb }) => {
             let mut parts = Vec::new();
             if a != b {
-                parts.push(format!("çıkış kodu {a} / {b}"));
+                parts.push(format!("exit code {a} / {b}"));
             }
             if sa != sb {
                 parts.push(format!("stdout {:?} / {:?}", String::from_utf8_lossy(sa), String::from_utf8_lossy(sb)));
@@ -189,15 +204,15 @@ fn check_one(root: &Path, project: &str, file: &Path, cache: &Path, name: &str, 
         Some(MACHINE) => vec![MACHINE],
         Some(VM) => vec![VM],
         Some(other) => {
-            return Ok(Outcome::Failed(format!("`hedef` başlığı için geçersiz değer: `{other}` ({MACHINE} ya da {VM})")))
+            return Ok(Outcome::Failed(format!("invalid value for the `target` header: `{other}` ({MACHINE} or {VM})")))
         }
     };
     let fe = front_end_full(root, project, Some(file), &Overrides::default())?;
     let Some(exit_text) = expect.exit else {
-        return Ok(Outcome::Failed("`// beklenen-cikis: N` başlığı yok".to_string()));
+        return Ok(Outcome::Failed("missing `// expected-exit: N` header".to_string()));
     };
     let Ok(want_exit) = exit_text.parse::<i32>() else {
-        return Ok(Outcome::Failed(format!("`beklenen-cikis` sayı olmalı: `{exit_text}`")));
+        return Ok(Outcome::Failed(format!("`expected-exit` must be a number: `{exit_text}`")));
     };
     // İki hedef aynı argv'yi görür: `argv(0)` makine kodunun yazıldığı yol.
     let bin = cache.join(name);
@@ -225,11 +240,11 @@ fn check_one(root: &Path, project: &str, file: &Path, cache: &Path, name: &str, 
     }
     let mut problems: Vec<String> = runs
         .iter()
-        .filter_map(|(t, r)| r.check(want_exit, expect.stdout.as_deref()).map(|why| format!("başarısız ({t}): {why}")))
+        .filter_map(|(t, r)| r.check(want_exit, expect.stdout.as_deref()).map(|why| format!("failed ({t}): {why}")))
         .collect();
     if let [(_, machine), (_, vm)] = runs.as_slice() {
         if machine != vm {
-            problems.push(format!("makine kodu ile vm farklı: {}", difference(machine, vm)));
+            problems.push(format!("machine code and vm differ: {}", difference(machine, vm)));
         }
     }
     if problems.is_empty() {
@@ -267,7 +282,7 @@ pub fn test(source: &Path) -> i32 {
                 println!("ok   {name} ({})", targets.join(", "));
                 passed += 1;
             }
-            Ok(Outcome::Failed(why)) => println!("HATA {name}: {why}"),
+            Ok(Outcome::Failed(why)) => println!("FAIL {name}: {why}"),
             Err((path, d)) => {
                 let rel = path.strip_prefix(&project.root).unwrap_or(&path);
                 eprint!("{}", d.render(&source.join(rel).display().to_string()));
@@ -275,6 +290,6 @@ pub fn test(source: &Path) -> i32 {
             }
         }
     }
-    println!("{passed}/{total} geçti");
+    println!("{passed}/{total} passed");
     if passed == total { 0 } else { 1 }
 }
