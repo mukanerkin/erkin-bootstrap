@@ -1,28 +1,28 @@
-//! Meta-VM: çekirdek IR'ı yorumlar.
+//! Meta-VM: interprets the core IR.
 //!
-//! Aritmetik, kaydırma, bölme ve bellek genişliği anlamları x86-64 kod
-//! üreticisiyle aynıdır (işaretsiz; kaydırma 64'e göre maskelenir; `Sdiv`/`Srem`
-//! sıfıra doğru keser; `Load` sıfırla genişletir). Fark: x86'da donanım istisnası
-//! olan durumlar (sıfıra bölme, `MIN / -1`) burada E0045 teşhisi olur.
+//! The semantics of arithmetic, shifts, division and memory widths are the same as
+//! the x86-64 code generator's (unsigned; shifts are masked by 64; `Sdiv`/`Srem`
+//! truncate toward zero; `Load` zero-extends). The difference: cases that are a
+//! hardware exception on x86 (division by zero, `MIN / -1`) become an E0045 diagnostic here.
 //!
-//! Bellek tek bir doğrusal bayt dizisidir: `[koruma | dizeler | static'ler |
-//! çağrı çerçeveleri]`. Yereller ve parametreler bellekte durur, bu yüzden
-//! `AddrLocal`/`AddrParam` çalışır. Çerçeve düzeni kod üreticiyle aynıdır:
+//! Memory is a single linear byte array: `[guard | strings | statics |
+//! call frames]`. Locals and parameters live in memory, which is why
+//! `AddrLocal`/`AddrParam` work. The frame layout is the same as the code generator's:
 //! yerel `j` → `fp - 8(j+1)`, parametre `i` → `fp + 16 + 8(n-1-i)`.
 
 use erkin_core::ir::{BinOp, FuncId, Function, Inst, MetaFn, Module, Width};
 use erkin_syntax::diag::{self, Diagnostic};
 
-/// Tek bir kanca çağrısı başına izin verilen IR komutu sayısı.
+/// The number of IR instructions allowed per single hook call.
 pub const STEP_LIMIT: u64 = 10_000_000;
-/// `program` kancası bütün programı dolaştığı için çağrı başına daha geniş sınır (tasarım §5).
+/// A wider per-call limit for the `program` hook, since it walks the whole program (design §5).
 pub const PROGRAM_STEP_LIMIT: u64 = 200_000_000;
-/// İç içe çağrı derinliği sınırı; sonsuz özyineleme Rust yığınını değil, bunu aşar.
+/// Nested call depth limit; infinite recursion hits this, not the Rust stack.
 const DEPTH_LIMIT: usize = 100_000;
-/// Bu adresin altı geçersizdir (0 = boş tutamaç / boş gösterici).
+/// Addresses below this are invalid (0 = null handle / null pointer).
 pub(crate) const GUARD: u64 = 16;
 
-/// Kontratın doğrusal belleği.
+/// The contract's linear memory.
 pub struct Memory {
     contract: String,
     data: Vec<u8>,
@@ -38,7 +38,7 @@ pub(crate) fn width_bytes(w: Width) -> u64 {
 }
 
 impl Memory {
-    /// `[addr, addr+len)` aralığını doğrular, başlangıç ofsetini verir.
+    /// Checks the range `[addr, addr+len)` and returns its start offset.
     fn check(&self, addr: u64, len: u64) -> Result<usize, Diagnostic> {
         match addr.checked_add(len) {
             Some(end) if addr >= GUARD && end <= self.data.len() as u64 => Ok(addr as usize),
@@ -61,14 +61,14 @@ impl Memory {
         Ok(())
     }
 
-    /// `bytes`'ı `addr`'den başlayarak yazar (aralık önce bütünüyle doğrulanır).
+    /// Writes `bytes` starting at `addr` (the whole range is checked first).
     pub fn write_bytes(&mut self, addr: u64, bytes: &[u8]) -> Result<(), Diagnostic> {
         let at = self.check(addr, bytes.len() as u64)?;
         self.data[at..at + bytes.len()].copy_from_slice(bytes);
         Ok(())
     }
 
-    /// `addr`'deki NUL ile biten baytları (NUL hariç) okur.
+    /// Reads the NUL-terminated bytes at `addr` (without the NUL).
     pub fn read_cstr(&self, addr: u64) -> Result<Vec<u8>, Diagnostic> {
         let at = self.check(addr, 1)?;
         match self.data[at..].iter().position(|&b| b == 0) {
@@ -78,7 +78,7 @@ impl Memory {
     }
 }
 
-/// `meta.*` çağrılarını karşılayan taraf (genişletici).
+/// The side that serves `meta.*` calls (the expander).
 pub trait MetaHost {
     fn call(&mut self, f: MetaFn, args: &[u64], mem: &mut Memory) -> Result<u64, Diagnostic>;
 }
@@ -87,19 +87,19 @@ struct Frame {
     func: FuncId,
     pc: usize,
     fp: u64,
-    /// Çerçeve açılmadan önceki bellek boyu; dönüşte buraya kısaltılır.
+    /// The memory size before the frame was opened; truncated back to it on return.
     mem_base: usize,
 }
 
 pub struct Vm {
     contract: String,
     module: Module,
-    /// İşlev başına etiket → `body` indeksi.
+    /// Per function: label → `body` index.
     labels: Vec<Vec<Option<usize>>>,
     str_addrs: Vec<u64>,
     static_addrs: Vec<u64>,
     mem: Memory,
-    /// Dizeler ve static'lerden sonraki, çağrılar arasında sabit bellek boyu.
+    /// The memory size after strings and statics, constant between calls.
     base_len: usize,
 }
 
@@ -113,16 +113,16 @@ fn forbidden(i: &Inst) -> Option<&'static str> {
     }
 }
 
-/// İkili işlemin donanım istisnası olan durumları; her kip kendi teşhisine çevirir.
+/// The cases of a binary operation that are a hardware exception; each mode turns them into its own diagnostic.
 pub(crate) enum ArithError {
-    /// Sıfıra bölme ya da kalan.
+    /// Division or remainder by zero.
     DivZero,
-    /// `i64::MIN / -1` (ya da kalanı): x86 `idiv` #DE verir.
+    /// `i64::MIN / -1` (or its remainder): x86 `idiv` raises #DE.
     SignedOverflow,
 }
 
-/// İkili işlemin anlamı: kontrat kipi ve program kipi (B0) bu tek tanımı paylaşır,
-/// böylece ikisi de x86-64 kod üreticisiyle aynı sonucu verir.
+/// The meaning of a binary operation: contract mode and program mode (B0) share this single
+/// definition, so both give the same result as the x86-64 code generator.
 pub(crate) fn arith(op: BinOp, a: u64, b: u64) -> Result<u64, ArithError> {
     let (sa, sb) = (a as i64, b as i64);
     Ok(match op {
@@ -132,7 +132,7 @@ pub(crate) fn arith(op: BinOp, a: u64, b: u64) -> Result<u64, ArithError> {
         BinOp::And => a & b,
         BinOp::Or => a | b,
         BinOp::Xor => a ^ b,
-        // `wrapping_shl/shr` sayıyı 64'e göre maskeler, tıpkı `shl rax, cl` gibi.
+        // `wrapping_shl/shr` masks the count by 64, just like `shl rax, cl`.
         BinOp::Shl => a.wrapping_shl(b as u32),
         BinOp::Shr => a.wrapping_shr(b as u32),
         BinOp::Sar => sa.wrapping_shr(b as u32) as u64,
@@ -147,7 +147,7 @@ pub(crate) fn arith(op: BinOp, a: u64, b: u64) -> Result<u64, ArithError> {
         BinOp::Udiv | BinOp::Urem | BinOp::Sdiv | BinOp::Srem if b == 0 => return Err(ArithError::DivZero),
         BinOp::Udiv => a / b,
         BinOp::Urem => a % b,
-        // x86 `idiv` MIN / -1'de #DE verir; VM çökmek yerine teşhis üretir.
+        // x86 `idiv` raises #DE on MIN / -1; the VM produces a diagnostic instead of crashing.
         BinOp::Sdiv | BinOp::Srem if sa == i64::MIN && sb == -1 => return Err(ArithError::SignedOverflow),
         BinOp::Sdiv => (sa / sb) as u64,
         BinOp::Srem => (sa % sb) as u64,
@@ -170,7 +170,7 @@ fn align8(n: usize) -> usize {
 }
 
 impl Vm {
-    /// Modülü tarar (`syscall`/`raw`/`argc`/`argv` → E0041) ve belleği kurar.
+    /// Scans the module (`syscall`/`raw`/`argc`/`argv` → E0041) and sets up memory.
     pub fn load(module: Module, contract: &str) -> Result<Vm, Diagnostic> {
         for f in &module.functions {
             for i in &f.body {
@@ -192,9 +192,9 @@ impl Vm {
             let at = data.len();
             static_addrs.push(at as u64);
             data.resize(at + align8(st.size as usize), 0);
-            // İlk değerli static: baytlar başa kopyalanır, kalanı sıfır kalır.
+            // A static with an initial value: the bytes are copied to its start, the rest stays zero.
             if let Some(init) = &st.init {
-                assert!(init.len() as u64 <= st.size, "ilk değer static boyunu aşıyor (lower bunu önceden yakalamalı)");
+                assert!(init.len() as u64 <= st.size, "the initial value exceeds the static's size (lower must catch this earlier)");
                 data[at..at + init.len()].copy_from_slice(init);
             }
         }
@@ -225,13 +225,13 @@ impl Vm {
         })
     }
 
-    /// `func`'u `args` ile çağırır (M1 çağrı biçimi: ilk argüman = parametre 0).
-    /// Adım sayacı her çağrıda sıfırlanır; sınır `STEP_LIMIT`'tir.
+    /// Calls `func` with `args` (M1 calling convention: first argument = parameter 0).
+    /// The step counter is reset on every call; the limit is `STEP_LIMIT`.
     pub fn call(&mut self, func: FuncId, args: &[u64], host: &mut dyn MetaHost) -> Result<u64, Diagnostic> {
         self.call_limited(func, args, host, STEP_LIMIT)
     }
 
-    /// `call` ile aynı, ama adım sınırı `limit`; aşılırsa E0042.
+    /// Same as `call`, but the step limit is `limit`; exceeding it gives E0042.
     pub fn call_limited(&mut self, func: FuncId, args: &[u64], host: &mut dyn MetaHost, limit: u64) -> Result<u64, Diagnostic> {
         let Vm { contract, module, labels, str_addrs, static_addrs, mem, base_len } = self;
         let contract: &str = contract;
@@ -240,7 +240,7 @@ impl Vm {
         let mut frames: Vec<Frame> = Vec::new();
         let funcs: &[Function] = &module.functions;
 
-        // Çerçeve açar: yerel + 16 bayt (kaydedilmiş rbp/dönüş yeri) + parametreler.
+        // Opens a frame: locals + 16 bytes (saved rbp/return address) + parameters.
         let enter = |mem: &mut Memory, frames: &mut Vec<Frame>, f: FuncId, args: &[u64]| -> Result<(), Diagnostic> {
             let Some(def) = funcs.get(f) else {
                 return Err(diag::meta_unknown_function(contract, f));
@@ -266,9 +266,9 @@ impl Vm {
         enter(mem, &mut frames, func, args)?;
         let mut steps: u64 = 0;
         loop {
-            let fr = frames.last_mut().expect("çerçeve yığını boş olamaz");
+            let fr = frames.last_mut().expect("the frame stack cannot be empty");
             let def = &funcs[fr.func];
-            // Gövde Return ile bitmediyse kod üreticideki güvenlik ağı: 0 döndür.
+            // If the body did not end with Return, the code generator's safety net: return 0.
             let inst = match def.body.get(fr.pc) {
                 Some(i) => i,
                 None => &Inst::Return,
@@ -311,7 +311,7 @@ impl Vm {
                 }
                 Inst::Return => {
                     let v = if implicit { 0 } else { pop(&mut stack, contract)? };
-                    let fr = frames.pop().expect("çerçeve var");
+                    let fr = frames.pop().expect("a frame exists");
                     mem.data.truncate(fr.mem_base);
                     if frames.is_empty() {
                         return Ok(v);
@@ -347,8 +347,8 @@ impl Vm {
                         _ => true,
                     };
                     if take {
-                        match labels[frames.last().expect("çerçeve var").func].get(*l as usize).copied().flatten() {
-                            Some(idx) => frames.last_mut().expect("çerçeve var").pc = idx,
+                        match labels[frames.last().expect("a frame exists").func].get(*l as usize).copied().flatten() {
+                            Some(idx) => frames.last_mut().expect("a frame exists").pc = idx,
                             None => {
                                 return Err(diag::meta_unknown_ir_label(contract, *l as u64))
                             }
@@ -367,7 +367,7 @@ impl Vm {
                     stack.push(host.call(*func, &vals, mem)?);
                 }
                 Inst::Syscall { .. } | Inst::Raw(_) | Inst::Argc | Inst::Argv => {
-                    unreachable!("`Vm::load` bu komutları reddeder")
+                    unreachable!("`Vm::load` rejects these instructions")
                 }
             }
         }
@@ -379,7 +379,7 @@ mod tests {
     use super::*;
     use erkin_core::ir::{BinOp, Function, Inst, Static, Width};
 
-    /// Çağrıları kaydeden sahte host; her çağrıya `ret` döner.
+    /// A fake host that records calls; returns `ret` for every call.
     #[derive(Default)]
     struct FakeHost {
         calls: Vec<(MetaFn, Vec<u64>)>,
@@ -401,7 +401,7 @@ mod tests {
         Function { name: name.into(), params, locals, labels, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }
     }
 
-    fn modul(functions: Vec<Function>, strings: Vec<&[u8]>, statics: Vec<u64>) -> Module {
+    fn module_of(functions: Vec<Function>, strings: Vec<&[u8]>, statics: Vec<u64>) -> Module {
         Module {
             functions,
             strings: strings.into_iter().map(|s| s.to_vec()).collect(),
@@ -411,47 +411,47 @@ mod tests {
         }
     }
 
-    fn kos(m: Module, f: FuncId, args: &[u64]) -> Result<u64, Diagnostic> {
-        let mut vm = Vm::load(m, "deneme")?;
+    fn run(m: Module, f: FuncId, args: &[u64]) -> Result<u64, Diagnostic> {
+        let mut vm = Vm::load(m, "probe")?;
         vm.call(f, args, &mut FakeHost::default())
     }
 
-    fn tek(body: Vec<Inst>, params: u32, locals: u32, labels: u32, args: &[u64]) -> Result<u64, Diagnostic> {
-        kos(modul(vec![func("f", params, locals, labels, body)], vec![], vec![]), 0, args)
+    fn run_single(body: Vec<Inst>, params: u32, locals: u32, labels: u32, args: &[u64]) -> Result<u64, Diagnostic> {
+        run(module_of(vec![func("f", params, locals, labels, body)], vec![], vec![]), 0, args)
     }
 
     fn bin(a: u64, b: u64, op: BinOp) -> u64 {
-        tek(vec![Inst::PushInt(a), Inst::PushInt(b), Inst::Bin(op), Inst::Return], 0, 0, 0, &[]).unwrap()
+        run_single(vec![Inst::PushInt(a), Inst::PushInt(b), Inst::Bin(op), Inst::Return], 0, 0, 0, &[]).unwrap()
     }
 
     #[test]
-    fn toplama_dondurur() {
-        assert_eq!(bin(2, 3, BinOp::Add), 5, "2+3 beş olmalı");
+    fn add_returns() {
+        assert_eq!(bin(2, 3, BinOp::Add), 5, "2+3 must be five");
     }
 
     #[test]
-    fn parametre_ve_yerel() {
+    fn param_and_local() {
         let body = vec![
             Inst::LoadParam(0), Inst::LoadParam(1), Inst::Bin(BinOp::Sub), Inst::StoreLocal(0),
             Inst::LoadLocal(0), Inst::Return,
         ];
-        assert_eq!(tek(body, 2, 1, 0, &[10, 3]).unwrap(), 7, "f(10,3) yedi olmalı");
+        assert_eq!(run_single(body, 2, 1, 0, &[10, 3]).unwrap(), 7, "f(10,3) must be seven");
     }
 
     #[test]
-    fn isaretsiz_ve_isaretli() {
-        assert_eq!(bin(u64::MAX, 1, BinOp::Ult), 0, "işaretsiz: MAX < 1 yanlış");
-        assert_eq!(bin(u64::MAX, 1, BinOp::Slt), 1, "işaretli: -1 < 1 doğru");
-        assert_eq!(bin(1, 64, BinOp::Shl), 1, "kaydırma 64'e göre maskelenir");
-        assert_eq!(bin(1, 65, BinOp::Shl), 2, "kaydırma 65 → 1");
-        assert_eq!(bin(u64::MAX, 60, BinOp::Shr), 0xF, "mantıksal sağa kaydırma");
-        assert_eq!(bin(u64::MAX, 60, BinOp::Sar), u64::MAX, "aritmetik sağa kaydırma");
-        assert_eq!(bin((-17i64) as u64, 5, BinOp::Sdiv), (-3i64) as u64, "Sdiv sıfıra doğru keser");
-        assert_eq!(bin((-17i64) as u64, 5, BinOp::Srem), (-2i64) as u64, "Srem işareti bölünenden alır");
-        assert_eq!(bin(u64::MAX, 2, BinOp::Udiv), u64::MAX / 2, "Udiv işaretsiz");
-        assert_eq!(bin(7, 3, BinOp::Mul), 21, "çarpma");
-        assert_eq!(bin(5, 5, BinOp::Eq), 1, "eşitlik");
-        assert_eq!(bin(5, 6, BinOp::Ne), 1, "eşitsizlik");
+    fn unsigned_and_signed() {
+        assert_eq!(bin(u64::MAX, 1, BinOp::Ult), 0, "unsigned: MAX < 1 is false");
+        assert_eq!(bin(u64::MAX, 1, BinOp::Slt), 1, "signed: -1 < 1 is true");
+        assert_eq!(bin(1, 64, BinOp::Shl), 1, "shifts are masked by 64");
+        assert_eq!(bin(1, 65, BinOp::Shl), 2, "shift 65 → 1");
+        assert_eq!(bin(u64::MAX, 60, BinOp::Shr), 0xF, "logical right shift");
+        assert_eq!(bin(u64::MAX, 60, BinOp::Sar), u64::MAX, "arithmetic right shift");
+        assert_eq!(bin((-17i64) as u64, 5, BinOp::Sdiv), (-3i64) as u64, "Sdiv truncates toward zero");
+        assert_eq!(bin((-17i64) as u64, 5, BinOp::Srem), (-2i64) as u64, "Srem takes the sign of the dividend");
+        assert_eq!(bin(u64::MAX, 2, BinOp::Udiv), u64::MAX / 2, "Udiv is unsigned");
+        assert_eq!(bin(7, 3, BinOp::Mul), 21, "multiplication");
+        assert_eq!(bin(5, 5, BinOp::Eq), 1, "equality");
+        assert_eq!(bin(5, 6, BinOp::Ne), 1, "inequality");
         assert_eq!(bin(5, 5, BinOp::Ule), 1, "Ule");
         assert_eq!(bin(5, 5, BinOp::Sle), 1, "Sle");
         assert_eq!(bin(6, 5, BinOp::Ugt), 1, "Ugt");
@@ -459,332 +459,332 @@ mod tests {
         assert_eq!(bin(0b1100, 0b1010, BinOp::And), 0b1000, "and");
         assert_eq!(bin(0b1100, 0b1010, BinOp::Or), 0b1110, "or");
         assert_eq!(bin(0b1100, 0b1010, BinOp::Xor), 0b0110, "xor");
-        assert_eq!(tek(vec![Inst::PushInt(5), Inst::Neg, Inst::Return], 0, 0, 0, &[]).unwrap(), (-5i64) as u64, "neg");
-        assert_eq!(tek(vec![Inst::PushInt(0), Inst::Not, Inst::Return], 0, 0, 0, &[]).unwrap(), u64::MAX, "not");
+        assert_eq!(run_single(vec![Inst::PushInt(5), Inst::Neg, Inst::Return], 0, 0, 0, &[]).unwrap(), (-5i64) as u64, "neg");
+        assert_eq!(run_single(vec![Inst::PushInt(0), Inst::Not, Inst::Return], 0, 0, 0, &[]).unwrap(), u64::MAX, "not");
     }
 
     #[test]
-    fn ozyineleme() {
-        // fakt(n) = n <= 1 ? 1 : n * fakt(n-1)
-        let fakt = func("fakt", 1, 0, 1, vec![
+    fn recursion() {
+        // fact(n) = n <= 1 ? 1 : n * fact(n-1)
+        let fact = func("fact", 1, 0, 1, vec![
             Inst::LoadParam(0), Inst::PushInt(1), Inst::Bin(BinOp::Ugt), Inst::JumpIfZero(0),
             Inst::LoadParam(0),
             Inst::LoadParam(0), Inst::PushInt(1), Inst::Bin(BinOp::Sub), Inst::Call { func: 0, args: 1 },
             Inst::Bin(BinOp::Mul), Inst::Return,
             Inst::Label(0), Inst::PushInt(1), Inst::Return,
         ]);
-        assert_eq!(kos(modul(vec![fakt], vec![], vec![]), 0, &[5]).unwrap(), 120, "5! yüz yirmi");
+        assert_eq!(run(module_of(vec![fact], vec![], vec![]), 0, &[5]).unwrap(), 120, "5! is one hundred twenty");
     }
 
     #[test]
-    fn dongu_etiket() {
+    fn loop_label() {
         let body = vec![
             Inst::PushInt(0), Inst::StoreLocal(0),
             Inst::Label(0), Inst::LoadLocal(0), Inst::PushInt(10), Inst::Bin(BinOp::Ult), Inst::JumpIfZero(1),
             Inst::LoadLocal(0), Inst::PushInt(1), Inst::Bin(BinOp::Add), Inst::StoreLocal(0), Inst::Jump(0),
             Inst::Label(1), Inst::LoadLocal(0), Inst::Return,
         ];
-        assert_eq!(tek(body, 0, 1, 2, &[]).unwrap(), 10, "sayaç ona çıkmalı");
+        assert_eq!(run_single(body, 0, 1, 2, &[]).unwrap(), 10, "the counter must reach ten");
     }
 
     #[test]
-    fn static_ve_adres() {
-        // M2 senaryosu: 64 bit yaz, sonra düşük baytı 0xFF ile ez; 8 bit okuma sıfırla genişler.
+    fn static_and_address() {
+        // M2 scenario: write 64 bits, then overwrite the low byte with 0xFF; an 8-bit read zero-extends.
         let body = vec![
             Inst::AddrStatic(0), Inst::PushInt(300), Inst::Store(Width::W64),
             Inst::AddrStatic(0), Inst::PushInt(0xFF), Inst::Store(Width::W8),
             Inst::AddrStatic(0), Inst::Load(Width::W8), Inst::Return,
         ];
-        let m = modul(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
-        assert_eq!(kos(m, 0, &[]).unwrap(), 255, "W8 yükleme sıfırla genişlemeli");
+        let m = module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
+        assert_eq!(run(m, 0, &[]).unwrap(), 255, "a W8 load must zero-extend");
         let body = vec![
             Inst::AddrStatic(0), Inst::PushInt(300), Inst::Store(Width::W64),
             Inst::AddrStatic(0), Inst::PushInt(0xFF), Inst::Store(Width::W8),
             Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::Return,
         ];
-        let m = modul(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
-        assert_eq!(kos(m, 0, &[]).unwrap(), 300 & !0xFF | 0xFF, "W8 yazma yalnız düşük baytı değiştirmeli");
+        let m = module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
+        assert_eq!(run(m, 0, &[]).unwrap(), 300 & !0xFF | 0xFF, "a W8 store must change only the low byte");
         let body = vec![
             Inst::AddrStatic(0), Inst::PushInt(u64::MAX), Inst::Store(Width::W64),
             Inst::AddrStatic(0), Inst::PushInt(0), Inst::Store(Width::W16),
             Inst::AddrStatic(0), Inst::Load(Width::W32), Inst::Return,
         ];
-        let m = modul(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
-        assert_eq!(kos(m, 0, &[]).unwrap(), 0xFFFF_0000, "W16 yazma + W32 okuma");
+        let m = module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![8]);
+        assert_eq!(run(m, 0, &[]).unwrap(), 0xFFFF_0000, "W16 yazma + W32 okuma");
     }
 
     #[test]
-    fn static_baslangicta_sifirli_ve_ayri() {
+    fn statics_start_zeroed_and_separate() {
         let body = vec![
             Inst::AddrStatic(0), Inst::PushInt(3), Inst::Store(Width::W64),
             Inst::AddrStatic(1), Inst::PushInt(4), Inst::Store(Width::W64),
             Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::AddrStatic(1), Inst::Load(Width::W64),
             Inst::Bin(BinOp::Add), Inst::Return,
         ];
-        let m = modul(vec![func("f", 0, 0, 0, body)], vec![], vec![8, 16]);
-        assert_eq!(kos(m, 0, &[]).unwrap(), 7, "iki static birbirinin üstüne yazmamalı");
+        let m = module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![8, 16]);
+        assert_eq!(run(m, 0, &[]).unwrap(), 7, "two statics must not overwrite each other");
     }
 
     #[test]
-    fn ilk_deger_vm() {
+    fn initial_value_vm() {
         let body = vec![
             Inst::AddrStatic(1), Inst::PushInt(7), Inst::Bin(BinOp::Add), Inst::Load(Width::W8),
             Inst::AddrStatic(1), Inst::PushInt(9), Inst::Bin(BinOp::Add), Inst::Load(Width::W8),
             Inst::Bin(BinOp::Add),
             Inst::AddrStatic(0), Inst::Load(Width::W64), Inst::Bin(BinOp::Add), Inst::Return,
         ];
-        let mut m = modul(vec![func("f", 0, 0, 0, body)], vec![b"x"], vec![8]);
+        let mut m = module_of(vec![func("f", 0, 0, 0, body)], vec![b"x"], vec![8]);
         m.statics.push(Static { name: "t".into(), size: 16, init: Some((1..=8).collect()) });
         // t[7] = 8, t[9] = 0 (eksik bayt), s0 = 0 → 8.
-        assert_eq!(kos(m, 0, &[]).unwrap(), 8, "VM ilk değerleri belleğe kopyalamalı, kalanı sıfır");
+        assert_eq!(run(m, 0, &[]).unwrap(), 8, "the VM must copy initial values into memory, the rest zero");
     }
 
     #[test]
-    fn yerel_adresi_calisir() {
+    fn local_address_works() {
         let body = vec![
             Inst::AddrLocal(0), Inst::PushInt(41), Inst::Store(Width::W64),
             Inst::AddrParam(0), Inst::AddrParam(0), Inst::Load(Width::W64), Inst::PushInt(1), Inst::Bin(BinOp::Add),
             Inst::Store(Width::W64),
             Inst::AddrLocal(0), Inst::Load(Width::W64), Inst::LoadParam(0), Inst::Bin(BinOp::Add), Inst::Return,
         ];
-        assert_eq!(tek(body, 1, 1, 0, &[1]).unwrap(), 43, "AddrLocal ve AddrParam bellekte çalışmalı");
+        assert_eq!(run_single(body, 1, 1, 0, &[1]).unwrap(), 43, "AddrLocal and AddrParam must work in memory");
     }
 
     #[test]
-    fn dize_hosta_okunur() {
+    fn string_is_read_by_host() {
         let body = vec![Inst::PushInt(7), Inst::PushStr(0), Inst::Meta { func: MetaFn::ExpectWord, args: 2 }, Inst::Return];
-        let m = modul(vec![func("f", 0, 0, 0, body)], vec![b"in"], vec![]);
-        let mut vm = Vm::load(m, "deneme").unwrap();
+        let m = module_of(vec![func("f", 0, 0, 0, body)], vec![b"in"], vec![]);
+        let mut vm = Vm::load(m, "probe").unwrap();
         let mut host = FakeHost { read_arg: Some(1), ret: 99, ..Default::default() };
-        assert_eq!(vm.call(0, &[], &mut host).unwrap(), 99, "Meta sonucu yığına konmalı");
+        assert_eq!(vm.call(0, &[], &mut host).unwrap(), 99, "the Meta result must be pushed on the stack");
         assert_eq!(host.strs, vec![b"in".to_vec()], "host dizeyi bellekten okuyabilmeli");
     }
 
     #[test]
-    fn meta_arguman_sirasi() {
+    fn meta_argument_order() {
         let body = vec![
             Inst::PushInt(1), Inst::PushInt(2), Inst::PushInt(3),
             Inst::Meta { func: MetaFn::Binary, args: 3 }, Inst::Return,
         ];
-        let m = modul(vec![func("f", 0, 0, 0, body)], vec![], vec![]);
-        let mut vm = Vm::load(m, "deneme").unwrap();
+        let m = module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![]);
+        let mut vm = Vm::load(m, "probe").unwrap();
         let mut host = FakeHost::default();
         vm.call(0, &[], &mut host).unwrap();
-        assert_eq!(host.calls, vec![(MetaFn::Binary, vec![1, 2, 3])], "ilk argüman en derinde olmalı");
+        assert_eq!(host.calls, vec![(MetaFn::Binary, vec![1, 2, 3])], "the first argument must be deepest");
     }
 
     #[test]
-    fn vm_mantiksal() {
+    fn vm_logical() {
         use erkin_core::lower::lower_contract;
         use erkin_syntax::parser::{parse_contract, NoForms};
-        // `yan` tampondaki sayacı artırır: kısa devre onu çağırmamalı.
+        // `side` increments the counter in the buffer: short-circuiting must not call it.
         let src = "contract t {
     program(p) { return p }
-    fn yan(s) {
+    fn side(s) {
         store64(s, load64(s) + 1)
         return 1
     }
-    fn topla(x, y, z) { return x + y * 10 + z * 100 }
-    fn dene() {
+    fn sum(x, y, z) { return x + y * 10 + z * 100 }
+    fn probe() {
         let t[8]
-        let a = 0 && yan(t)
-        let b = 1 || yan(t)
-        let c = 1 && yan(t)
-        let d = 0 || yan(t)
-        let e = topla(1, 2 > 1 && 3 > 2, 3)
+        let a = 0 && side(t)
+        let b = 1 || side(t)
+        let c = 1 && side(t)
+        let d = 0 || side(t)
+        let e = sum(1, 2 > 1 && 3 > 2, 3)
         let g = (0 || 1) && 1
         let h = 2 && 0 || 7
         return a + b * 2 + c * 4 + d * 8 + g * 16 + h * 32 + load64(t) * 100 + e * 1000
     }
 }";
         let ir = lower_contract(&parse_contract(src, &NoForms).unwrap(), None).unwrap();
-        let id = ir.module.functions.iter().position(|f| f.name == "dene").expect("dene modülde olmalı");
+        let id = ir.module.functions.iter().position(|f| f.name == "probe").expect("probe must be in the module");
         let mut vm = Vm::load(ir.module, "t").unwrap();
         let r = vm.call(id, &[], &mut FakeHost::default()).unwrap();
-        // a=0, b=c=d=g=h=1 (2+4+8+16+32=62); yan yalnız c ve d'de çağrılır (2 → 200);
-        // topla(1, 1, 3) = 311 → 311000.
-        assert_eq!(r, 311_262, "kısa devre ve argüman içi mantıksal değerler");
+        // a=0, b=c=d=g=h=1 (2+4+8+16+32=62); side is called only for c and d (2 → 200);
+        // sum(1, 1, 3) = 311 → 311000.
+        assert_eq!(r, 311_262, "short-circuiting and logical values inside arguments");
     }
 
     #[test]
-    fn syscall_yuklemede_reddedilir() {
-        let gov: Vec<(Inst, &str)> = vec![
+    fn syscall_rejected_at_load() {
+        let cases: Vec<(Inst, &str)> = vec![
             (Inst::Syscall { args: 0 }, "syscall"),
             (Inst::Raw(vec![0x90]), "raw"),
             (Inst::Argc, "argc"),
             (Inst::Argv, "argv"),
         ];
-        for (inst, ad) in gov {
-            let m = modul(vec![func("yardim", 0, 0, 0, vec![Inst::PushInt(0), inst, Inst::Return])], vec![], vec![]);
+        for (inst, op) in cases {
+            let m = module_of(vec![func("helper", 0, 0, 0, vec![Inst::PushInt(0), inst, Inst::Return])], vec![], vec![]);
             let e = match Vm::load(m, "while") {
                 Err(e) => e,
-                Ok(_) => panic!("`{ad}` yüklemede reddedilmeliydi"),
+                Ok(_) => panic!("`{op}` should have been rejected at load"),
             };
-            assert_eq!(e.code, "E0041", "`{ad}` için E0041 beklenirdi");
-            assert!(e.message.contains("while") && e.message.contains("yardim") && e.message.contains(ad),
-                "teşhis kontrat, işlev ve işlem adını taşımalı: {}", e.message);
+            assert_eq!(e.code, "E0041", "E0041 expected for `{op}`");
+            assert!(e.message.contains("while") && e.message.contains("helper") && e.message.contains(op),
+                "the diagnostic must carry the contract, function and operation names: {}", e.message);
         }
     }
 
     #[test]
-    fn adim_siniri() {
+    fn step_limit() {
         let t = std::time::Instant::now();
-        let e = tek(vec![Inst::Label(0), Inst::Jump(0)], 0, 0, 1, &[]).unwrap_err();
-        assert_eq!(e.code, "E0042", "sonsuz döngü E0042 vermeli");
-        assert!(e.message.contains("deneme"), "teşhis kontrat adını taşımalı");
-        assert!(t.elapsed().as_secs() < 5, "adım sınırı 5 saniyeden kısa sürmeli: {:?}", t.elapsed());
+        let e = run_single(vec![Inst::Label(0), Inst::Jump(0)], 0, 0, 1, &[]).unwrap_err();
+        assert_eq!(e.code, "E0042", "an infinite loop must give E0042");
+        assert!(e.message.contains("probe"), "the diagnostic must carry the contract name");
+        assert!(t.elapsed().as_secs() < 5, "the step limit must take less than 5 seconds: {:?}", t.elapsed());
     }
 
     #[test]
-    fn call_limited_siniri() {
+    fn call_limited_limit() {
         let t = std::time::Instant::now();
-        let m = modul(vec![func("f", 0, 0, 1, vec![Inst::Label(0), Inst::Jump(0)])], vec![], vec![]);
-        let mut vm = Vm::load(m, "deneme").unwrap();
+        let m = module_of(vec![func("f", 0, 0, 1, vec![Inst::Label(0), Inst::Jump(0)])], vec![], vec![]);
+        let mut vm = Vm::load(m, "probe").unwrap();
         let e = vm.call_limited(0, &[], &mut FakeHost::default(), 1000).unwrap_err();
-        assert_eq!(e.code, "E0042", "limit aşılınca E0042 vermeli");
-        assert!(e.message.contains("1000") && !e.message.contains(&STEP_LIMIT.to_string()), "teşhis verilen limiti anmalı: {}", e.message);
-        assert!(t.elapsed().as_millis() < 500, "1000 adımlık sınır hızlı dolmalı: {:?}", t.elapsed());
-        // Sınır içinde kalan çağrı başarılı olur.
-        let m = modul(vec![func("f", 0, 0, 0, vec![Inst::PushInt(9), Inst::Return])], vec![], vec![]);
-        let mut vm = Vm::load(m, "deneme").unwrap();
-        assert_eq!(vm.call_limited(0, &[], &mut FakeHost::default(), 1000).unwrap(), 9, "kısa çağrı sonucu dönmeli");
-        assert!(PROGRAM_STEP_LIMIT > STEP_LIMIT, "program kancası sınırı daha geniş olmalı");
-        assert_eq!(PROGRAM_STEP_LIMIT, 200_000_000, "program kancası sınırı 200M olmalı");
+        assert_eq!(e.code, "E0042", "exceeding the limit must give E0042");
+        assert!(e.message.contains("1000") && !e.message.contains(&STEP_LIMIT.to_string()), "the diagnostic must mention the given limit: {}", e.message);
+        assert!(t.elapsed().as_millis() < 500, "a 1000-step limit must fill quickly: {:?}", t.elapsed());
+        // A call that stays within the limit succeeds.
+        let m = module_of(vec![func("f", 0, 0, 0, vec![Inst::PushInt(9), Inst::Return])], vec![], vec![]);
+        let mut vm = Vm::load(m, "probe").unwrap();
+        assert_eq!(vm.call_limited(0, &[], &mut FakeHost::default(), 1000).unwrap(), 9, "a short call must return its result");
+        assert!(PROGRAM_STEP_LIMIT > STEP_LIMIT, "the program hook limit must be wider");
+        assert_eq!(PROGRAM_STEP_LIMIT, 200_000_000, "the program hook limit must be 200M");
     }
 
     #[test]
-    fn call_varsayilan_sinir() {
-        let e = tek(vec![Inst::Label(0), Inst::Jump(0)], 0, 0, 1, &[]).unwrap_err();
-        assert_eq!(e.code, "E0042", "call varsayılan sınırla E0042 vermeli");
-        assert!(e.message.contains(&STEP_LIMIT.to_string()), "call STEP_LIMIT'i kullanmalı: {}", e.message);
+    fn call_default_limit() {
+        let e = run_single(vec![Inst::Label(0), Inst::Jump(0)], 0, 0, 1, &[]).unwrap_err();
+        assert_eq!(e.code, "E0042", "call must give E0042 with the default limit");
+        assert!(e.message.contains(&STEP_LIMIT.to_string()), "call must use STEP_LIMIT: {}", e.message);
     }
 
     #[test]
-    fn sinirsiz_ozyineleme_e0042() {
+    fn unbounded_recursion_e0042() {
         let t = std::time::Instant::now();
         let f = func("f", 0, 0, 0, vec![Inst::Call { func: 0, args: 0 }, Inst::Return]);
-        let e = kos(modul(vec![f], vec![], vec![]), 0, &[]).unwrap_err();
-        assert_eq!(e.code, "E0042", "sonsuz özyineleme E0042 vermeli, Rust yığınını taşırmamalı");
-        assert!(t.elapsed().as_secs() < 5, "5 saniyeden kısa sürmeli: {:?}", t.elapsed());
+        let e = run(module_of(vec![f], vec![], vec![]), 0, &[]).unwrap_err();
+        assert_eq!(e.code, "E0042", "infinite recursion must give E0042, not overflow the Rust stack");
+        assert!(t.elapsed().as_secs() < 5, "must take less than 5 seconds: {:?}", t.elapsed());
     }
 
     #[test]
-    fn adim_sayaci_her_callda_sifirlanir() {
-        // ~6,6M adımlık iş iki kez art arda: toplam sınırı aşar ama tek tek aşmaz.
+    fn step_counter_resets_every_call() {
+        // ~6.6M steps of work twice in a row: together they exceed the limit, but neither does alone.
         let body = vec![
             Inst::PushInt(0), Inst::StoreLocal(0),
             Inst::Label(0), Inst::LoadLocal(0), Inst::PushInt(600_000), Inst::Bin(BinOp::Ult), Inst::JumpIfZero(1),
             Inst::LoadLocal(0), Inst::PushInt(1), Inst::Bin(BinOp::Add), Inst::StoreLocal(0), Inst::Jump(0),
             Inst::Label(1), Inst::LoadLocal(0), Inst::Return,
         ];
-        let mut vm = Vm::load(modul(vec![func("f", 0, 1, 2, body)], vec![], vec![]), "deneme").unwrap();
+        let mut vm = Vm::load(module_of(vec![func("f", 0, 1, 2, body)], vec![], vec![]), "probe").unwrap();
         let mut host = FakeHost::default();
-        assert_eq!(vm.call(0, &[], &mut host).unwrap(), 600_000, "ilk çağrı tamamlanmalı");
-        assert_eq!(vm.call(0, &[], &mut host).unwrap(), 600_000, "ikinci çağrıda sayaç sıfırlanmış olmalı");
+        assert_eq!(vm.call(0, &[], &mut host).unwrap(), 600_000, "the first call must complete");
+        assert_eq!(vm.call(0, &[], &mut host).unwrap(), 600_000, "the counter must have been reset for the second call");
     }
 
     #[test]
-    fn sifira_bolme_e0045() {
+    fn division_by_zero_e0045() {
         for op in [BinOp::Udiv, BinOp::Urem, BinOp::Sdiv, BinOp::Srem] {
-            let e = tek(vec![Inst::PushInt(1), Inst::PushInt(0), Inst::Bin(op), Inst::Return], 0, 0, 0, &[]).unwrap_err();
-            assert_eq!(e.code, "E0045", "{op:?} sıfıra bölme E0045 vermeli");
-            assert!(e.message.contains("deneme"), "teşhis kontrat adını taşımalı");
+            let e = run_single(vec![Inst::PushInt(1), Inst::PushInt(0), Inst::Bin(op), Inst::Return], 0, 0, 0, &[]).unwrap_err();
+            assert_eq!(e.code, "E0045", "{op:?} by zero must give E0045");
+            assert!(e.message.contains("probe"), "the diagnostic must carry the contract name");
         }
     }
 
     #[test]
-    fn tasan_isaretli_bolme_e0045() {
-        // x86'da idiv MIN/-1'de #DE verir; VM çökmemeli.
-        let e = tek(vec![Inst::PushInt(i64::MIN as u64), Inst::PushInt(u64::MAX), Inst::Bin(BinOp::Sdiv), Inst::Return], 0, 0, 0, &[]).unwrap_err();
+    fn overflowing_signed_division_e0045() {
+        // On x86 idiv raises #DE on MIN/-1; the VM must not crash.
+        let e = run_single(vec![Inst::PushInt(i64::MIN as u64), Inst::PushInt(u64::MAX), Inst::Bin(BinOp::Sdiv), Inst::Return], 0, 0, 0, &[]).unwrap_err();
         assert_eq!(e.code, "E0045", "MIN / -1 E0045 vermeli");
-        assert_eq!(e.message, diag::meta_signed_div_overflow("deneme").message, "metin kurucudan gelmeli");
+        assert_eq!(e.message, diag::meta_signed_div_overflow("probe").message, "the text must come from the constructor");
     }
 
     #[test]
-    fn gecersiz_adres_e0045() {
-        let e = tek(vec![Inst::PushInt(0), Inst::Load(Width::W64), Inst::Return], 0, 0, 0, &[]).unwrap_err();
-        assert_eq!(e.code, "E0045", "load64(0) E0045 vermeli");
-        assert!(e.message.contains("geçersiz bellek adresi"), "mesaj: {}", e.message);
-        let e = tek(vec![Inst::PushInt(1 << 40), Inst::PushInt(1), Inst::Store(Width::W8), Inst::PushInt(0), Inst::Return], 0, 0, 0, &[]).unwrap_err();
-        assert_eq!(e.code, "E0045", "sınır dışı yazma E0045 vermeli");
-        let e = tek(vec![Inst::PushInt(u64::MAX - 3), Inst::Load(Width::W64), Inst::Return], 0, 0, 0, &[]).unwrap_err();
-        assert_eq!(e.code, "E0045", "adres + genişlik taşması E0045 vermeli (panic yok)");
+    fn invalid_address_e0045() {
+        let e = run_single(vec![Inst::PushInt(0), Inst::Load(Width::W64), Inst::Return], 0, 0, 0, &[]).unwrap_err();
+        assert_eq!(e.code, "E0045", "load64(0) must give E0045");
+        assert!(e.message.contains("invalid contract memory address"), "message: {}", e.message);
+        let e = run_single(vec![Inst::PushInt(1 << 40), Inst::PushInt(1), Inst::Store(Width::W8), Inst::PushInt(0), Inst::Return], 0, 0, 0, &[]).unwrap_err();
+        assert_eq!(e.code, "E0045", "an out-of-bounds write must give E0045");
+        let e = run_single(vec![Inst::PushInt(u64::MAX - 3), Inst::Load(Width::W64), Inst::Return], 0, 0, 0, &[]).unwrap_err();
+        assert_eq!(e.code, "E0045", "address + width overflow must give E0045 (no panic)");
     }
 
     #[test]
-    fn cstr_sinir_disi_e0045() {
+    fn cstr_out_of_bounds_e0045() {
         let body = vec![Inst::PushInt(1 << 40), Inst::Meta { func: MetaFn::Name, args: 1 }, Inst::Return];
-        let mut vm = Vm::load(modul(vec![func("f", 0, 0, 0, body)], vec![], vec![]), "deneme").unwrap();
+        let mut vm = Vm::load(module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![]), "probe").unwrap();
         let mut host = FakeHost { read_arg: Some(0), ..Default::default() };
-        assert_eq!(vm.call(0, &[], &mut host).unwrap_err().code, "E0045", "geçersiz dize adresi E0045 vermeli");
+        assert_eq!(vm.call(0, &[], &mut host).unwrap_err().code, "E0045", "an invalid string address must give E0045");
     }
 
     #[test]
-    fn host_hatasi_yayilir() {
-        struct Hata;
-        impl MetaHost for Hata {
+    fn host_error_propagates() {
+        struct FailingHost;
+        impl MetaHost for FailingHost {
             fn call(&mut self, _: MetaFn, _: &[u64], _: &mut Memory) -> Result<u64, Diagnostic> {
-                Err(erkin_syntax::diag::contract_error("x", "olmaz", None))
+                Err(erkin_syntax::diag::contract_error("x", "never", None))
             }
         }
         let body = vec![Inst::Meta { func: MetaFn::Block, args: 0 }, Inst::Return];
-        let mut vm = Vm::load(modul(vec![func("f", 0, 0, 0, body)], vec![], vec![]), "x").unwrap();
-        assert_eq!(vm.call(0, &[], &mut Hata).unwrap_err().code, "E0045", "host teşhisi aynen dönmeli");
+        let mut vm = Vm::load(module_of(vec![func("f", 0, 0, 0, body)], vec![], vec![]), "x").unwrap();
+        assert_eq!(vm.call(0, &[], &mut FailingHost).unwrap_err().code, "E0045", "the host diagnostic must come back unchanged");
     }
 
-    /// Sayaç döngüsü: `K` tur, tur başına 10 adım; toplam `10 * K + 10` adım
-    /// (giriş 2, son sınama 5, çıkış 3). Sonuç `K`.
-    fn sayac_dongusu(k: u64) -> Module {
+    /// Counter loop: `K` rounds, 10 steps per round; `10 * K + 10` steps in total
+    /// (entry 2, last test 5, exit 3). The result is `K`.
+    fn counter_loop(k: u64) -> Module {
         let body = vec![
             Inst::PushInt(0), Inst::StoreLocal(0),
             Inst::Label(0), Inst::LoadLocal(0), Inst::PushInt(k), Inst::Bin(BinOp::Ult), Inst::JumpIfZero(1),
             Inst::LoadLocal(0), Inst::PushInt(1), Inst::Bin(BinOp::Add), Inst::StoreLocal(0), Inst::Jump(0),
             Inst::Label(1), Inst::LoadLocal(0), Inst::Return,
         ];
-        modul(vec![func("f", 0, 1, 2, body)], vec![], vec![])
+        module_of(vec![func("f", 0, 1, 2, body)], vec![], vec![])
     }
 
     #[test]
-    fn sayac_dongusu_adim_formulu() {
-        // Ölçüm testinin bastığı adım sayısı bu formüle dayanır; sınırla doğrulanır.
+    fn counter_loop_step_formula() {
+        // The step count the benchmark test prints relies on this formula; checked against the limit.
         let k = 3;
         let n = 10 * k + 10;
-        let mut vm = Vm::load(sayac_dongusu(k), "deneme").unwrap();
-        assert_eq!(vm.call_limited(0, &[], &mut FakeHost::default(), n).unwrap(), k, "tam {n} adımda bitmeli");
+        let mut vm = Vm::load(counter_loop(k), "probe").unwrap();
+        assert_eq!(vm.call_limited(0, &[], &mut FakeHost::default(), n).unwrap(), k, "must finish in exactly {n} steps");
         let e = vm.call_limited(0, &[], &mut FakeHost::default(), n - 1).unwrap_err();
-        assert_eq!(e.code, "E0042", "{} adım yetmemeli", n - 1);
+        assert_eq!(e.code, "E0042", "{} steps must not be enough", n - 1);
     }
 
-    /// Meta-VM adım hızı ölçümü (M4-2'deki büyük kontrat için taban çizgisi).
-    /// Koşturma: `cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture`
+    /// Meta-VM step speed benchmark (the baseline for the large contract in M4-2).
+    /// Run: `cargo test --release -p erkin_meta bench_step_speed -- --ignored --nocapture`
     #[test]
     #[ignore]
-    fn olcum_adim_hizi() {
+    fn bench_step_speed() {
         let k = 5_000_000;
         let n = 10 * k + 10;
-        let mut vm = Vm::load(sayac_dongusu(k), "olcum").unwrap();
+        let mut vm = Vm::load(counter_loop(k), "bench").unwrap();
         let t = std::time::Instant::now();
         let r = vm.call_limited(0, &[], &mut FakeHost::default(), n).unwrap();
-        let sn = t.elapsed().as_secs_f64();
-        assert_eq!(r, k, "döngü sonucu tur sayısı olmalı");
-        println!("meta-VM: {n} adım, {sn:.3} sn, {:.1} milyon adım/sn", n as f64 / sn / 1e6);
+        let secs = t.elapsed().as_secs_f64();
+        assert_eq!(r, k, "the loop result must be the round count");
+        println!("meta-VM: {n} steps, {secs:.3} s, {:.1} million steps/s", n as f64 / secs / 1e6);
     }
 
     #[test]
-    fn govde_return_olmadan_biterse_sifir() {
-        assert_eq!(tek(vec![Inst::PushInt(5), Inst::Drop], 0, 0, 0, &[]).unwrap(), 0, "güvenlik ağı 0 döndürmeli");
+    fn body_without_return_gives_zero() {
+        assert_eq!(run_single(vec![Inst::PushInt(5), Inst::Drop], 0, 0, 0, &[]).unwrap(), 0, "the safety net must return 0");
     }
 
     #[test]
-    fn metafn_ad_ve_arity() {
-        assert_eq!(MetaFn::from_name("if_not_goto"), Some(MetaFn::IfNotGoto), "if_not_goto tanınmalı");
-        assert_eq!(MetaFn::IfNotGoto.arity(), 2, "if_not_goto iki argüman alır");
-        assert_eq!(MetaFn::from_name("yok"), None, "bilinmeyen ad None olmalı");
-        assert_eq!(MetaFn::Binary.arity(), 3, "binary üç argüman alır");
-        assert_eq!(MetaFn::NewLabel.arity(), 0, "new_label argümansız");
+    fn metafn_name_and_arity() {
+        assert_eq!(MetaFn::from_name("if_not_goto"), Some(MetaFn::IfNotGoto), "if_not_goto must be recognised");
+        assert_eq!(MetaFn::IfNotGoto.arity(), 2, "if_not_goto takes two arguments");
+        assert_eq!(MetaFn::from_name("missing"), None, "an unknown name must be None");
+        assert_eq!(MetaFn::Binary.arity(), 3, "binary takes three arguments");
+        assert_eq!(MetaFn::NewLabel.arity(), 0, "new_label takes no arguments");
         for f in MetaFn::ALL {
-            assert_eq!(MetaFn::from_name(f.name()), Some(f), "{f:?} adıyla geri bulunmalı");
+            assert_eq!(MetaFn::from_name(f.name()), Some(f), "{f:?} must be found back by its name");
         }
-        assert_eq!(MetaFn::from_name("return"), Some(MetaFn::Return), "anahtar kelime adları da geçerli");
+        assert_eq!(MetaFn::from_name("return"), Some(MetaFn::Return), "keyword names are valid too");
     }
 }

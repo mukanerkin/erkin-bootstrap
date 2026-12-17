@@ -1,4 +1,4 @@
-//! Genişletici: `FormHost`'u kontratları meta-VM'de koşturarak uygular.
+//! Expander: implements `FormHost` by running contracts on the meta-VM.
 
 use crate::contract::{ContractSet, LoadedContract};
 use crate::host::Host;
@@ -12,16 +12,16 @@ use std::cell::{Cell, RefCell};
 pub struct Expander<'c> {
     set: &'c ContractSet,
     only_exposed: bool,
-    /// Kontrat başına idleki VM'ler. Bir kanca sürerken VM havuzdan **çıkarılır**; iç içe
-    /// genişletme aynı kontratı yeniden isterse havuz boştur ve yeni bir VM yüklenir.
-    /// `RefCell` ödüncü yalnız `pop`/`push` anında açıktır, `vm.call`/`cur` sürerken kapalıdır.
+    /// Idle VMs per contract. While a hook runs its VM is **taken out** of the pool; if nested
+    /// expansion asks for the same contract again the pool is empty and a new VM is loaded.
+    /// The `RefCell` borrow is open only during `pop`/`push`, closed during `vm.call`/`cur`.
     pool: RefCell<Vec<Vec<Vm>>>,
-    /// `new_name`/`new_label` sayacı: genişletici boyunca artar, arena başına sıfırlanmaz.
+    /// The `new_name`/`new_label` counter: it grows across the expander, it is not reset per arena.
     counter: Cell<u64>,
 }
 
 impl<'c> Expander<'c> {
-    /// Her kontrat için `Vm::load` çalıştırır (E0041 taraması burada yapılır).
+    /// Runs `Vm::load` for every contract (the E0041 scan happens here).
     pub fn new(set: &'c ContractSet, only_exposed: bool) -> Result<Expander<'c>, Diagnostic> {
         let mut pool = Vec::new();
         for c in &set.contracts {
@@ -44,35 +44,35 @@ impl<'c> Expander<'c> {
     }
 
     fn run(&self, vm: &mut Vm, c: &LoadedContract, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
-        // Biçim okunmadan reddedilir: `lower`'sız kontratın kelimesi deyim değildir.
+        // Rejected before the form is read: the word of a contract without `lower` is not a statement.
         let Some(lower) = c.lower_hook else {
             return Err(diag::contract_no_lower_hook(&c.name, at));
         };
         let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
-        // Meta-VM hataları IR'da konum taşımaz; konumu kelimenin yeri yap.
-        let konum = |mut e: Diagnostic| {
+        // Meta-VM errors carry no location in the IR; use the location of the word.
+        let locate = |mut e: Diagnostic| {
             e.span = e.span.or(Some(at));
             e
         };
         let form = match c.parse_hook {
-            Some(f) => vm.call(f, &[host.cursor_handle()], &mut host).map_err(konum)?,
+            Some(f) => vm.call(f, &[host.cursor_handle()], &mut host).map_err(locate)?,
             None => host.default_form()?,
         };
-        let block = vm.call(lower, &[form], &mut host).map_err(konum)?;
+        let block = vm.call(lower, &[form], &mut host).map_err(locate)?;
         host.take_block(block)
     }
 
-    /// Üst seviye biçim: `parse` kancası zorunludur, dönen öğe `Form`'a çevrilir.
+    /// A top-level form: the `parse` hook is mandatory, the returned item is converted into a `Form`.
     fn run_decl(&self, vm: &mut Vm, c: &LoadedContract, word: &str, at: Span, cur: &mut Cursor) -> Result<Form, Diagnostic> {
         let Some(parse) = c.parse_hook else {
             return Err(diag::contract_no_parse_hook(&c.name, word, at));
         };
         let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
-        let konum = |mut e: Diagnostic| {
+        let locate = |mut e: Diagnostic| {
             e.span = e.span.or(Some(at));
             e
         };
-        let form = vm.call(parse, &[host.cursor_handle()], &mut host).map_err(konum)?;
+        let form = vm.call(parse, &[host.cursor_handle()], &mut host).map_err(locate)?;
         host.take_form(form)
     }
 }
@@ -105,14 +105,14 @@ impl FormHost for Expander<'_> {
     }
 }
 
-/// `uses` için: o ana kadar yüklenmiş bağımlılıklardan, kapalı kontratlar dahil
-/// (`only_exposed = false`) bir `Expander` üretir.
+/// For `uses`: builds an `Expander` from the dependencies loaded so far, closed contracts
+/// included (`only_exposed = false`).
 #[derive(Default)]
 pub struct ExpanderFactory {
-    /// Üretilen host'un ödünç aldığı bağımlılık kopyası.
+    /// The copy of the dependencies the produced host borrows.
     deps: ContractSet,
-    /// Bağımlılık kontratı yüklenemediyse (ör. E0041) ilk hata. Host o durumda
-    /// kelime tanımaz; hata ana yüklemede aynı kontrat için yeniden doğar.
+    /// The first error if a dependency contract could not be loaded (e.g. E0041). The host then
+    /// recognises no words; the error comes back for the same contract in the main load.
     pub failed: Option<Diagnostic>,
 }
 
@@ -155,12 +155,12 @@ mod tests {
     fn p0() -> Vec<Inst> {
         vec![Inst::LoadParam(0)]
     }
-    /// `yerel[n] = ifade`
+    /// `local[n] = expr`
     fn st(n: u32, mut e: Vec<Inst>) -> Vec<Inst> {
         e.push(Inst::StoreLocal(n));
         e
     }
-    /// ifadeyi çalıştırıp sonucu atar
+    /// runs the expression and drops the result
     fn drop_(mut e: Vec<Inst>) -> Vec<Inst> {
         e.push(Inst::Drop);
         e
@@ -177,7 +177,7 @@ mod tests {
         drop_(mc(MetaFn::BlockPush, vec![l(b), x]))
     }
 
-    /// Varsayılan biçimli `while`: form = [koşul, gövde].
+    /// `while` with the default form: form = [condition, body].
     fn while_contract() -> LoadedContract {
         let lower = func("lower", 5, vec![
             st(0, mc(MetaFn::ListGet, vec![p0(), i(0)])),
@@ -206,7 +206,7 @@ mod tests {
         }
     }
 
-    /// `parse` kancalı `for i in a..b { .. }`.
+    /// `for i in a..b { .. }` with a `parse` hook.
     fn for_contract() -> LoadedContract {
         let parse = func("parse", 5, vec![
             st(0, mc(MetaFn::ParseIdent, vec![p0()])),
@@ -283,14 +283,14 @@ mod tests {
         Ok(parse_with(src, &ex)?.functions.remove(0).body)
     }
 
-    fn etiketler(b: &[Stmt], out: &mut Vec<String>) {
+    fn labels_of(b: &[Stmt], out: &mut Vec<String>) {
         for st in b {
             match st {
                 Stmt::Label { name, .. } => out.push(name.clone()),
                 Stmt::If { then, els, .. } => {
-                    etiketler(then, out);
+                    labels_of(then, out);
                     if let Some(e) = els {
-                        etiketler(e, out);
+                        labels_of(e, out);
                     }
                 }
                 _ => {}
@@ -299,89 +299,89 @@ mod tests {
     }
 
     #[test]
-    fn varsayilan_bicim_while() {
+    fn default_form_while() {
         let set = set_of(vec![while_contract()], vec![true]);
         let b = parse_main(&set, "fn main() {\n let x = 0\n while x < 3 { x = x + 1 }\n return x\n}").unwrap();
-        assert_eq!(b.len(), 7, "let, label, if, assign, goto, label, return olmalı: {b:?}");
-        assert!(matches!(&b[1], Stmt::Label { .. }) && matches!(&b[5], Stmt::Label { .. }), "baş ve son etiket olmalı: {b:?}");
-        assert!(matches!(&b[4], Stmt::Goto { .. }), "döngü sonu goto olmalı: {b:?}");
+        assert_eq!(b.len(), 7, "must be let, label, if, assign, goto, label, return: {b:?}");
+        assert!(matches!(&b[1], Stmt::Label { .. }) && matches!(&b[5], Stmt::Label { .. }), "there must be a start and an end label: {b:?}");
+        assert!(matches!(&b[4], Stmt::Goto { .. }), "the end of the loop must be a goto: {b:?}");
     }
 
     #[test]
-    fn owns_yalniz_acik_kontratlari_sayar() {
+    fn owns_counts_only_exposed_contracts() {
         let set = set_of(vec![while_contract(), for_contract()], vec![true, false]);
         let ex = Expander::new(&set, true).unwrap();
-        assert_eq!(ex.owns("while"), Some("while".to_string()), "açık kontrat sahiplenmeli");
-        assert_eq!(ex.owns("for"), None, "yalnız `uses` ile gelen kelime sahiplenilmemeli");
-        let tum = Expander::new(&set, false).unwrap();
-        assert_eq!(tum.owns("for"), Some("for".to_string()), "only_exposed=false hepsini sahiplenmeli");
+        assert_eq!(ex.owns("while"), Some("while".to_string()), "an exposed contract must own its word");
+        assert_eq!(ex.owns("for"), None, "a word that came only through `uses` must not be owned");
+        let all = Expander::new(&set, false).unwrap();
+        assert_eq!(all.owns("for"), Some("for".to_string()), "only_exposed=false must own them all");
     }
 
     #[test]
-    fn parse_kancali_for() {
+    fn for_with_parse_hook() {
         let set = set_of(vec![for_contract()], vec![true]);
         let b = parse_main(&set, "fn main() {\n let s = 0\n for i in 0..3 { s = s + i }\n return s\n}").unwrap();
         assert_eq!(b.len(), 9, "let s, let i, label, if, assign s, assign i, goto, label, return: {b:?}");
-        assert!(matches!(&b[1], Stmt::Let { name, .. } if name == "i"), "ikinci deyim `let i` olmalı: {:?}", b[1]);
-        let Stmt::If { cond, .. } = &b[3] else { panic!("if bekleniyordu: {:?}", b[3]) };
-        assert!(matches!(cond, Expr::Binary { op: BinOp::Eq, .. }), "if koşulu `== 0` olmalı: {cond:?}");
-        assert!(matches!(&b[5], Stmt::Assign { name, .. } if name == "i"), "artırma `i = i + 1` olmalı: {:?}", b[5]);
+        assert!(matches!(&b[1], Stmt::Let { name, .. } if name == "i"), "the second statement must be `let i`: {:?}", b[1]);
+        let Stmt::If { cond, .. } = &b[3] else { panic!("expected if: {:?}", b[3]) };
+        assert!(matches!(cond, Expr::Binary { op: BinOp::Eq, .. }), "the if condition must be `== 0`: {cond:?}");
+        assert!(matches!(&b[5], Stmt::Assign { name, .. } if name == "i"), "the increment must be `i = i + 1`: {:?}", b[5]);
     }
 
     #[test]
-    fn ic_ice_genisletme() {
+    fn nested_expansion() {
         let set = set_of(vec![while_contract(), for_contract()], vec![true, true]);
         let src = "fn main() {\n let s = 0\n for i in 0..3 {\n  while s < 9 { s = s + 1 }\n }\n while s < 20 { s = s + 1 }\n return s\n}";
         let b = parse_main(&set, src).unwrap();
-        let mut et = Vec::new();
-        etiketler(&b, &mut et);
-        assert_eq!(et.len(), 6, "for + iç while + dış while = 6 etiket: {et:?}");
-        let uniq: HashSet<_> = et.iter().collect();
-        assert_eq!(uniq.len(), 6, "bütün etiketler farklı olmalı: {et:?}");
-        assert!(et.iter().all(|e| e.contains('$')), "üretilen etiketler `$` içermeli: {et:?}");
+        let mut labels = Vec::new();
+        labels_of(&b, &mut labels);
+        assert_eq!(labels.len(), 6, "for + inner while + outer while = 6 labels: {labels:?}");
+        let uniq: HashSet<_> = labels.iter().collect();
+        assert_eq!(uniq.len(), 6, "all labels must be distinct: {labels:?}");
+        assert!(labels.iter().all(|e| e.contains('$')), "generated labels must contain `$`: {labels:?}");
     }
 
     #[test]
-    fn ayri_genisletmeler_cakismaz() {
+    fn separate_expansions_do_not_clash() {
         let set = set_of(vec![while_contract()], vec![true]);
         let src = "fn main() {\n let x = 0\n while x < 3 { x = x + 1 }\n while x < 9 { x = x + 1 }\n return x\n}";
         let b = parse_main(&set, src).unwrap();
-        let mut et = Vec::new();
-        etiketler(&b, &mut et);
-        assert_eq!(et.iter().collect::<HashSet<_>>().len(), 4, "iki while'ın dört etiketi de farklı olmalı: {et:?}");
+        let mut labels = Vec::new();
+        labels_of(&b, &mut labels);
+        assert_eq!(labels.iter().collect::<HashSet<_>>().len(), 4, "all four labels of the two whiles must be distinct: {labels:?}");
     }
 
     #[test]
-    fn dilsel_hata_kullanici_kaynaginda() {
+    fn language_error_in_user_source() {
         let set = set_of(vec![for_contract()], vec![true]);
         let e = parse_main(&set, "fn main() {\n for i of 0..3 { }\n}").unwrap_err();
-        assert_eq!(e.code, "E0005", "`in` yerine `of` → E0005 kullanıcı kaynağında: {}", e.message);
-        assert_eq!(e.span.map(|s| s.line), Some(2), "hata kullanıcının 2. satırında olmalı");
+        assert_eq!(e.code, "E0005", "`of` instead of `in` → E0005 in the user's source: {}", e.message);
+        assert_eq!(e.span.map(|s| s.line), Some(2), "the error must be on the user's line 2");
     }
 
     #[test]
-    fn fabrika_kapali_kontratlari_da_tanir() {
+    fn factory_also_recognises_closed_contracts() {
         use crate::load::HostFactory;
         let set = set_of(vec![while_contract()], vec![false]);
         let mut f = ExpanderFactory::default();
         let host = f.host_for(&set);
-        assert_eq!(host.owns("while"), Some("while".to_string()), "uses ile gelen kapalı kontrat da sahiplenmeli");
+        assert_eq!(host.owns("while"), Some("while".to_string()), "a closed contract that came through uses must own its word too");
     }
 
     #[test]
-    fn lower_yoksa_deyim_e0045() {
+    fn without_lower_statement_e0045() {
         let mut c = while_contract();
         c.lower_hook = None;
         let set = set_of(vec![c], vec![true]);
         let e = parse_main(&set, "fn main() {\n let x = 0\n  while x < 3 { x = x + 1 }\n return x\n}").unwrap_err();
-        assert_eq!(e.code, "E0045", "lower kancası olmayan kelime deyim olamaz: {}", e.message);
-        assert!(e.message.contains("while") && e.message.contains("lower"), "mesaj kontratı ve `lower`'ı anmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span::new(3, 3)), "konum kelimenin konumu olmalı");
+        assert_eq!(e.code, "E0045", "a word without a lower hook cannot be a statement: {}", e.message);
+        assert!(e.message.contains("while") && e.message.contains("lower"), "the message must name the contract and `lower`: {}", e.message);
+        assert_eq!(e.span, Some(Span::new(3, 3)), "the location must be the location of the word");
     }
 
-    /// M4-3: `peek_symbol` tüketmez, `skip_newlines` satır sonlarını atlar, `expect_symbol("}")`.
-    /// `kayit {\n}` → form = 100·a + 10·b + c; a: satır sonu varken `}` (0), b ve c: atladıktan sonra (1, 1).
-    fn sembol_contract() -> LoadedContract {
+    /// M4-3: `peek_symbol` does not consume, `skip_newlines` skips line ends, `expect_symbol("}")`.
+    /// `shape {\n}` → form = 100·a + 10·b + c; a: `}` while there is a line end (0), b and c: after skipping (1, 1).
+    fn symbol_contract() -> LoadedContract {
         use erkin_core::ir::BinOp as IrBin;
         let parse = func("parse", 3, vec![
             drop_(mc(MetaFn::ExpectSymbol, vec![p0(), s(0)])),
@@ -397,7 +397,7 @@ mod tests {
         ]);
         let program = func("program", 0, vec![ret(i(0))]);
         LoadedContract {
-            name: "kayit".into(),
+            name: "shape".into(),
             chain: vec![],
             module: Module {
                 functions: vec![parse, program],
@@ -409,7 +409,7 @@ mod tests {
             parse_hook: Some(0),
             lower_hook: None,
             program_hook: Some(1),
-            keywords: vec!["kayit".into()],
+            keywords: vec!["shape".into()],
             layers: vec![],
             provides: vec![],
             libs: vec![],
@@ -417,17 +417,17 @@ mod tests {
     }
 
     #[test]
-    fn peek_symbol_ve_skip_newlines_host() {
-        let set = set_of(vec![sembol_contract()], vec![true]);
+    fn peek_symbol_and_skip_newlines_host() {
+        let set = set_of(vec![symbol_contract()], vec![true]);
         let ex = Expander::new(&set, true).unwrap();
-        let p = parse_with("kayit {\n\n}\nfn main() {\n return 0\n}", &ex).unwrap();
+        let p = parse_with("shape {\n\n}\nfn main() {\n return 0\n}", &ex).unwrap();
         assert!(
             matches!(&p.decls[0].form, erkin_syntax::ast::Form::Int(11, _)),
-            "a = 0, b = c = 1 olmalı (peek_symbol tüketmez): {:?}",
+            "must be a = 0, b = c = 1 (peek_symbol does not consume): {:?}",
             p.decls[0].form
         );
-        let e = parse_with("kayit {\n)\nfn main() {\n return 0\n}", &ex).unwrap_err();
-        assert_eq!(e.code, "E0005", "`}}` yerine `)` kullanıcının kaynağında E0005 olmalı: {}", e.message);
-        assert_eq!(e.span, Some(Span::new(2, 1)), "konum `)` olmalı");
+        let e = parse_with("shape {\n)\nfn main() {\n return 0\n}", &ex).unwrap_err();
+        assert_eq!(e.code, "E0005", "`)` instead of `}}` must be E0005 in the user's source: {}", e.message);
+        assert_eq!(e.span, Some(Span::new(2, 1)), "located at `)`");
     }
 }
