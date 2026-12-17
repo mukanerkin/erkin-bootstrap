@@ -1,53 +1,53 @@
-### Görev 2: Ayrıştırmayı devretme (FormHost, Cursor) ve config'te kontrat başvuruları
+### Task 2: Handing parsing over (FormHost, Cursor) and contract references in the config
 
-**Tasarım:** §5, §6 (adım 2), §7 (`declared`)
+**Design:** §5, §6 (step 2), §7 (`declared`)
 
-**Dosyalar:**
+**Files:**
 - `crates/erkin_syntax/src/parser.rs`
 - `crates/erkin_core/src/config.rs`
 
-**Üretir:** `00-shared.md`'deki `FormHost`, `Cursor`, `NoForms`, `parse_with` ve `ContractRef`.
+**Produces:** `FormHost`, `Cursor`, `NoForms`, `parse_with` and `ContractRef` from `00-shared.md`.
 
-**Kurallar — parser:**
-- **Devretme:**
-  - Deyim başında bir `Ident(w)` görülür ve `host.owns(w)` `Some(kontrat)` döndürürse, kelime tüketilir.
-  - Ardından `host.expand(w, kelime_span, &mut Cursor)` çağrılır. Dönen `Vec<Stmt>`, çevreleyen deyim listesine **yerinde** eklenir.
-  - `Program.expansions`'a `(kelime_span, kontrat)` kaydı eklenir.
-- **Sahipsiz kelime:**
-  - `owns` `None` döndürüyorsa, ve kelime çekirdek kelimesi değilse, ve arkasından gelen şey bir atama ya da çağrı değilse, `no_contract_for` (E0006, ipuçlu) verilir.
-  - Örnek: `while x {` → E0006 + ipucu.
-- **Ad yasağı:** Kelime tablosundaki adlar `let`, `fn` ya da `static` adı olamaz (E0008). Kontrol `owns` ile yapılır.
+**Rules — parser:**
+- **Hand-over:**
+  - If an `Ident(w)` is seen at the start of a statement and `host.owns(w)` returns `Some(contract)`, the word is consumed.
+  - Then `host.expand(w, word_span, &mut Cursor)` is called. The returned `Vec<Stmt>` is inserted **in place** into the enclosing statement list.
+  - A `(word_span, contract)` entry is added to `Program.expansions`.
+- **Unowned word:**
+  - If `owns` returns `None`, and the word is not a core keyword, and what follows it is not an assignment or a call, `no_contract_for` (E0006, with hint) is given.
+  - Example: `while x {` → E0006 + hint.
+- **Name ban:** names in the keyword table cannot be `let`, `fn` or `static` names (E0008). The check is done with `owns`.
 - **`Cursor`:**
-  - Parser'a `&mut` erişimi sarar. Yöntemleri ortak sözleşmededir.
-  - `parse_block`, `{ ... }` bloğunu **aynı** `FormHost` ile okur. Böylece iç biçimler de açılır; iç içe genişletme bu sayede çalışır.
-  - `expect_symbol("..")` bir `Op("..")` token'ı bekler.
-- **`declared(ad)`:** açılmakta olan fonksiyonda **o ana kadar** görülmüş adlarda doğru döner:
-  - parametreler;
-  - parser'ın okuduğu `let`'ler;
-  - genişletmelerden dönen deyimlerdeki `let`'ler; `if` gövdeleri dahil, özyinelemeli olarak taranır.
-- **`parse_contract`'ta devretme:** `parse_contract(src, host)` kancaların ve yardımcıların gövdelerini aynı `host` ile okur. Bu, `uses [while]` için gerekiyor.
+  - It wraps `&mut` access to the parser. Its methods are in the shared contract.
+  - `parse_block` reads a `{ ... }` block with the **same** `FormHost`. That way inner forms are expanded too; this is what makes nested expansion work.
+  - `expect_symbol("..")` expects an `Op("..")` token.
+- **`declared(name)`:** returns true for names seen **up to that point** in the function being expanded:
+  - parameters;
+  - `let`s read by the parser;
+  - `let`s in the statements returned from expansions; scanned recursively, including `if` bodies.
+- **Hand-over in `parse_contract`:** `parse_contract(src, host)` reads the bodies of hooks and helpers with the same `host`. This is needed for `uses [while]`.
 
-**Kurallar — config:**
-- `contracts = [while, for, "vendor/x.erkin"]` → `Vec<ContractRef>`. Çıplak ad `Name`, tırnaklı değer `Path` olur.
-- Aynı başvurunun tekrarı E0008.
-- E0022 kaldırılır: kurucusu da, onu kullanan kod da. Eski `kontrat_listesi_bos_olmali` testi yeni anlama göre güncellenir; commit mesajında belirtilir.
+**Rules — config:**
+- `contracts = [while, for, "vendor/x.erkin"]` → `Vec<ContractRef>`. A bare name becomes `Name`, a quoted value becomes `Path`.
+- Repeating the same reference gives E0008.
+- E0022 is removed: both its constructor and the code that uses it. The old `contract_list_must_be_empty` test is updated to the new meaning; say so in the commit message.
 
-- [ ] **Adım 1: Başarısız testleri yaz.** Testlerde, `while` kelimesini sahiplenen ve gövdeyi bir `if`'e çeviren sahte bir `FormHost` kullanılır.
+- [ ] **Step 1: Write the failing tests.** The tests use a fake `FormHost` that owns the word `while` and turns the body into an `if`.
 
 ```rust
-#[test] fn sahipsiz_while_ipuclu()            // parse("fn main() {\n while 1 { }\n}") → E0006, mesaj "contracts" içerir
-#[test] fn devretme_yerinde_acar()             // sahte host: `while c { B }` → [If{cond:c, then:B}]; çevredeki deyimler sırasını korur
-#[test] fn ic_ice_devretme()                    // `while a { while b { return 1 } }` → iç içe If
-#[test] fn expansions_kaydi()                   // program.expansions == [(span_of_while, "while")]
-#[test] fn declared_parametre_ve_let()          // host expand içinde cur.declared("x") → `fn f(x)` için true, `let y` öncesinde y false, sonrasında true
-#[test] fn declared_genisletmeden_donen_let()   // ilk genişletme `let i = 0` döndürür → ikinci genişletmede declared("i") == true
-#[test] fn kelime_tablosundaki_ad_let_olamaz()  // `let while = 1` (host while'ı sahipleniyor) → E0008
-#[test] fn expect_symbol_iki_nokta()            // cur.expect_symbol("..") "0..10" üzerinde başarılı
-#[test] fn config_kontrat_ad_ve_yol()           // `contracts = [while, "v/x.erkin"]` → [Name("while"), Path("v/x.erkin")]
-#[test] fn config_kontrat_tekrari()             // E0008
+#[test] fn unowned_while_with_hint()           // parse("fn main() {\n while 1 { }\n}") → E0006, message contains "contracts"
+#[test] fn hand_over_expands_in_place()        // fake host: `while c { B }` → [If{cond:c, then:B}]; surrounding statements keep their order
+#[test] fn nested_hand_over()                  // `while a { while b { return 1 } }` → nested If
+#[test] fn expansions_entry()                  // program.expansions == [(span_of_while, "while")]
+#[test] fn declared_param_and_let()            // inside host expand, cur.declared("x") → true for `fn f(x)`; y false before `let y`, true after
+#[test] fn declared_let_from_expansion()       // the first expansion returns `let i = 0` → in the second expansion declared("i") == true
+#[test] fn keyword_table_name_cannot_be_let()  // `let while = 1` (host owns while) → E0008
+#[test] fn expect_symbol_double_dot()          // cur.expect_symbol("..") succeeds on "0..10"
+#[test] fn config_contract_name_and_path()     // `contracts = [while, "v/x.erkin"]` → [Name("while"), Path("v/x.erkin")]
+#[test] fn config_contract_repeated()          // E0008
 ```
 
-- [ ] **Adım 2:** Testleri çalıştır, başarısız olduklarını gör.
-- [ ] **Adım 3:** Uygula.
-- [ ] **Adım 4:** `cargo test` (workspace) → PASS, sıfır uyarı.
-- [ ] **Adım 5: Commit** ("M3 Görev 2: ayrıştırmayı kontrata devretme ve config başvuruları").
+- [ ] **Step 2:** Run the tests and see them fail.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** `cargo test` (workspace) → PASS, zero warnings.
+- [ ] **Step 5: Commit** ("M3 Task 2: handing parsing to contracts and config references").

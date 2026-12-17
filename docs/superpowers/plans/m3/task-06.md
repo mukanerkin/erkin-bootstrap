@@ -1,72 +1,72 @@
-### Görev 6: uncle entegrasyonu, `while` ve `for` kontratları, uçtan uca testler, dil tanımı
+### Task 6: uncle integration, the `while` and `for` contracts, end-to-end tests, the language definition
 
-**Tasarım:** §1 (bitiş ölçütü), §5 (görünürlük), §9 (açılan kodda hata notu)
+**Design:** §1 (completion criterion), §5 (visibility), §9 (note on errors in expanded code)
 
-**Dosyalar:**
-- `crates/uncle/src/{build,main}.rs`, `crates/uncle/Cargo.toml` (`erkin_meta` bağımlılığı)
-- Yeni: `contracts/while.erkin`, `contracts/for.erkin` (depo kökünde; kurulum dizini budur)
-- Yeni: `crates/uncle/tests/m3.rs`, `tests/m3/` altında test projeleri
-- `docs/spec.md`, `docs/superpowers/plans/m3/00-shared.md` (durum sütunu)
+**Files:**
+- `crates/uncle/src/{build,main}.rs`, `crates/uncle/Cargo.toml` (`erkin_meta` dependency)
+- New: `contracts/while.erkin`, `contracts/for.erkin` (at the repository root; this is the installation directory)
+- New: `crates/uncle/tests/m3.rs`, test projects under `tests/m3/`
+- `docs/spec.md`, `docs/superpowers/plans/m3/00-shared.md` (status column)
 
-**Dalga 2'den notlar (PM):**
-- Yükleyici: `SearchPaths::from_env(project_src, exe_dir)` ortamı okur ve saf `SearchPaths::from_values(..)`'a verir; testler `from_values` ya da alt süreç ortamı (`Command::env`) kullanır.
-- `HostFactory` için `Expander::new(deps, false)` döndüren bir fabrika yazılır (adı `ExpanderFactory`, `erkin_meta::expand` içinde). `uses` bununla çalışır.
-- Tutamaçlar `(1 << 62) | indeks` biçiminde etiketli. Ad ve etiket argümanları hem tutamaç hem dize sabiti olabilir (`meta.let("i", ...)` geçerli).
-- **Düzeltilecek (bu görevde):** `foo.erkin` içinde `contract bar` yazılırsa yükleyici bugün sessizce `bar` adını kullanıyor. Bir ad başvurusuyla bulunan dosyada bildirilen ad, aranan adla aynı olmalı. Değilse yeni teşhis **E0051** `contract_name_mismatch(file, expected, found, span)` verilir. Önce başarısız görülen bir testle (`kontrat_adi_dosya_adiyla_ayni`) eklenir. Yol başvurusunda (`"vendor/x.erkin"`) bu kural uygulanmaz.
+**Notes from wave 2 (PM):**
+- Loader: `SearchPaths::from_env(project_src, exe_dir)` reads the environment and passes it to the pure `SearchPaths::from_values(..)`; tests use `from_values` or the child-process environment (`Command::env`).
+- For `HostFactory`, write a factory that returns `Expander::new(deps, false)` (named `ExpanderFactory`, in `erkin_meta::expand`). `uses` works with it.
+- Handles are tagged in the form `(1 << 62) | index`. Name and label arguments can be either a handle or a string literal (`meta.let("i", ...)` is valid).
+- **To fix (in this task):** if `foo.erkin` contains `contract bar`, the loader today silently uses the name `bar`. In a file found through a name reference, the declared name must equal the name looked up. If not, the new diagnostic **E0051** `contract_name_mismatch(file, expected, found, span)` is given. Add it with a test that is first seen to fail (`contract_name_matches_file_name`). This rule does not apply to a path reference (`"vendor/x.erkin"`).
 
-**Kurallar:**
-- **Ön yüz:** `compile`, `run`, `check` ve `test`'in ortak ön yüzü şu sırayı izler:
-  1. config okunur
-  2. `SearchPaths::from_env(<root>/src, exe_dir)` kurulur
-  3. `load_contracts(..., &mut ExpanderFactory)` çağrılır. `ExpanderFactory`, bağımlılıklar için `Expander` üretir; `uses` böyle çalışır.
-  4. `Expander::new(&set, true)` kurulur
-  5. `parse_with(src, &mut expander)` çağrılır
-  6. katman kuralı uygulanır: kaynak `@katman`'ları **ve** kontratların `layers`'ı birlikte değerlendirilir
-  7. `lower` çağrılır
-- **Açılan kodda hata notu:** `lower` teşhisinin `span`'i `program.expansions`'taki bir kelime konumuna eşitse mesajın sonuna "(`<kontrat>` kontratının açtığı kodda)" eklenir.
-- **`uncle check`:** başarıda tasarım §5'teki biçimle her kontratı ve zincirini basar. Yollar proje köküne görelidir; kök dışındakiler mutlak yazılır.
+**Rules:**
+- **Front end:** the shared front end of `compile`, `run`, `check` and `test` follows this order:
+  1. read the config
+  2. build `SearchPaths::from_env(<root>/src, exe_dir)`
+  3. call `load_contracts(..., &mut ExpanderFactory)`. `ExpanderFactory` produces an `Expander` for the dependencies; this is how `uses` works.
+  4. build `Expander::new(&set, true)`
+  5. call `parse_with(src, &mut expander)`
+  6. apply the layer rule: the source's `@layer`s **and** the contracts' `layers` are evaluated together
+  7. call `lower`
+- **Note on errors in expanded code:** if the `span` of a `lower` diagnostic equals a word location in `program.expansions`, "(in code expanded by the `<contract>` contract)" is appended to the message.
+- **`uncle check`:** on success, prints each contract and its chain in the form from design §5. Paths are relative to the project root; those outside the root are written absolute.
 - **`contracts/while.erkin`:**
-  - varsayılan biçimi kullanır, `parse` yazmaz;
-  - `lower`, tasarım §4.4.1'deki etiket ve atlama dizisini üretir.
+  - uses the default form and does not write `parse`;
+  - `lower` produces the label-and-jump sequence from design §4.4.1.
 - **`contracts/for.erkin`:**
-  - biçim `for i in a..b { }`; `a` dahil, `b` hariç;
-  - `b` döngü başında **bir kez** değerlendirilir ve `new_name` ile üretilen bir değişkende tutulur;
-  - `meta.declared(i)` doğruysa `let` yerine `assign` kullanır.
+  - form `for i in a..b { }`; `a` inclusive, `b` exclusive;
+  - `b` is evaluated **once** at the start of the loop and kept in a variable produced with `new_name`;
+  - if `meta.declared(i)` is true, it uses `assign` instead of `let`.
 
-**`tests/m3/` projeleri.** Her biri bir uncle projesidir; e2e testleri `UNCLE_CONTRACTS_DIR=<repo>/contracts` ve geçici bir `ERKIN_HOME` ile koşar:
+**`tests/m3/` projects** (names as renamed in English migration wave 1). Each is an uncle project; the e2e tests run with `UNCLE_CONTRACTS_DIR=<repo>/contracts` and a temporary `ERKIN_HOME`:
 
-| Proje | Sınar | Beklenen |
+| Project | Tests | Expected |
 |---|---|---|
-| `dongu` | `while` ile fib(10), `for i in 0..10` toplamı, iç içe `for`+`while` | çıkış kodları 55 / 45 / 50 (`uncle test` ile) |
-| `iki_for` | aynı fonksiyonda iki `for i` döngüsü | 90 |
-| `liste_yok` | `contracts = []` iken `while` | E0006 + "contracts" ipucu |
-| `genislet` | `src/contracts/while.erkin`: `extends while`; `lower`, formdaki gövdenin **başına** `sayac = sayac + 1` ekleyip `base.lower(form)`'u çağırır | 5 tur dönen döngüden sonra `sayac == 5`; `uncle check` zinciri iki halka gösterir |
-| `ustune_yaz` | projede `extends`'siz `while` (gövdeyi bir kez koşan) | `check` zinciri tek halka, sonuç farkı |
-| `uses_ile` | proje kontratı `uses [while]` ve kendi `lower`'ında `while` kullanır | doğru çıkış |
-| `kotu_kontrat` | `lower` içinde `syscall` · sonsuz döngü · `meta.block_push(meta.int(1), 0)` | E0041 · E0042 · E0050, kontrat dosyasının yoluyla |
+| `loop` | fib(10) with `while`, the sum of `for i in 0..10`, nested `for`+`while` | exit codes 55 / 45 / 50 (with `uncle test`) |
+| `two_for` | two `for i` loops in the same function | 90 |
+| `no_list` | `while` with `contracts = []` | E0006 + "contracts" hint |
+| `extend` | `src/contracts/while.erkin`: `extends while`; its `lower` adds `counter = counter + 1` at the **start** of the form's body and calls `base.lower(form)` | after a loop that runs 5 times, `counter == 5`; `uncle check` shows a chain of two links |
+| `override` | a `while` without `extends` in the project (runs the body once) | `check` shows a one-link chain; the result differs |
+| `with_uses` | the project contract has `uses [while]` and uses `while` in its own `lower` | correct exit |
+| `bad_contract` | `syscall` inside `lower` · infinite loop · `meta.block_push(meta.int(1), 0)` | E0041 · E0042 · E0050, with the path of the contract file |
 
-**Ek test:** `bayt_ozdes`. Aynı program, `contracts = []` ile ve `contracts = [while, for]` ile (kullanılmadan) derlenir; iki ikili `==` olmalı.
+**Extra test:** `byte_identical`. The same program is compiled with `contracts = []` and with `contracts = [while, for]` (unused); the two binaries must be `==`.
 
-- [ ] **Adım 1:** Testleri ve projeleri yaz, çalıştır, başarısız olduklarını gör.
-- [ ] **Adım 2:** Entegrasyonu ve kontratları yaz. Bir test beklenmedik sonuç verirse önce kontratı ya da testi şüpheye al. Derleyici hatası bulursan en küçük düzeltmeyi, önce başarısız olduğunu gördüğün bir birim testiyle yap ve raporunda belirt.
-- [ ] **Adım 3:** `cargo test` yeşil, sıfır uyarı. `cargo test -q -- --test-threads=64` en az 5 tur.
-- [ ] **Adım 4:** `docs/spec.md`'yi güncelle:
-  - kontrat dosyası sözdizimi
-  - arama sırası ve ortam değişkenleri
+- [ ] **Step 1:** Write the tests and projects, run them, see them fail.
+- [ ] **Step 2:** Write the integration and the contracts. If a test gives an unexpected result, suspect the contract or the test first. If you find a compiler bug, make the smallest fix with a unit test that you first saw fail, and mention it in your report.
+- [ ] **Step 3:** `cargo test` green, zero warnings. `cargo test -q -- --test-threads=64` at least 5 rounds.
+- [ ] **Step 4:** Update `docs/spec.md`:
+  - contract file syntax
+  - lookup order and environment variables
   - `extends`/`base`
-  - meta API tablosu
+  - the meta API table
   - E0040–E0050
-  - E0022'nin kaldırıldığı
-  - ELF düzenindeki değişiklik
+  - that E0022 was removed
+  - the change in the ELF layout
 
-  Ardından görev dizinini güncelle.
-- [ ] **Adım 5: Elle doğrulama.** Çıktıyı commit mesajına yaz.
+  Then update the task index.
+- [ ] **Step 5: Manual verification.** Put the output in the commit message.
 
 ```bash
 cargo build --release
 export UNCLE_CONTRACTS_DIR=$PWD/contracts
-./target/release/uncle check tests/m3/genislet
-./target/release/uncle run tests/m3/dongu; echo "cikis=$?"
+./target/release/uncle check tests/m3/extend
+./target/release/uncle run tests/m3/loop; echo "exit=$?"
 ```
 
-- [ ] **Adım 6: Commit** ("M3 tamam: while ve for kontrat oldu").
+- [ ] **Step 6: Commit** ("M3 done: while and for became contracts").

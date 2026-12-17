@@ -1,64 +1,64 @@
-### Görev 3: `Inst::Meta`, `erkin_meta` crate'i (tipler ve VM), ELF sıfır segment düzeltmesi
+### Task 3: `Inst::Meta`, the `erkin_meta` crate (types and VM), ELF zero-segment fix
 
-**Tasarım:** §2, §8, §10
+**Design:** §2, §8, §10
 
-**Dosyalar:**
+**Files:**
 - `crates/erkin_core/src/ir.rs`: `Inst::Meta`, `MetaFn`
-- `crates/erkin_x86_64/src/codegen.rs`: tek bir `unreachable!` kolu
-- `crates/erkin_x86_64/src/elf.rs`: sıfır segment düzeltmesi
-- Yeni: `crates/erkin_meta/{Cargo.toml, src/lib.rs, src/contract.rs, src/vm.rs}`
-- `crates/erkin_syntax/src/diag.rs`: yalnız E0041, E0042 ve E0045 kurucuları
+- `crates/erkin_x86_64/src/codegen.rs`: a single `unreachable!` arm
+- `crates/erkin_x86_64/src/elf.rs`: zero-segment fix
+- New: `crates/erkin_meta/{Cargo.toml, src/lib.rs, src/contract.rs, src/vm.rs}`
+- `crates/erkin_syntax/src/diag.rs`: only the E0041, E0042 and E0045 constructors
 
-**Üretir:** `00-shared.md`'deki `Inst::Meta`, `MetaFn` (`from_name`, `arity`), `LoadedContract`, `ContractSet`, `Vm`, `Memory`, `MetaHost` ve `STEP_LIMIT`.
+**Produces:** `Inst::Meta`, `MetaFn` (`from_name`, `arity`), `LoadedContract`, `ContractSet`, `Vm`, `Memory`, `MetaHost` and `STEP_LIMIT` from `00-shared.md`.
 
-**Kurallar — VM:**
-- **IR kapsamı:** M2 IR'ının tamamını yorumlar.
-  - Aritmetik ve karşılaştırma anlamları x86 kod üreticisiyle **aynıdır**: işaretsiz; kaydırma 64'e göre maskelenir; `Sdiv`/`Srem` sıfıra doğru keser.
-  - `Load` sıfırla genişletir.
-- **Bellek:** doğrusal bir `Vec<u8>`, gerektikçe büyür.
-  - Düzen: dizeler (NUL ile biten), static'ler (8'e hizalı), çağrı çerçeveleri.
-  - Yereller ve parametreler bellekte durur; bu yüzden `AddrLocal` ve `AddrParam` çalışır.
-  - Adres 0 geçersizdir. Sınır dışı erişim E0045 verir: "kontrat geçersiz bellek adresi: …".
-- **`Vm::load` taraması:** modülde `Syscall`, `Raw`, `Argc` ya da `Argv` varsa E0041 döner.
-  - IR'da konum bilgisi yoktur. Teşhis kontrat adını ve fonksiyon adını taşır.
-- **`Vm::call(func, args, host)`:** argümanları M1 çağrı biçimiyle yerleştirir ve dönüş değerini verir.
-  - Adım sayacı her `call`'da sıfırlanır. `STEP_LIMIT` aşılırsa E0042.
-- **`Meta { func, args }`:** yığından `args` kadar değer alır (ilk argüman en derinde), `host.call(func, &değerler, &mem)` çağırır ve sonucu yığına koyar.
-- **Sıfıra bölme** E0045 verir, kontrat adıyla. Süreç çökmemeli.
-- **`erkin_meta/src/contract.rs`:** yalnız tipler. Yükleme Görev 4'te yazılır.
+**Rules — VM:**
+- **IR coverage:** it interprets the whole M2 IR.
+  - Arithmetic and comparison semantics are **the same** as the x86 code generator's: unsigned; shifts masked to 64; `Sdiv`/`Srem` truncate toward zero.
+  - `Load` zero-extends.
+- **Memory:** a linear `Vec<u8>` that grows as needed.
+  - Layout: strings (NUL-terminated), statics (aligned to 8), call frames.
+  - Locals and parameters live in memory; that is why `AddrLocal` and `AddrParam` work.
+  - Address 0 is invalid. An out-of-bounds access gives E0045: "contract invalid memory address: …".
+- **`Vm::load` scan:** if the module contains `Syscall`, `Raw`, `Argc` or `Argv`, it returns E0041.
+  - The IR has no location information. The diagnostic carries the contract name and the function name.
+- **`Vm::call(func, args, host)`:** places the arguments with the M1 calling convention and gives the return value.
+  - The step counter is reset on every `call`. If `STEP_LIMIT` is exceeded → E0042.
+- **`Meta { func, args }`:** takes `args` values from the stack (the first argument deepest), calls `host.call(func, &values, &mem)` and pushes the result.
+- **Division by zero** gives E0045, with the contract name. The process must not crash.
+- **`erkin_meta/src/contract.rs`:** types only. Loading is written in Task 4.
 
-**Kurallar — ELF:** `rodata_len == 0` ise rodata için `PT_LOAD` yazılmaz.
-- Program başlıkları için 3 yuva yine ayrılır, `e_phnum` gerçek sayıyı gösterir.
-- BSS adresi değişmez: rodata boşken de aynı hizalama kuralı uygulanır.
+**Rules — ELF:** if `rodata_len == 0`, no `PT_LOAD` is written for rodata.
+- 3 slots are still reserved for program headers; `e_phnum` shows the real count.
+- The BSS address does not change: the same alignment rule is applied when rodata is empty.
 
-- [ ] **Adım 1: Başarısız testleri yaz** (`erkin_meta/src/vm.rs`)
+- [ ] **Step 1: Write the failing tests** (`erkin_meta/src/vm.rs`)
 
-IR'ı elle kur. `MetaHost` olarak çağrıları kaydeden bir sahte host kullan.
-
-```rust
-#[test] fn toplama_dondurur()            // f(): 2+3 → call → 5
-#[test] fn parametre_ve_yerel()          // f(a,b): let x = a - b; return x → call(f,[10,3]) → 7
-#[test] fn isaretsiz_ve_isaretli()       // Ult(MAX,1)=0, Slt(MAX,1)=1, Shl(1,64)=1, Sdiv(-17,5)=-3
-#[test] fn ozyineleme()                  // fakt(5) → 120
-#[test] fn dongu_etiket()                // label/jump ile 0..10 sayaç → 10
-#[test] fn static_ve_adres()             // store8/load64 genişlik (M2 senaryosu) → 255
-#[test] fn dize_hosta_okunur()           // PushStr → Meta(ExpectWord, 2): host mem.read_cstr ile "in" okur
-#[test] fn meta_arguman_sirasi()         // Meta(Binary,3) argümanları host'a [op, a, b] sırasıyla gelir
-#[test] fn syscall_yuklemede_reddedilir() // E0041
-#[test] fn adim_siniri()                  // sonsuz döngü → E0042, test < 5 sn
-#[test] fn sifira_bolme_e0045()
-#[test] fn gecersiz_adres_e0045()         // load64(0)
-#[test] fn metafn_ad_ve_arity()           // from_name("if_not_goto") == Some(IfNotGoto), arity 2; from_name("yok") == None
-```
-
-ELF için (`elf.rs`):
+Build the IR by hand. Use a fake host that records calls as the `MetaHost`.
 
 ```rust
-#[test] fn rodata_bossa_segment_yok()     // write_elf(t, &[], 0, e) → e_phnum == 1
-#[test] fn rodata_bos_bss_var()           // write_elf(t, &[], 64, e) → e_phnum == 2, [R E, RW]
+#[test] fn returns_sum()                    // f(): 2+3 → call → 5
+#[test] fn param_and_local()                // f(a,b): let x = a - b; return x → call(f,[10,3]) → 7
+#[test] fn unsigned_and_signed()            // Ult(MAX,1)=0, Slt(MAX,1)=1, Shl(1,64)=1, Sdiv(-17,5)=-3
+#[test] fn recursion()                      // fact(5) → 120
+#[test] fn loop_label()                     // counter 0..10 with label/jump → 10
+#[test] fn static_and_address()             // store8/load64 width (the M2 scenario) → 255
+#[test] fn string_read_by_host()            // PushStr → Meta(ExpectWord, 2): the host reads "in" with mem.read_cstr
+#[test] fn meta_argument_order()            // the arguments of Meta(Binary,3) reach the host in the order [op, a, b]
+#[test] fn syscall_rejected_at_load()       // E0041
+#[test] fn step_limit()                     // infinite loop → E0042, test < 5 s
+#[test] fn divide_by_zero_e0045()
+#[test] fn invalid_address_e0045()          // load64(0)
+#[test] fn metafn_name_and_arity()          // from_name("if_not_goto") == Some(IfNotGoto), arity 2; from_name("nope") == None
 ```
 
-- [ ] **Adım 2:** Testleri çalıştır, başarısız olduklarını gör.
-- [ ] **Adım 3:** Uygula. `Cargo.toml`'da `erkin_meta` yalnız `erkin_core` ve `erkin_syntax`'a bağlı olsun; diğer crate'ler gibi `license.workspace = true` ve `repository.workspace = true` taşısın.
-- [ ] **Adım 4:** `cargo test` (workspace) → PASS, sıfır uyarı. M2'nin e2e testleri geçmeye devam etmeli.
-- [ ] **Adım 5: Commit** ("M3 Görev 3: meta-VM ve Meta komutu").
+For ELF (`elf.rs`):
+
+```rust
+#[test] fn no_segment_when_rodata_empty()   // write_elf(t, &[], 0, e) → e_phnum == 1
+#[test] fn rodata_empty_bss_present()       // write_elf(t, &[], 64, e) → e_phnum == 2, [R E, RW]
+```
+
+- [ ] **Step 2:** Run the tests and see them fail.
+- [ ] **Step 3:** Implement. In `Cargo.toml`, `erkin_meta` depends only on `erkin_core` and `erkin_syntax`; like the other crates it carries `license.workspace = true` and `repository.workspace = true`.
+- [ ] **Step 4:** `cargo test` (workspace) → PASS, zero warnings. The M2 e2e tests must keep passing.
+- [ ] **Step 5: Commit** ("M3 Task 3: meta-VM and the Meta instruction").
