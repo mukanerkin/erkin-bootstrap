@@ -692,9 +692,9 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::ListLen => Ok(self.list(f, a[0])?.len() as u64),
             MetaFn::Error => {
                 let mut msg = self.string(f, a[1], mem, "a string")?;
-                // The `{ad}` placeholder: if the handle is an item with a name, it is replaced by that name.
+                // The `{name}` placeholder: if the handle is an item with a name, it is replaced by that name.
                 if let Some(n) = self.item_name(a[0]) {
-                    msg = msg.replace("{ad}", user_name(&n));
+                    msg = msg.replace("{name}", user_name(&n));
                 }
                 let span = self.entry(a[0]).map(|(_, s)| *s).unwrap_or(at);
                 Err(diag::contract_error(self.contract, &msg, Some(span)))
@@ -1034,12 +1034,12 @@ mod tests {
         let c = Cell::new(0);
         let mut h = new_host(&c);
         let nm = mc(MetaFn::Name, vec![s(1)]);
-        let e = run(&mut h, &["`{ad}` undefined; {ad} again", "counter"], mc(MetaFn::Error, vec![nm, s(0)])).unwrap_err();
+        let e = run(&mut h, &["`{name}` undefined; {name} again", "counter"], mc(MetaFn::Error, vec![nm, s(0)])).unwrap_err();
         assert_eq!(e.code, "E0045", "meta.error must give E0045");
-        assert!(e.message.contains("`counter` undefined; counter again"), "{{ad}} must be replaced by the name at every occurrence: {}", e.message);
+        assert!(e.message.contains("`counter` undefined; counter again"), "{{name}} must be replaced by the name at every occurrence: {}", e.message);
         // For an unnamed item the text stays as is.
-        let e = run(&mut h, &["`{ad}` unnamed"], mc(MetaFn::Error, vec![mc(MetaFn::Int, vec![i(1)]), s(0)])).unwrap_err();
-        assert!(e.message.contains("`{ad}` unnamed"), "the placeholder must stay for an unnamed item: {}", e.message);
+        let e = run(&mut h, &["`{name}` unnamed"], mc(MetaFn::Error, vec![mc(MetaFn::Int, vec![i(1)]), s(0)])).unwrap_err();
+        assert!(e.message.contains("`{name}` unnamed"), "the placeholder must stay for an unnamed item: {}", e.message);
     }
 
     #[test]
@@ -1332,9 +1332,9 @@ mod tests {
     fn internal_prefix_is_hidden() {
         let c = Cell::new(0);
         let mut h = new_host(&c);
-        let e = run(&mut h, &["`{ad}` undefined", "$object$helper"], mc(MetaFn::Error, vec![mc(MetaFn::Name, vec![s(1)]), s(0)])).unwrap_err();
-        assert!(e.message.contains("`helper` undefined") && !e.message.contains('$'), "{{ad}} must not show the internal prefix: {}", e.message);
-        let e = run(&mut h, &["`{ad}` undefined", "$while$L3"], mc(MetaFn::Error, vec![mc(MetaFn::Name, vec![s(1)]), s(0)])).unwrap_err();
+        let e = run(&mut h, &["`{name}` undefined", "$object$helper"], mc(MetaFn::Error, vec![mc(MetaFn::Name, vec![s(1)]), s(0)])).unwrap_err();
+        assert!(e.message.contains("`helper` undefined") && !e.message.contains('$'), "{{name}} must not show the internal prefix: {}", e.message);
+        let e = run(&mut h, &["`{name}` undefined", "$while$L3"], mc(MetaFn::Error, vec![mc(MetaFn::Name, vec![s(1)]), s(0)])).unwrap_err();
         assert!(e.message.contains("`$while$L3` undefined"), "a contract-generated name must stay as is: {}", e.message);
         // name_text writes the user's name too.
         let place = || vec![Inst::AddrLocal(0)];

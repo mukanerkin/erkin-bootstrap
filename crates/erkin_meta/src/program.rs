@@ -1536,12 +1536,12 @@ fn main() { return 0 }
 
     #[test]
     fn param_node_at_its_own_location() {
-        // `meta.error(the second parameter of the first function, "`{ad}` parameter")`
+        // `meta.error(the second parameter of the first function, "`{name}` parameter")`
         let src = "fn f(a, bc) {\n return a\n}";
         let param = ch(ch(mc(MetaFn::Child, vec![p(0), i(0)]), 0), 1);
-        let e = err(vec![drop_(mc(MetaFn::Error, vec![param, s(0)])), ret(i(0))], &["`{ad}` parameter"], src);
+        let e = err(vec![drop_(mc(MetaFn::Error, vec![param, s(0)])), ret(i(0))], &["`{name}` parameter"], src);
         assert_eq!(e.span, Some(Span::new(1, 9)), "a param node must carry its own location");
-        assert!(e.message.contains("`bc` parameter"), "{{ad}} must be replaced by the parameter's name: {}", e.message);
+        assert!(e.message.contains("`bc` parameter"), "{{name}} must be replaced by the parameter's name: {}", e.message);
     }
 
     #[test]

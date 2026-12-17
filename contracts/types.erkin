@@ -171,7 +171,7 @@ contract types {
             if st != 0 {
                 return st
             }
-            meta.error(tn, "unknown type name `{ad}`; integer types: u8 u16 u32 u64 i8 i16 i32 i64 word, or a `struct` name")
+            meta.error(tn, "unknown type name `{name}`; integer types: u8 u16 u32 u64 i8 i16 i32 i64 word, or a `struct` name")
         }
         let e = type_code(meta.child(tn, 0), c)
         if k == 29 {
@@ -469,7 +469,7 @@ contract types {
         }
         if cls(st, c) != 3 {
             msg_start(c)
-            msg_str(c, "field access `.{ad}` on a value that is not a struct: its type is ")
+            msg_str(c, "field access `.{name}` on a value that is not a struct: its type is ")
             msg_type(c, bt)
             msg_str(c, "; a field is read only on a struct or a pointer to a struct")
             msg_fail(h, c)
@@ -480,7 +480,7 @@ contract types {
             msg_start(c)
             msg_str(c, "struct `")
             msg_name(c, meta.map_get(sd, 0))
-            msg_str(c, "` has no field `{ad}`")
+            msg_str(c, "` has no field `{name}`")
             msg_fail(h, c)
         }
         return info
@@ -1211,7 +1211,7 @@ contract types {
             let r = type_code(rt, c)
             if is_agg(r, c) {
                 msg_start(c)
-                msg_str(c, "function `{ad}` cannot return a value of type ")
+                msg_str(c, "function `{name}` cannot return a value of type ")
                 msg_type(c, r)
                 msg_str(c, " (structs/arrays are not carried by value); return a pointer: `-> *")
                 type_text(c, r)
@@ -1222,7 +1222,7 @@ contract types {
             meta.set_type(f, 0)
         } else {
             if load64(c) != 0 {
-                meta.error(f, "the return type of function `{ad}` must be written (required at `@sys` and above): like `-> u64`")
+                meta.error(f, "the return type of function `{name}` must be written (required at `@sys` and above): like `-> u64`")
             }
             meta.list_push(sig, 9)
         }
@@ -1236,9 +1236,9 @@ contract types {
                 let q = type_code(pt, c)
                 if is_agg(q, c) {
                     msg_start(c)
-                    msg_str(c, "parameter `{ad}` cannot be passed as a value of type ")
+                    msg_str(c, "parameter `{name}` cannot be passed as a value of type ")
                     msg_type(c, q)
-                    msg_str(c, " (structs/arrays are not carried by value); use a pointer: `{ad}: *")
+                    msg_str(c, " (structs/arrays are not carried by value); use a pointer: `{name}: *")
                     type_text(c, q)
                     msg_str(c, "`")
                     msg_fail(p, c)
@@ -1247,7 +1247,7 @@ contract types {
                 meta.set_type(p, 0)
             } else {
                 if load64(c) != 0 {
-                    meta.error(p, "the type of parameter `{ad}` must be written (required at `@sys` and above): like `{ad}: u64`")
+                    meta.error(p, "the type of parameter `{name}` must be written (required at `@sys` and above): like `{name}: u64`")
                 }
                 meta.list_push(sig, 9)
             }
