@@ -1,6 +1,6 @@
 // expected-exit: 0
-// Başvurudaki test 3: "2NNN/00EE: alt program çağır ve dön".
-// 0x200: 2206 (0x206'yı çağır); 0x202: 600A; 0x204: 1204 (dur); 0x206: 00EE (dön).
+// Test 3 of the reference: "2NNN/00EE: call a subroutine and return".
+// 0x200: 2206 (call 0x206); 0x202: 600A; 0x204: 1204 (halt); 0x206: 00EE (return).
 @sys
 use cpu
 
@@ -9,11 +9,11 @@ static ROM: [u8; 8] = [0x22, 0x06, 0x60, 0x0A, 0x12, 0x04, 0x00, 0xEE]
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 8) == 0 { return 90 }
-    adim(&c)                                // 2206: çağır → pc = 0x206, sp = 1
+    if rom_load(&c, &ROM, 8) == 0 { return 90 }
+    step(&c)                                // 2206: call → pc = 0x206, sp = 1
     if c.pc != 0x206 { return 1 }
     if c.sp != 1 { return 2 }
-    adim(&c)                                // 00EE: dön → pc = 0x202, sp = 0
+    step(&c)                                // 00EE: return → pc = 0x202, sp = 0
     if c.pc != 0x202 { return 3 }
     if c.sp != 0 { return 4 }
     return 0

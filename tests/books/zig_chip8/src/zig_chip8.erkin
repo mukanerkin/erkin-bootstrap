@@ -1,20 +1,20 @@
-// CHIP-8 emülatörü (kitap 4 capstone'unun Erkin portu): demo ROM'u yükler, 200 adım çalıştırır ve
-// ekranı basar. Klavye ve gerçek zamanlama yok; çıktı belirlenimci (demo ROM rastgele opcode
-// CXNN'i kullanmaz, tohum yalnız başvurudaki gibi işletim sisteminden alınır).
+// CHIP-8 emulator (the Erkin port of book 4's capstone): loads the demo ROM, runs 200 steps and prints the
+// display. There is no keyboard or real timing; the output is deterministic (the demo ROM does not use the random opcode
+// CXNN, and the seed is taken from the operating system only as in the reference).
 @sys
 use cpu, screen, rom, io, rand
 
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, rng_seed_os())
-    if rom_yukle(&c, &DEMO, DEMO_UZUNLUK) == 0 {
-        eprint("hata: ROM belleğe sığmıyor\n")
+    if rom_load(&c, &DEMO, DEMO_LENGTH) == 0 {
+        eprint("error: the ROM does not fit in memory\n")
         return 1
     }
-    // Demo ROM kısa; birkaç yüz adımda ekran kararlı hale gelir.
+    // The demo ROM is short; the display settles within a few hundred steps.
     for k in 0..200 {
-        adim(&c)
+        step(&c)
     }
-    ekran_ciz(&c)
+    screen_draw(&c)
     return 0
 }

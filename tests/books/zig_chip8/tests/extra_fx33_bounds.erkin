@@ -1,5 +1,5 @@
 // expected-exit: 0
-// FX33 (LD B, Vx): yüzler, onlar, birler I, I+1, I+2'ye. Sınırlar: 255 → 2 5 5, 0 → 0 0 0,
+// FX33 (LD B, Vx): hundreds, tens, ones to I, I+1, I+2. Bounds: 255 → 2 5 5, 0 → 0 0 0,
 // 7 → 0 0 7.
 @sys
 use cpu
@@ -9,18 +9,18 @@ static ROM: [u8; 18] = [0x60, 0xFF, 0xA3, 0x00, 0xF0, 0x33, 0x61, 0x00, 0xA3, 0x
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 18) == 0 { return 90 }
+    if rom_load(&c, &ROM, 18) == 0 { return 90 }
     for k in 0..9 {
-        adim(&c)
+        step(&c)
     }
-    if c.bellek[0x300] != 2 { return 1 }
-    if c.bellek[0x301] != 5 { return 2 }
-    if c.bellek[0x302] != 5 { return 3 }
-    if c.bellek[0x310] != 0 { return 4 }
-    if c.bellek[0x311] != 0 { return 5 }
-    if c.bellek[0x312] != 0 { return 6 }
-    if c.bellek[0x320] != 0 { return 7 }
-    if c.bellek[0x321] != 0 { return 8 }
-    if c.bellek[0x322] != 7 { return 9 }
+    if c.memory[0x300] != 2 { return 1 }
+    if c.memory[0x301] != 5 { return 2 }
+    if c.memory[0x302] != 5 { return 3 }
+    if c.memory[0x310] != 0 { return 4 }
+    if c.memory[0x311] != 0 { return 5 }
+    if c.memory[0x312] != 0 { return 6 }
+    if c.memory[0x320] != 0 { return 7 }
+    if c.memory[0x321] != 0 { return 8 }
+    if c.memory[0x322] != 7 { return 9 }
     return 0
 }

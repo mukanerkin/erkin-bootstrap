@@ -1,27 +1,27 @@
-// 64×32 monokrom ekranı terminale çizer (başvurudaki `ekran.zig`): açık piksel `##`, kapalı iki
-// boşluk, her satırın sonunda `\n`. Bütün kare önce sabit bir tampona yazılır, sonra tek `write`
-// ile basılır (başvurunun 8 KiB'lık arabellekli yazıcısının karşılığı).
+// Draws the 64×32 monochrome display to the terminal (`display.zig` in the reference): a lit pixel is `##`, an unlit one two
+// spaces, and `\n` at the end of every row. The whole frame is first written into a fixed buffer, then printed with a single `write`
+// (the counterpart of the reference's writer with an 8 KiB buffer).
 @sys
 use cpu, io
 
-// EKRAN_Y satır × (EKRAN_G × 2 + 1) bayt.
-const KARE_BOYUTU = 4128
-static KARE: [u8; KARE_BOYUTU]
+// SCREEN_H rows × (SCREEN_W × 2 + 1) bytes.
+const FRAME_SIZE = 4128
+static FRAME: [u8; FRAME_SIZE]
 
-pub fn ekran_ciz(c: *Cpu) -> u64 {
+pub fn screen_draw(c: *Cpu) -> u64 {
     let k: u64 = 0
-    for y in 0..EKRAN_Y {
-        for x in 0..EKRAN_G {
+    for y in 0..SCREEN_H {
+        for x in 0..SCREEN_W {
             let ch: u8 = ' '
-            if c.ekran[y * EKRAN_G + x] != 0 {
+            if c.display[y * SCREEN_W + x] != 0 {
                 ch = '#'
             }
-            KARE[k] = ch
-            KARE[k + 1] = ch
+            FRAME[k] = ch
+            FRAME[k + 1] = ch
             k = k + 2
         }
-        KARE[k] = '\n'
+        FRAME[k] = '\n'
         k = k + 1
     }
-    return print_n(&KARE, k)
+    return print_n(&FRAME, k)
 }

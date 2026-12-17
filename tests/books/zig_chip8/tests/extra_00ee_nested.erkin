@@ -1,7 +1,7 @@
 // expected-exit: 0
-// 00EE (RET), iç içe iki çağrı: yığın son giren ilk çıkar. 2NNN dönüş adresi olarak bir sonraki
-// komutun adresini (pc + 2) yığına koyar; 00EE onu geri alır.
-// 0x200: 2206 · 0x202: 1202 (dur) · 0x204: 0000 · 0x206: 220A · 0x208: 00EE · 0x20A: 00EE
+// 00EE (RET), two nested calls: the stack is last in, first out. 2NNN pushes the address of the next
+// instruction (pc + 2) as the return address; 00EE pops it back.
+// 0x200: 2206 · 0x202: 1202 (halt) · 0x204: 0000 · 0x206: 220A · 0x208: 00EE · 0x20A: 00EE
 @sys
 use cpu
 
@@ -10,18 +10,18 @@ static ROM: [u8; 12] = [0x22, 0x06, 0x12, 0x02, 0x00, 0x00, 0x22, 0x0A, 0x00, 0x
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 12) == 0 { return 90 }
-    adim(&c)                                // 2206
+    if rom_load(&c, &ROM, 12) == 0 { return 90 }
+    step(&c)                                // 2206
     if c.pc != 0x206 { return 1 }
-    if c.yigin[0] != 0x202 { return 2 }
-    adim(&c)                                // 220A
+    if c.stack[0] != 0x202 { return 2 }
+    step(&c)                                // 220A
     if c.pc != 0x20A { return 3 }
     if c.sp != 2 { return 4 }
-    if c.yigin[1] != 0x208 { return 5 }
-    adim(&c)                                // 00EE → 0x208
+    if c.stack[1] != 0x208 { return 5 }
+    step(&c)                                // 00EE → 0x208
     if c.pc != 0x208 { return 6 }
     if c.sp != 1 { return 7 }
-    adim(&c)                                // 00EE → 0x202
+    step(&c)                                // 00EE → 0x202
     if c.pc != 0x202 { return 8 }
     if c.sp != 0 { return 9 }
     return 0

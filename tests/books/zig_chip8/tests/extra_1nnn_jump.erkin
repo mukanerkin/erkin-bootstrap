@@ -1,5 +1,5 @@
 // expected-exit: 0
-// 1NNN (JP addr): pc = NNN; yığına dokunmaz. Kendine atlayan komut pc'yi yerinde tutar.
+// 1NNN (JP addr): pc = NNN; does not touch the stack. An instruction that jumps to itself keeps pc in place.
 // 0x200: 1204 · 0x202: 0000 · 0x204: 1204
 @sys
 use cpu
@@ -9,11 +9,11 @@ static ROM: [u8; 6] = [0x12, 0x04, 0x00, 0x00, 0x12, 0x04]
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 6) == 0 { return 90 }
-    adim(&c)
+    if rom_load(&c, &ROM, 6) == 0 { return 90 }
+    step(&c)
     if c.pc != 0x204 { return 1 }
     if c.sp != 0 { return 2 }
-    adim(&c)
+    step(&c)
     if c.pc != 0x204 { return 3 }
     return 0
 }

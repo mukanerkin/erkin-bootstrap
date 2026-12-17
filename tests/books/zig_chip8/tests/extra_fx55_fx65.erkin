@@ -1,6 +1,6 @@
 // expected-exit: 0
-// FX55 (LD [I], Vx): V0..VX → bellek[I..I+X]; FX65 (LD Vx, [I]) tersini yapar. X'ten sonraki
-// bellek ve yazmaçlar değişmez. I değişmez (başvurudaki gibi, SUPER-CHIP/modern davranış).
+// FX55 (LD [I], Vx): V0..VX → memory[I..I+X]; FX65 (LD Vx, [I]) does the reverse. The memory and registers after X
+// do not change. I does not change (as in the reference, SUPER-CHIP/modern behavior).
 @sys
 use cpu
 
@@ -9,17 +9,17 @@ static ROM: [u8; 22] = [0x60, 0x11, 0x61, 0x22, 0x62, 0x33, 0xA3, 0x00, 0xF2, 0x
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 22) == 0 { return 90 }
+    if rom_load(&c, &ROM, 22) == 0 { return 90 }
     for k in 0..5 {
-        adim(&c)                            // V0..V2, I = 0x300, F255
+        step(&c)                            // V0..V2, I = 0x300, F255
     }
-    if c.bellek[0x300] != 0x11 { return 1 }
-    if c.bellek[0x301] != 0x22 { return 2 }
-    if c.bellek[0x302] != 0x33 { return 3 }
-    if c.bellek[0x303] != 0 { return 4 }
+    if c.memory[0x300] != 0x11 { return 1 }
+    if c.memory[0x301] != 0x22 { return 2 }
+    if c.memory[0x302] != 0x33 { return 3 }
+    if c.memory[0x303] != 0 { return 4 }
     if c.i != 0x300 { return 5 }
     for k in 0..5 {
-        adim(&c)                            // V0..V2 = 0, V3 = 0x44, F165
+        step(&c)                            // V0..V2 = 0, V3 = 0x44, F165
     }
     if c.v[0] != 0x11 { return 6 }
     if c.v[1] != 0x22 { return 7 }

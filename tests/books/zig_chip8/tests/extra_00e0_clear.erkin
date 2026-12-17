@@ -1,5 +1,5 @@
 // expected-exit: 0
-// 00E0 (CLS): ekranın 64×32 pikselinin hepsi kapanır. Önce font '0' çizilir, sonra temizlenir.
+// 00E0 (CLS): all 64×32 pixels of the display turn off. First the font '0' is drawn, then cleared.
 @sys
 use cpu
 
@@ -8,17 +8,17 @@ static ROM: [u8; 8] = [0xA0, 0x00, 0x60, 0x00, 0xD0, 0x05, 0x00, 0xE0]
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 8) == 0 { return 90 }
-    adim(&c)                                // A000: I = 0
-    adim(&c)                                // 6000: V0 = 0
-    adim(&c)                                // D005: (0,0)'a 5 satır
-    if c.ekran[0] != 1 { return 1 }
-    adim(&c)                                // 00E0
-    let acik: u64 = 0
+    if rom_load(&c, &ROM, 8) == 0 { return 90 }
+    step(&c)                                // A000: I = 0
+    step(&c)                                // 6000: V0 = 0
+    step(&c)                                // D005: 5 rows at (0,0)
+    if c.display[0] != 1 { return 1 }
+    step(&c)                                // 00E0
+    let lit: u64 = 0
     for k in 0..2048 {
-        acik = acik + (c.ekran[k] as u64)
+        lit = lit + (c.display[k] as u64)
     }
-    if acik != 0 { return 2 }
+    if lit != 0 { return 2 }
     if c.pc != 0x208 { return 3 }
     return 0
 }

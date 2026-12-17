@@ -1,6 +1,6 @@
 // expected-exit: 0
-// 2NNN (CALL addr): sp artar, dönüş adresi (çağrıdan sonraki komut) yığına, pc = NNN.
-// 0x200: 00E0 · 0x202: 2ABC → yigin[0] = 0x204, sp = 1, pc = 0xABC.
+// 2NNN (CALL addr): sp grows, the return address (the instruction after the call) goes on the stack, pc = NNN.
+// 0x200: 00E0 · 0x202: 2ABC → stack[0] = 0x204, sp = 1, pc = 0xABC.
 @sys
 use cpu
 
@@ -9,11 +9,11 @@ static ROM: [u8; 4] = [0x00, 0xE0, 0x2A, 0xBC]
 fn main() -> u64 {
     let c: Cpu
     cpu_init(&c, 0)
-    if rom_yukle(&c, &ROM, 4) == 0 { return 90 }
-    adim(&c)
-    adim(&c)
+    if rom_load(&c, &ROM, 4) == 0 { return 90 }
+    step(&c)
+    step(&c)
     if c.pc != 0xABC { return 1 }
     if c.sp != 1 { return 2 }
-    if c.yigin[0] != 0x204 { return 3 }
+    if c.stack[0] != 0x204 { return 3 }
     return 0
 }
