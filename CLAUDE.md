@@ -1,49 +1,48 @@
-# Erkin / uncle — çalışma kuralları
+# Erkin / uncle — working rules
 
-Erkin, assembly seviyesinden başlayan ve kontratlarla genişleyen evrensel bir dil.
-`uncle` (UNiversal Computer Language Erkin) onun tek ikililik araç zinciri.
-Bootstrap dili Rust.
+Erkin is a universal language that starts at the assembly level and grows through contracts.
+`uncle` (UNiversal Computer Language Erkin) is its single-binary toolchain.
+The bootstrap language is Rust.
 
-## Belgeler
-- Tasarım (onaylı): `docs/superpowers/specs/uncle-design/`. `README.md` bölüm dizinidir;
-  yalnız işinin gerektirdiği bölüm dosyasını oku (`05-cekirdek-dil.md` gibi).
-- Uygulama planları: `docs/superpowers/plans/<aşama>/`. Önce `00-ortak.md`, sonra
-  yalnız kendi `gorev-NN.md` dosyaların. Bir görev alan oturum **yalnız
-  kendi görevlerini** uygular.
-- Dilin bugünkü tanımı: `docs/spec.md` (M1 sonunda oluşur)
+## Documents
+- Design (approved): `docs/superpowers/specs/uncle-design/`. `README.md` is the section index;
+  read only the section file your work needs.
+- Implementation plans: `docs/superpowers/plans/<stage>/`. Read the shared file (`00-*.md`) first,
+  then only your own task files. A session that takes a task implements **only its own tasks**.
+- The language as it is today: `docs/spec.md`.
 
-## Değişmez kurallar
-- **Dil:** tanımlayıcılar, dosya ve crate adları İngilizce. Yorumlar, `///`/`//!`
-  belge yorumları, teşhis metinleri ve commit mesajları Türkçe. Test fonksiyonu
-  adları ASCII Türkçe (`bos_main_sifir_ile_cikar`), assert mesajları tam Türkçe.
-- **`unsafe` yok.** Gerekli görünürse dur ve ana oturuma sor; önce güvenli bir imza aranır.
-- **Sıfır dış crate.** Yalnız `std` ve workspace içi yollar. LLVM, assembler,
-  linker, libc yok.
-- **Sessizlik yasağı:** tanınmayan her şey adıyla teşhis edilir, çıkış kodu 2,
-  stdout boş, çıktı dosyası yazılmaz. Hiçbir şey sessizce yok sayılmaz.
-- Teşhis metinleri yalnız `crates/erkin_syntax/src/diag.rs`'teki kurucularda durur.
-- Üretilen ikilide hiçbir segment hem yazılabilir hem çalıştırılabilir olamaz (W^X).
-- Kodlayıcı testlerinde beklenen baytlar Intel kılavuzundan türetilir, kodun
-  çıktısından kopyalanmaz.
-- Tasarım kararı (yeni sözdizimi, yeni dosya ekseni, kuralı gevşetmek) sormadan
-  alınmaz. Planda olmayan bir karar gerekirse **dur ve ana oturuma/kullanıcıya sor.**
+## Invariant rules
+- **Language: English everywhere.** Erkin is an open-source project for an international audience.
+  Identifiers, file and crate names, comments, `///`/`//!` doc comments, diagnostic texts, test
+  names, assert messages, documentation and commit messages are all English — in Rust and in
+  Erkin (contracts, `erkin-contracts`, test programs, book ports). The only exception is reference
+  data that must match an external source byte for byte (e.g. the output of a Turkish book's
+  program); mark such data as reference data where it lives.
+- **No `unsafe`.** If it seems necessary, stop and ask the main session; look for a safe signature first.
+- **Zero external crates.** Only `std` and in-workspace paths. No LLVM, assembler, linker or libc.
+- **No silence:** everything unrecognised is diagnosed by name, exit code 2, empty stdout, no output
+  file written. Nothing is silently ignored.
+- Diagnostic texts live only in the constructors in `crates/erkin_syntax/src/diag.rs`.
+- No segment of a generated binary may be both writable and executable (W^X).
+- Expected bytes in encoder tests are derived from the Intel manual, never copied from the code's output.
+- **The core stays clean:** only needs common to every kind of project go into the core; everything
+  else is a contract or an Erkin library (`erkin-contracts`).
+- Design decisions (new syntax, a new file axis, relaxing a rule) are never taken without asking.
+  If a decision is needed that the plan does not cover, **stop and ask the main session / the user.**
 
-## Ritüel
-- **TDD:** önce test yazılır, başarısız olduğu görülür, sonra kod yazılır.
-- Her değişiklikten sonra `cargo test` hepsi yeşil olmalı ve `cargo build`
-  sıfır uyarı vermeli.
-- Birleştirmeden önce testler paralel yükte de koşturulur:
-  `cargo test -q -- --test-threads=64` en az 5 tur. Tek tur aralıklı hatayı
-  kaçırır (M2'de geçici dizin çakışması böyle yakalandı).
-- Testlerdeki geçici dizinler `temp_dir` yardımcısından alınır, elle ad uydurulmaz.
-- **Ölçmeden "çalışıyor" denmez:** her iddianın arkasında çalıştırılmış bir
-  komut ve çıktısı olur.
-- Her plan görevi kendi commit'iyle biter. Commit mesajı Türkçe ve gerekçeli olur,
-  sonuna `Co-Authored-By` satırı eklenir.
+## Ritual
+- **TDD:** write the test first, watch it fail, then write the code.
+- After every change `cargo test` must be all green and `cargo build` must produce zero warnings.
+- Before merging, run the tests under parallel load as well: `cargo test -q -- --test-threads=64`
+  at least 5 rounds. One round misses intermittent failures.
+- Temporary directories in tests come from the `temp_dir` helper; never invent names by hand.
+- **Never claim "it works" without measuring:** every claim is backed by a command that was run and its output.
+- Every plan task ends with its own commit. Commit messages are English, explain the why, and end
+  with a `Co-Authored-By` line.
 
-## Çalışma düzeni
-Ana oturum proje yöneticisidir: görevleri alt oturumlara brifingle verir, sonuçları
-inceler ve birleştirir. Alt oturum işini bitirince kısa bir rapor yazar:
-- **Yaptım:** neler yapıldı
-- **Ölçtüm:** hangi komutlar çalıştırıldı, sonuçları ne oldu
-- **Atladım/Sordum:** neler atlandı, neler soruldu, ve sebebi
+## Way of working
+The main session is the project manager: it hands tasks to sub-sessions with a brief, reviews and
+merges the results. When a sub-session finishes it writes a short report:
+- **Done:** what was done
+- **Measured:** which commands were run and what they printed
+- **Skipped/Asked:** what was skipped or asked, and why
