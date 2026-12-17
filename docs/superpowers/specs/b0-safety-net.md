@@ -1,159 +1,164 @@
-# Basamak 0 — Güvenlik ağı: programı meta-VM'de koşturmak — tasarım
+# Step 0 — Safety net: running the program in the meta-VM — design
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **Basamak 0 tamam** (2026-12-12, `2fa12ee`)
+Date: 2026-12-12 · Status: **approved by the user** (2026-12-12) · **Step 0 complete** (2026-12-12, `2fa12ee`)
 
-> **Durum.** Bitiş ölçütü karşılandı: çapraz tarama 97 programı ve 16 `uncle test` testini iki hedefte
-> koşturdu, kod üretici ile VM arasında fark çıkmadı; `tests/b0/` altındaki hatalı örnekler VM'de E0067/
-> E0068/E0069 ile dosya:satır ve fonksiyon adıyla teşhis edilir, makine kodunda çöker (136/139).
-> `uncle run tests/m43/sha256 with target:vm` üç doğru özeti basar. 848 test, 5 stres turu yeşil; M1–M5
-> ikilileri bayt bayt aynı. Komut biçimi kullanıcı kararlarıyla isimli oldu (§3).
+> **Status.** The completion criterion was met: the cross sweep ran 97 programs and 16 `uncle test` tests on both
+> targets, and no difference came up between the code generator and the VM; the faulty examples under `tests/b0/`
+> are diagnosed in the VM with E0067/E0068/E0069, with file:line and function name, and crash in machine code
+> (136/139). `uncle run tests/m43/sha256 with target:vm` prints the three correct digests. 848 tests, 5 stress
+> rounds green; the M1–M5 binaries byte-identical. The command form became named by user decisions (§3).
 
-Üst belgeler: [uncle-design/](uncle-design/README.md) (§4.5 profil ve config, §8.1 yetenek merdiveni),
-[m5-thomas-preparation.md](m5-thomas-preparation.md), dilin bugünkü tanımı [docs/spec.md](../../spec.md).
-Çelişirse üst belge kazanır; çelişki buraya yazılır.
+Parent documents: [uncle-design/](uncle-design/README.md) (§4.5 profile and config, §8.1 capability ladder),
+[m5-thomas-preparation.md](m5-thomas-preparation.md), the language as it is today [docs/spec.md](../../spec.md).
+If they conflict, the parent document wins; the conflict is written down here.
 
-## 1. Amaç ve neden
+## 1. Purpose and why
 
-Kullanıcının önceki dil denemeleri (cyberlang, cw-lang, kam) üretilen programların segfault'larında
-boğuldu; kam'da self-host sabit noktası (Rust ile derlenen derleyici = kendini derleyen derleyici)
-doğruluk sanıldı ama derleyici başka programları derleyemedi. Yetenek merdiveninin ilk basamağı bu
-yüzden bir güvenlik ağıdır:
+The user's earlier language attempts (cyberlang, cw-lang, kam) drowned in segfaults of the programs they produced;
+in kam the self-hosting fixed point (the compiler built with Rust = the compiler that compiles itself) was taken
+for correctness, but the compiler could not compile other programs. So the first step of the capability ladder is
+a safety net:
 
-1. **Segfault yerine teşhis.** Erkin programı makine kodu yerine uncle'ın meta-VM'inde koşturulabilir;
-   VM her bellek erişimini denetler, geçersiz erişimi **dosya:satır:sütun ve fonksiyon adıyla** bildirir.
-2. **Derleyiciyi bağımsız bir çalıştırıcıyla ölçmek.** Aynı program makine kodu ve VM ile koşturulur,
-   çıktılar karşılaştırılır. Fark, kod üreticinin (ya da VM'in) hatasıdır. Bu, derleyiciyi kendisiyle
-   değil, ikinci bir uygulamayla ölçer.
-3. **Kitap projeleri için düzen.** Sonraki basamakların kabul testleri (kitap projelerinin başvuru
-   çıktıları) `uncle test` ile, iki hedefte birden koşar.
+1. **A diagnostic instead of a segfault.** An Erkin program can be run in uncle's meta-VM instead of as machine
+   code; the VM checks every memory access and reports an invalid access **with file:line:column and function
+   name**.
+2. **Measuring the compiler with an independent executor.** The same program is run as machine code and in the
+   VM, and the outputs are compared. A difference is a bug in the code generator (or the VM). This measures the
+   compiler not against itself but against a second implementation.
+3. **A layout for book projects.** The acceptance tests of later steps (the reference outputs of the book
+   projects) run with `uncle test`, on both targets at once.
 
-**Bitiş ölçütü:**
-- Mevcut bütün uçtan uca programlar (`tests/e2e`, `tests/m3`…`tests/m5`; SHA-256 dahil) `x86_64-linux-elf`
-  ve `vm` hedeflerinde aynı çıkış kodunu ve stdout'u verir. `raw` kullanan programlar açık bir listede
-  ve VM'de E0065 ile reddedilir (sessizce atlanmaz).
-- Bilerek yazılmış hatalı programlar (sınır dışı okuma/yazma, sıfıra bölme, sonsuz özyineleme) `vm`
-  hedefinde segfault yerine adıyla teşhis edilir; makine kodunda çöker (128+sinyal).
+**Completion criterion:**
+- Every existing end-to-end program (`tests/e2e`, `tests/m3`…`tests/m5`; SHA-256 included) gives the same exit
+  code and stdout on the `x86_64-linux-elf` and `vm` targets. Programs that use `raw` are in an explicit list and
+  are rejected in the VM with E0065 (they are not silently skipped).
+- Deliberately faulty programs (out-of-bounds read/write, division by zero, infinite recursion) are diagnosed by
+  name on the `vm` target instead of segfaulting; in machine code they crash (128+signal).
 
-**Hedef dışı:** çökme raporu (makine kodunda çöken fonksiyonun adı) bu basamakta yok; fonksiyon adresi
-yeteneği gerektirdiği için **basamak 3'te bir kontrat** olarak gelir (listelenmeyen kontrat ikiliye bayt
-eklemez, normal ikililer değişmez). Nesne başına sınır denetimi (aynı çerçevedeki komşu yerele taşma) yok;
-§4'e bakın.
+**Out of scope:** a crash report (the name of the function that crashed in machine code) is not part of this
+step; because it needs the function-address capability, it comes **in step 3 as a contract** (an unlisted contract
+adds no bytes to the binary, normal binaries do not change). Per-object bounds checking (overflowing into a
+neighbouring local in the same frame) is not included; see §4.
 
-## 2. Yaklaşımlar
+## 2. Approaches
 
-| | Yol | Neden seçilmedi / seçildi |
+| | Path | Why it was not / was chosen |
 |---|---|---|
-| A | **Programı meta-VM'de koşturmak** | **Seçildi.** VM kontratlar için zaten aynı IR'ı yorumluyor ve belleği denetliyor; ek olarak ikinci bağımsız çalıştırıcı olur. |
-| B | Makine koduna sınır denetimi eklemek | Her ikiliyi büyütür, yavaşlatır, bayt özdeşliğini bozar; derleyicinin kendi hatalarını yakalamaz. |
-| C | Yalnız çökme raporu | Yeri gösterir, nedeni göstermez; derleyici hatası yakalamaz. Basamak 3'e (kontrat). |
+| A | **Running the program in the meta-VM** | **Chosen.** The VM already interprets the same IR for contracts and checks memory; in addition it becomes a second, independent executor. |
+| B | Adding bounds checks to machine code | Grows and slows every binary, breaks byte identity; does not catch the compiler's own bugs. |
+| C | A crash report only | Shows the place, not the cause; does not catch compiler bugs. Moved to step 3 (as a contract). |
 
-**Kullanıcı düzeltmesi (2026-12-12):** profil bir derleme kipi değildir (tasarım §4.5: profil = projenin
-karakterini seçen kontrat demeti + ayarlar). Bu yüzden `profile = debug` yok; VM yeni bir ayar ekseni de
-değildir, **bir hedeftir**: `target = vm`.
+**User correction (2026-12-12):** a profile is not a build mode (design §4.5: profile = a bundle of contracts +
+settings that chooses the project's character). So there is no `profile = debug`; nor is the VM a new settings
+axis — **it is a target**: `target = vm`.
 
-## 3. Kullanıcıya görünen
+## 3. What the user sees
 
-- **Komut biçimi (kullanıcı kararı, 2026-12-12; bugünkü `to d` / `as ad` / `with -anahtar:değer` biçiminin yerini alır):**
-
-  ```
-  uncle run . to:out as:ornek with target:vm and profile:aerospace and args:"input:girdi.txt, repeat:5"
-  ```
-
-  - `to:<dizin>`, `as:<ad>`; `with`'ten sonra `anahtar:değer` öğeleri, aralarında `and` ya da `,`
-    (`with target:vm, layer:sys` da olur). İsimli olsun ki hem doğal konuşma gibi dursun hem neyin ne olduğu
-    belli olsun.
-  - Anahtarlar: config anahtarları (`layer`, `target`, `profile`, `contracts`) ve `args`. Bilinmeyen anahtar,
-    aynı anahtarın iki kez verilmesi, `and`/`,` eksikliği ya da fazlalığı CLI hatası (sessizce geçmez).
-  - Çok parçalı değer çift tırnakla gruplanır: `args:"input:girdi.txt, repeat:5"`, `contracts:"while, for"`.
-    Kabuk tırnağı kaldırır, uncle değeri **virgüllerden** böler, öğelerin baş/son boşluğunu kırpar (öğe içinde
-    boşluk olabilir). Virgül ya da baş/son boşluk içeren değer `{{ … }}` içinde yazılır ve olduğu gibi kalır
-    (kullanıcı kararı): `args:"title:{{Merhaba, dünya}}, repeat:5"` → `title:Merhaba, dünya`, `repeat:5`.
-    Kapanmamış `{{` ya da tek başına `}}` hata; grup içinde `}}` yazılamaz (bilinen sınır). Değer tırnak içinde
-    yazılır (tırnaksız `{…,…}`'yi bash açar). Boş öğe hata; `args:""` argümansız. `&` kullanılmaz: kabukta
-    komut ayırıcıdır.
-  - **İsimli program argümanları (kullanıcı kararı):** `args` öğeleri `ad:değer` biçiminde verilir, böylece
-    program değeri sıraya göre değil adına göre bulur. uncle öğeleri **olduğu gibi**, her biri bir argv girdisi
-    olarak geçirir (`argv(1)` = `input:girdi.txt`); adla arama programın işidir ve Basamak 1'in Erkin
-    kütüphanesinde bir yardımcıyla gelir. Böylece derlenmiş ikili doğrudan çalıştırıldığında da aynı biçim
-    geçerlidir: `./ornek input:girdi.txt repeat:5`. İsimsiz öğe (`args:"girdi.txt"`) de olur.
-  - `args` yalnız `run`'da (iki hedefte de); `argv(0)` program adıdır. `compile`/`check`'te `args` hata.
-  - Yalnız yeni biçim geçerlidir; eski biçim (`to out`, `with -layer:sys`) uncle'dan, testlerden ve belgelerden
-    kaldırılır.
-- `uncle run <kaynak> with target:vm`: programı VM'de koşturur. `config.erkin`'de `target = vm` de yazılabilir
-  (`with` config'i ezer, `profil < config < komut`).
-- `uncle compile … with target:vm` ve config'te `target = vm` ile `compile`: **E0070** ("`vm` hedefi yalnız
-  `run` ve `test` ile çalışır"). İleride taşınabilir `.e` biçimi bu hedefin derleme çıktısı olabilir.
-- `uncle test`: her test programı **iki hedefte** koşar; ikisi de beklentiyi tutmalı. Yeni başlıklar:
-  - `// argumanlar: input:girdi.txt, repeat:5` (`args` ile aynı kural: virgülle ayrılır; aynı kaçışlar),
-  - `// girdi: …` (stdin; kaçışlar aynı). Yoksa stdin boştur.
-  - `// hedef: x86_64-linux-elf` → yalnız o hedefte (ör. `raw` kullanan test). Başka değer E0021.
-  Test raporu hedefi adlandırır: `başarısız (vm): stdout …`. Makine kodu ve VM farklı sonuç verirse
-  `makine kodu ile vm farklı: …` der.
-- VM teşhisleri (program o ana kadar yazdığını yazmış olabilir; teşhis stderr'e, çıkış kodu **2**):
+- **Command form (user decision, 2026-12-12; replaces today's form `to d` / `as name` / `with -key:value`):**
 
   ```
-  hata[E0067]: vm: geçersiz bellek erişimi: 8 bayt okuma, adres 0x1f40
-    --> proje/src/dizi.erkin:12:9  (`topla` fonksiyonunda)
+  uncle run . to:out as:example with target:vm and profile:aerospace and args:"input:input.txt, repeat:5"
   ```
 
-## 4. VM'in program kipi
+  - `to:<dir>`, `as:<name>`; after `with`, `key:value` items separated by `and` or `,`
+    (`with target:vm, layer:sys` works too). Named, so that it reads like natural speech and it is clear what is
+    what.
+  - Keys: the config keys (`layer`, `target`, `profile`, `contracts`) and `args`. An unknown key, the same key
+    given twice, or a missing or extra `and`/`,` is a CLI error (it is not passed over silently).
+  - A multi-part value is grouped with double quotes: `args:"input:input.txt, repeat:5"`, `contracts:"while, for"`.
+    The shell removes the quotes; uncle splits the value **at commas** and trims leading/trailing whitespace from
+    items (an item may contain spaces). A value containing a comma or leading/trailing whitespace is written inside
+    `{{ … }}` and stays as it is (user decision): `args:"title:{{Hello, world}}, repeat:5"` → `title:Hello, world`,
+    `repeat:5`. An unclosed `{{` or a lone `}}` is an error; `}}` cannot be written inside a group (known limit).
+    The value is written in quotes (bash expands an unquoted `{…,…}`). An empty item is an error; `args:""` means
+    no arguments. `&` is not used: in the shell it is a command separator.
+  - **Named program arguments (user decision):** `args` items are given in the form `name:value`, so the program
+    finds a value by its name, not its position. uncle passes the items **as they are**, each as one argv entry
+    (`argv(1)` = `input:input.txt`); looking up by name is the program's job and comes with a helper in Step 1's
+    Erkin library. So the same form also works when the compiled binary is run directly:
+    `./example input:input.txt repeat:5`. Unnamed items (`args:"input.txt"`) work too.
+  - `args` only for `run` (on both targets); `argv(0)` is the program name. `args` in `compile`/`check` is an error.
+  - Only the new form is valid; the old form (`to out`, `with -layer:sys`) is removed from uncle, the tests and the
+    documents.
+- `uncle run <source> with target:vm`: runs the program in the VM. `target = vm` can also be written in
+  `config.erkin` (`with` overrides config, `profile < config < command`).
+- `uncle compile … with target:vm` and `compile` with `target = vm` in config: **E0070** ("the `vm` target works
+  only with `run` and `test`"). In the future the portable `.e` format could be this target's build output.
+- `uncle test`: every test program runs **on both targets**; both must meet the expectation. New headers:
+  - `// args: input:input.txt, repeat:5` (the same rule as `args`: separated by commas; the same escapes),
+  - `// stdin: …` (stdin; the same escapes). If absent, stdin is empty.
+  - `// target: x86_64-linux-elf` → only on that target (e.g. a test that uses `raw`). Any other value is E0021.
+  The test report names the target: `failed (vm): stdout …`. If machine code and the VM give different results it
+  says `machine code and vm differ: …`.
+- VM diagnostics (the program may already have written what it wrote up to that point; the diagnostic goes to
+  stderr, exit code **2**):
 
-- **Komutlar:** kontrat kipindeki bütün IR komutları aynı anlamla. Ek olarak:
-  - `Syscall`: aşağıdaki tabloda taklit edilir; başka numara **E0066** (numara ve bilinen ad mesajda).
-  - `Argc`/`Argv`: argümanlar VM belleğine NUL'lu dizeler olarak yazılır; `argv(0)` program adıdır.
-  - `Raw`: yorumlanamaz. Modül yüklenirken (çalışmadan önce) **E0065**, konum `raw` deyimi.
-  - `Meta`: program kipinde E0065 benzeri bir hata değil, **iç hata** (lower bunu üretmez).
-- **Bellek:** veri (dizeler, `static`'ler; ilk değerler kopyalı) + yığın çerçeveleri + `mmap` bölgeleri
-  ayrı aralıklarda. Her erişim ait olduğu canlı aralıkta olmalı; değilse **E0067** (genişlik, okuma/yazma,
-  adres). Dönen çerçevenin belleği geçersizleşir. `munmap` edilen bölge geçersizleşir.
-- **Sınırlar:** çerçeve belleği toplamı 8 MiB'ı aşarsa **E0069** (yığın taştı; makine kodundaki varsayılan
-  8 MiB yığını taklit eder). Program kipinde adım sınırı yoktur (makine kodu gibi).
-- **Aritmetik hatalar:** sıfıra bölme ve `sdiv(i64::MIN, -1)` **E0068** (makine kodunda SIGFPE, 136).
-- **Konum:** her IR komutu kaynak konumunu taşır (§5). Teşhis konumu hatayı doğuran komutun konumudur;
-  fonksiyon adı iç önek (`$<modül>$`) gizlenerek yazılır. Kontrat açılımından gelen konumda M3 kuralı
-  geçerli: *(`while` kontratının açtığı kodda)*.
-- **Bilinen sınır:** denetim aralık düzeyindedir. Bir yerel tamponun (`let ad[N]`) ya da `static`'in
-  taşması aynı çerçevedeki/veri bölgesindeki komşuya yazıyorsa yakalanmaz (makine kodunda da sessizdir).
-  Nesne başına denetim ileride bir iyileştirme olarak ele alınır.
+  ```
+  error[E0067]: vm: invalid memory access: 8-byte read, address 0x1f40
+    --> project/src/array.erkin:12:9  (in function `sum`)
+  ```
 
-**Taklit edilen sistem çağrıları** (x86-64 Linux numaraları; dönüş değerleri Linux gibi, hata `-errno`):
+## 4. The VM's program mode
 
-| No | Ad | VM'deki karşılığı |
+- **Instructions:** all IR instructions of contract mode, with the same meaning. In addition:
+  - `Syscall`: emulated per the table below; any other number is **E0066** (the number and the known name in the
+    message).
+  - `Argc`/`Argv`: the arguments are written into VM memory as NUL-terminated strings; `argv(0)` is the program name.
+  - `Raw`: cannot be interpreted. **E0065** while loading the module (before running), located at the `raw` statement.
+  - `Meta`: in program mode not an E0065-like error but an **internal error** (lower does not produce it).
+- **Memory:** data (strings, `static`s; initial values copied) + stack frames + `mmap` regions in separate ranges.
+  Every access must be inside the live range it belongs to; otherwise **E0067** (width, read/write, address). The
+  memory of a returned frame becomes invalid. A `munmap`ped region becomes invalid.
+- **Limits:** if the total frame memory exceeds 8 MiB, **E0069** (stack overflow; emulates the default 8 MiB stack
+  of machine code). There is no step limit in program mode (as with machine code).
+- **Arithmetic errors:** division by zero and `sdiv(i64::MIN, -1)` are **E0068** (SIGFPE in machine code, 136).
+- **Location:** every IR instruction carries a source location (§5). The diagnostic's location is that of the
+  instruction that caused the error; the function name is written with the internal prefix (`$<module>$`) hidden.
+  For a location coming from a contract expansion the M3 rule applies: *(in code expanded by the `while` contract)*.
+- **Known limit:** the check is at range level. An overflow of a local buffer (`let name[N]`) or a `static` that
+  writes into a neighbour in the same frame/data region is not caught (it is silent in machine code too).
+  Per-object checking is treated later as an improvement.
+
+**Emulated system calls** (x86-64 Linux numbers; return values as in Linux, errors as `-errno`):
+
+| No | Name | What it does in the VM |
 |---|---|---|
-| 0 | `read` | fd 0 → gerçek stdin (testte `girdi`); açılmış dosya → gerçek dosya |
-| 1 | `write` | fd 1/2 → gerçek stdout/stderr; açılmış dosya |
-| 2 | `open` | gerçek dosya; bayraklar `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`; başka bayrak E0066 (bayrak mesajda); fd'ler 3'ten başlar |
+| 0 | `read` | fd 0 → the real stdin (`stdin` in a test); an opened file → the real file |
+| 1 | `write` | fd 1/2 → the real stdout/stderr; an opened file |
+| 2 | `open` | a real file; flags `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`; any other flag E0066 (the flag in the message); fds start at 3 |
 | 3 | `close` | |
 | 8 | `lseek` | |
-| 9 | `mmap` | yalnız anonim + özel (`MAP_PRIVATE|MAP_ANONYMOUS`, fd −1); yeni sıfırlı bölge; başka biçim E0066 |
-| 11 | `munmap` | bölgeyi geçersizleştirir |
-| 60, 231 | `exit`, `exit_group` | programı bitirir, çıkış kodu düşük 8 bit |
-| 228 | `clock_gettime` | gerçek saat (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`) |
-| 318 | `getrandom` | gerçek rastgelelik (std ile; dış crate yok) |
+| 9 | `mmap` | only anonymous + private (`MAP_PRIVATE|MAP_ANONYMOUS`, fd −1); a new zeroed region; any other form E0066 |
+| 11 | `munmap` | invalidates the region |
+| 60, 231 | `exit`, `exit_group` | ends the program; the exit code is the low 8 bits |
+| 228 | `clock_gettime` | the real clock (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`) |
+| 318 | `getrandom` | real randomness (with std; no external crate) |
 
-Gerçek dosya ve saat erişimi derleme anında değil çalışma anında olduğu için tasarım §4'teki "kontrat
-derleme anında dosya sistemine erişemez" kuralını bozmaz: kontrat kipi değişmez, `syscall` orada hâlâ E0041.
+Because the real file and clock accesses happen at run time, not at compile time, they do not break the rule of
+design §4 that "a contract cannot reach the file system at compile time": contract mode does not change, and
+`syscall` is still E0041 there.
 
-## 5. İç yapı
+## 5. Internal structure
 
-- **IR konumları:** `ir::Function`'a `spans: Vec<Span>` eklenir, `body` ile aynı uzunlukta; `lower` her
-  komuta onu doğuran ifade/deyimin konumunu yazar. Kod üretici bu alanı okumaz: **ikililer bayt bayt
-  değişmez.** Kontrat IR'ı da konum taşır (kontrat teşhisleri ileride bundan yararlanabilir; bu basamakta
-  değişmez).
-- **VM:** `erkin_meta`'da program kipi; sistem çağrıları bir arayüz (`ProgramIo`) üstünden, böylece birim
-  testleri sahte G/Ç ile koşar, uncle gerçek G/Ç verir. Kontrat kipi davranışı değişmez.
-- **uncle:** `target` değerleri `x86_64-linux-elf | vm`; `run` ve `test` hedefe göre makine kodu ya da VM.
-- **Teşhis kodları:** E0065–E0070 (§3, §4), kurucular `diag.rs`'te.
+- **IR locations:** `spans: Vec<Span>` is added to `ir::Function`, the same length as `body`; `lower` writes into
+  each instruction the location of the expression/statement that produced it. The code generator does not read
+  this field: **binaries do not change by a single byte.** Contract IR carries locations too (contract diagnostics
+  may use them later; nothing changes in this step).
+- **VM:** a program mode in `erkin_meta`; system calls go through an interface (`ProgramIo`), so unit tests run
+  with fake I/O and uncle supplies real I/O. Contract-mode behaviour does not change.
+- **uncle:** `target` values `x86_64-linux-elf | vm`; `run` and `test` use machine code or the VM depending on the
+  target.
+- **Diagnostic codes:** E0065–E0070 (§3, §4), constructors in `diag.rs`.
 
-## 6. İleride (kullanıcı notu, 2026-12-12)
+## 6. Later (user note, 2026-12-12)
 
-`args` şimdilik temel işi görür. Gerektikçe güçlendirilecek: dinamik parametreler, JSON değerler, kaçış
-ifadeleri (`\n`, `\{` …). Bu basamakta yapılmaz; ihtiyaç doğunca ayrı bir karar.
+`args` does the basic job for now. It will be strengthened as needed: dynamic parameters, JSON values, escape
+sequences (`\n`, `\{` …). Not done in this step; a separate decision when the need arises.
 
-## 7. Kurucuya bırakılanlar
+## 7. Left to the implementer
 
-- VM bellek aralıklarının iç düzeni ve adres başlangıçları (yalnız 0 ve `GUARD` altı geçersiz kalır).
-- `ProgramIo` arayüzünün ayrıntısı; `mmap` bölgelerinin adreslenmesi.
-- Hangi IR komutunun hangi konumu taşıdığı (kural: hatayı doğurabilecek komut, kullanıcının o işi yazdığı
-  yerin konumunu taşır).
-- Teşhis metinlerinin kelimesi kelimesine hali (yukarıdaki örnekler yön gösterir).
+- The internal layout of the VM's memory ranges and the starting addresses (only 0 and below `GUARD` stay invalid).
+- The details of the `ProgramIo` interface; addressing of `mmap` regions.
+- Which IR instruction carries which location (rule: an instruction that can cause an error carries the location
+  where the user wrote that operation).
+- The exact wording of diagnostic texts (the examples above show the direction).

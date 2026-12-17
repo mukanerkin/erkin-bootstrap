@@ -1,49 +1,51 @@
-# Basamak 1.5 — Yazım kolaylıkları — tasarım
+# Step 1.5 — Syntax conveniences — design
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **Basamak 1.5 tamam** (2026-12-13, `33957cc`)
+Date: 2026-12-12 · Status: **approved by the user** (2026-12-12) · **Step 1.5 complete** (2026-12-13, `33957cc`)
 
-> **Durum.** CHIP-8, `ada_hesap`, `c_sayac`, `lib/text`, `lib/args` yeni özelliklerle yeniden yazıldı; davranış
-> iki hedefte değişmedi. Önce/sonra ve yetmeyen yerler: [b15-before-after.md](b15-before-after.md).
+> **Status.** CHIP-8, `ada_calc`, `c_counter`, `lib/text`, `lib/args` were rewritten with the new features; the
+> behaviour did not change on either target. Before/after and the places where it is not enough:
+> [b15-before-after.md](b15-before-after.md).
 
-Üst belgeler: [uncle-design/](uncle-design/README.md) (§8.1 yetenek merdiveni), [b1-today-and-library.md](b1-today-and-library.md),
-dilin bugünkü tanımı [docs/spec.md](../../spec.md).
+Parent documents: [uncle-design/](uncle-design/README.md) (§8.1 capability ladder), [b1-today-and-library.md](b1-today-and-library.md),
+the language as it is today [docs/spec.md](../../spec.md).
 
-## 1. Neden
+## 1. Why
 
-Basamak 1'de dört oturum (kütüphane, 13 üst düzey proje, 8 assembly projesi, CHIP-8) bağımsız olarak aynı
-eksikleri yazdı: karakter sabiti yok (`':'` yerine `58`), `break`/`continue` yok, adlı sabit yok, `switch`
-yok, ilk değer listesi tek satır. Kullanıcı: *"birisi `:` yazmak yerine `58` yazsın… bu gibi şeyleri
-kontratlara değil, çekirdek özelliklere eklemek gerekir."*
+In Step 1, four sessions (the library, 13 high-level projects, 8 assembly projects, CHIP-8) independently wrote
+down the same gaps: no character literal (`58` instead of `':'`), no `break`/`continue`, no named constant, no
+`switch`, initial-value lists on a single line. The user (verbatim quote, in Turkish):
+*"birisi `:` yazmak yerine `58` yazsın… bu gibi şeyleri kontratlara değil, çekirdek özelliklere eklemek gerekir."*
+— "someone writing `58` instead of `:`… things like this need to be added to core features, not to contracts."
 
-**Bölüşüm (kullanıcı kararı):** sabit yazılışlar ve temel sözdizimi **çekirdekte**; anlam katan, projeye göre
-değişebilecek yapılar **kontratta**.
+**Division (user decision):** literal spellings and basic syntax go **in the core**; constructs that add meaning and
+may vary per project go **in contracts**.
 
-| Özellik | Yer |
+| Feature | Where |
 |---|---|
-| Karakter sabiti `'a'` | çekirdek |
-| Çok satırlı liste | çekirdek |
-| `const AD = değer` | çekirdek |
-| `break` / `continue` | `while`/`for` kontratları (döngüler M3'ten beri kontrat) |
-| `match` | yeni kontrat |
-| `enum` | yeni kontrat |
+| Character literal `'a'` | core |
+| Multi-line list | core |
+| `const NAME = value` | core |
+| `break` / `continue` | the `while`/`for` contracts (loops have been contracts since M3) |
+| `match` | new contract |
+| `enum` | new contract |
 
-Kapsam dışı: ad alanı (`io.print`; `e.alan` ile çakışır, ayrı tasarım turu), yapı kopyalama/döndürme
-(basamak 2), derleme anı hesabı (basamak 5), UTF-8 karakter sabiti.
+Out of scope: namespaces (`io.print`; it clashes with `e.field`, a separate design round), copying/returning structs
+(step 2), compile-time computation (step 5), UTF-8 character literals.
 
-## 2. Onaylanan sözdizimi
+## 2. The approved syntax
 
 ```erkin
 const W = 64
-pub const BOYUT = 2048
+pub const SIZE = 2048
 
 static font: [u8; 10] = [
     0xF0, 0x90, 0x90, 0x90, 0xF0,
     0x20, 0x60, 0x20, 0x20, 0x70,
 ]
 
-enum Renk { Kirmizi, Yesil, Mavi = 5 }
+enum Colour { Red, Green, Blue = 5 }
 
-fn sinif(c: u8) -> u64 {
+fn class_of(c: u8) -> u64 {
     match c {
         'a', 'e' => { return 1 }
         '0' => { return 2 }
@@ -51,75 +53,80 @@ fn sinif(c: u8) -> u64 {
     }
 }
 
-fn ara(p: *u8) -> u64 {
+fn find(p: *u8) -> u64 {
     let i: u64 = 0
-    while i < BOYUT {
+    while i < SIZE {
         if p[i] == '\n' { break }
         i = i + 1
     }
-    return i + Renk.Mavi
+    return i + Colour.Blue
 }
 ```
 
-## 3. Çekirdek
+## 3. Core
 
-**Karakter sabiti.** `'x'` bir tamsayı sabitidir (`'a'` = 97); tamsayı literalinin geçtiği her yerde geçer ve
-`types` kontratında literal kuralına girer (`let c: u8 = 'a'`). İçerik tek bir ASCII baytıdır (0x20–0x7E) ya
-da kaçış: dizelerdekiler (`\n \t \\ \" \0`) ve `\'`. Boş `''`, kapanmamış, birden fazla karakter ve tek
-baytı aşan (UTF-8 çok baytlı, ör. `'ü'`) karakter **E0071**; bilinmeyen kaçış mevcut E0003.
+**Character literal.** `'x'` is an integer constant (`'a'` = 97); it is valid wherever an integer literal is and
+falls under the literal rule of the `types` contract (`let c: u8 = 'a'`). The content is a single ASCII byte
+(0x20–0x7E) or an escape: those of strings (`\n \t \\ \" \0`) and `\'`. An empty `''`, an unclosed literal, more
+than one character and a character beyond one byte (multi-byte UTF-8, e.g. `'ü'`) are **E0071**; an unknown escape
+is the existing E0003.
 
-**Çok satırlı liste.** Çekirdeğin okuduğu köşeli parantezli listelerde — `static ad[N] = [...]`, türlü
-`static` ilk değeri, `raw [...]`, `clobbers [...]` — `[` ile `]` arasındaki satır sonları ve yorumlar yok
-sayılır; sondaki virgül serbesttir. Satır sonunun deyim bitirmesi kuralı listenin dışında aynen geçerli.
+**Multi-line list.** In the bracketed lists the core reads — `static name[N] = [...]`, a typed `static` initial
+value, `raw [...]`, `clobbers [...]` — line breaks and comments between `[` and `]` are ignored; a trailing comma is
+allowed. The rule that a line break ends a statement still applies outside a list.
 
 **`const`.**
-- Yalnız üst seviyede: `const AD = değer`, `pub const AD = değer`. Değer: tamsayı literali, karakter sabiti,
-  `-literal` ya da başka bir `const` adı (döngü E0072). İşlem yok (çekirdek hesap yapmaz).
-- İfadelerde, `static ad[N]`, `let ad[N]` ve tür ifadesinde `[T; N]` boyutu olarak kullanılabilir.
-- Çekirdek `const` adlarını **kancalardan önce** değerleriyle değiştirir ve tanımları siler: kontratlar
-  `const` görmez, yerinde tamsayı literali görür (böylece `types` literal kuralı kendiliğinden işler).
-- Görünürlük M5 kurallarıyla (`pub`, `use`, E0058–E0061); dosyaya özel `const` adları çakışmaz.
-- Atama ve `&`: E0036 (mesaj `const`'u da anar). Değer kuralı ihlali ve kontrat dosyasında `const`: E0072.
-- Kullanılmayan `const` ikiliye hiçbir şey eklemez; `const` ile yazılan değer literal ile yazılanla aynı
-  ikiliyi üretir.
+- Top level only: `const NAME = value`, `pub const NAME = value`. Value: an integer literal, a character literal,
+  `-literal` or the name of another `const` (a cycle is E0072). No operations (the core does no arithmetic).
+- Can be used in expressions, and as the size in `static name[N]`, `let name[N]` and the type expression `[T; N]`.
+- The core replaces `const` names by their values **before the hooks** and deletes the definitions: contracts never
+  see a `const`, they see an integer literal in its place (so the `types` literal rule just works).
+- Visibility follows the M5 rules (`pub`, `use`, E0058–E0061); file-private `const` names do not clash.
+- Assignment and `&`: E0036 (the message names `const` too). Breaking the value rule, and `const` in a contract file:
+  E0072.
+- An unused `const` adds nothing to the binary; a value written with `const` produces the same binary as one
+  written as a literal.
 
-## 4. Kontratlar
+## 4. Contracts
 
-**`break` / `continue`** — *çekirdek okur, kontrat anlamlandırır* (M4-1'deki `/`, `%` deseni). Çekirdek
-`break` ve `continue` deyimlerini okur ve AST'te tutar, anlam vermez. `while` ve `for` kontratlarının
-`lower` kancası, kendi gövdesinde hâlâ duran `break`/`continue` deyimlerini kendi etiketlerine `goto` ile
-değiştirir (iç döngü önce açıldığı için kendi deyimlerini almış olur). Bunun için tek bir meta işlevi:
-`meta.bind_jumps(blok, kir_etiketi, devam_etiketi)` (blokta kalan `break`/`continue`'ları etiketlere bağlar;
-her kancada çalışır). `for`'da `continue` sayacı artırdıktan sonra koşula döner. Kancalardan sonra hâlâ duran
-`break`/`continue` **E0073** (döngü dışında; ipucu: döngü kontratı config'te mi?).
+**`break` / `continue`** — *the core reads, a contract gives meaning* (the `/`, `%` pattern from M4-1). The core
+reads the `break` and `continue` statements and keeps them in the AST without giving them meaning. The `lower` hook
+of the `while` and `for` contracts replaces the `break`/`continue` statements still standing in its own body with a
+`goto` to its own labels (the inner loop is expanded first, so it has already taken its own statements). For this, a
+single meta function: `meta.bind_jumps(block, break_label, continue_label)` (binds the `break`/`continue`s left in the
+block to the labels; works in every hook). In `for`, `continue` returns to the condition after incrementing the
+counter. A `break`/`continue` still standing after the hooks is **E0073** (outside a loop; hint: is the loop
+contract in config?).
 
 **`match`** (`contracts/match.erkin`):
-- `match <ifade> { <kol>… }`; kol: `desen, desen => { blok }`; varsayılan kol `_ => { blok }` (en fazla bir,
-  sonda). Desen: tamsayı literali, karakter sabiti, `-literal`, ad (`const` kancadan önce literal olur) ya
-  da `Ad.Uye` (enum değeri).
-- İfade bir kez hesaplanıp üretilmiş bir değişkende tutulur; kollar sırayla `==` ile denetlenir; ilk eşleşen
-  kol koşar, düşme yok. `_` yoksa eşleşmeyen durumda hiçbir şey olmaz. Şimdilik yalnız deyim.
-- Aynı desenin iki kez yazılması, `_`'nin sonda olmaması, boş `match` E0045 (kontrat teşhisi).
+- `match <expr> { <arm>… }`; arm: `pattern, pattern => { block }`; the default arm `_ => { block }` (at most one, at
+  the end). Pattern: an integer literal, a character literal, `-literal`, a name (a `const` becomes a literal before
+  the hooks) or `Name.Member` (an enum value).
+- The expression is evaluated once and kept in a generated variable; the arms are checked in order with `==`; the
+  first matching arm runs, no fall-through. Without `_`, nothing happens when nothing matches. For now only a
+  statement.
+- The same pattern written twice, `_` not at the end, or an empty `match` is E0045 (a contract diagnostic).
 
 **`enum`** (`contracts/enum.erkin`):
-- Üst seviye bildirim: `enum Ad { A, B, C = 5 }` (çok satırlı olabilir; `,` ya da satır sonu ayırır). Değerler
-  0'dan başlar, `= N` sonrakini N+1'den sürdürür. `N` tamsayı literali ya da karakter sabiti.
-- Erişim `Ad.A`: `program` kancası `Ad.A` alan düğümlerini tamsayı literaliyle değiştirir. `pub enum` başka
-  dosyalarda (`use` ile) görünür; özel enum dosyaya aittir (`file_of`/`is_pub`/`uses_file`, `types`'taki
-  yapılar gibi).
-- `enum` adı şimdilik tür adı değildir. Bilinmeyen üye, aynı üye iki kez, aynı değer iki kez E0045.
-- **Sıra:** `enum`'un kancası `types`'tan önce koşmalı: `contracts = [enum, types, …]` (yoksa `types` `Ad.A`'yı
-  yapı alanı sanar). `lib/README.md` ve `docs/spec.md` bunu yazar.
+- A top-level declaration: `enum Name { A, B, C = 5 }` (may be multi-line; `,` or a line break separates). Values
+  start at 0; `= N` continues the next one from N+1. `N` is an integer literal or a character literal.
+- Access `Name.A`: the `program` hook replaces `Name.A` field nodes with an integer literal. A `pub enum` is visible
+  in other files (with `use`); a private enum belongs to its file (`file_of`/`is_pub`/`uses_file`, like structs in
+  `types`).
+- For now an `enum` name is not a type name. An unknown member, the same member twice or the same value twice is
+  E0045.
+- **Order:** `enum`'s hook must run before `types`: `contracts = [enum, types, …]` (otherwise `types` takes `Name.A`
+  for a struct field). `lib/README.md` and `docs/spec.md` say so.
 
-## 5. Bitiş ölçütü
+## 5. Completion criterion
 
-- `tests/kitap/zig_chip8`, `tests/kitap/ada_hesap`, `tests/kitap/c_sayac` (ve `lib/text.erkin`, `lib/args.erkin`)
-  bu özelliklerle yeniden yazılır; bütün kitap örnekleri ve testleri iki hedefte değişmeden geçer.
-- `docs/superpowers/specs/b15-before-after.md`: aynı kod parçalarının önce/sonra hali yan yana.
-- Bu özellikleri kullanmayan bütün mevcut programlar bayt bayt aynı ikiliyi üretir.
+- `tests/books/zig_chip8`, `tests/books/ada_calc`, `tests/books/c_counter` (and `lib/text.erkin`, `lib/args.erkin`)
+  are rewritten with these features; every book example and test passes unchanged on both targets.
+- `docs/superpowers/specs/b15-before-after.md`: the same code fragments before and after, side by side.
+- Every existing program that does not use these features produces a byte-identical binary.
 
-## 6. Kurucuya bırakılanlar
+## 6. Left to the implementer
 
-- `bind_jumps`'ın iç gezinmesi; kural: iç döngünün bağladığı deyimler bir daha bağlanmaz.
-- `match`'in ürettiği değişken ve etiket adları (`new_name`/`new_label`).
-- Teşhis metinlerinin kelimesi kelimesine hali.
+- The internal walk of `bind_jumps`; rule: statements bound by an inner loop are not bound again.
+- The variable and label names `match` generates (`new_name`/`new_label`).
+- The exact wording of diagnostic texts.

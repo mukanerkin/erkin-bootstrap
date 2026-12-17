@@ -1,139 +1,139 @@
-# M5 — Thomas hazırlığı: çok dosyalı projeler ve ilk değerli tablolar — tasarım
+# M5 — Preparing for Thomas: multi-file projects and initialised tables — design
 
-Tarih: 2026-12-12 · Durum: **kullanıcı tarafından onaylandı** (2026-12-12) · **M5 tamam** (2026-12-12)
+Date: 2026-12-12 · Status: **approved by the user** (2026-12-12) · **M5 complete** (2026-12-12)
 
-> **Durum (M5 tamam).** Bitiş ölçütü karşılandı (`80fc061`):
-> 1. `tests/m5/sha256_bolunmus` üç dosyada (`ozet` `@sys` + `pub static K: [u32; 64]` ilk değerli,
->    `onaltilik`, giriş) tek dosyalı M4 sürümüyle aynı üç özeti basar, 0 ile çıkar; RW veri segmenti
->    çalıştırılamaz (W^X), giriş 0x400120.
-> 2. `tests/m5/uc_dosya`: aynı adlı özel `fn`/`static` üç dosyada çakışmaz; `@metal` + `@sys` bir arada.
-> 3. Görünürlük hataları (E0055–E0064 ve yapılar için `use` denetimi) kod, dosya yolu ve konumla.
-> 4. M1–M4'ün 26 projesi bayt bayt aynı ikiliyi üretir; 767 test, 5 stres turu yeşil.
+> **Status (M5 complete).** The completion criterion was met (`80fc061`):
+> 1. `tests/m5/sha256_split` in three files (`digest`, `@sys` + `pub static K: [u32; 64]` with an initial value;
+>    `base16`; the entry) prints the same three digests as the single-file M4 version and exits with 0; the RW data
+>    segment is not executable (W^X), the entry is 0x400120.
+> 2. `tests/m5/three_files`: private `fn`/`static`s of the same name do not clash across three files; `@metal` and
+>    `@sys` together.
+> 3. Visibility errors (E0055–E0064, and the `use` check for structs) with code, file path and location.
+> 4. The 26 projects of M1–M4 produce byte-identical binaries; 767 tests, 5 stress rounds green.
 >
-> **Tasarımdan sapmalar (ana oturum kararı):** bildirim (`Decl`) adları yeniden adlandırılmaz,
-> yapı görünürlüğünü `types` çözer; altı yeni meta API (`layer_of`, `static_data`, `file_of`,
-> `is_pub`, `file_text`, `uses_file`) yalnız `program` kancasında.
-> **Açık soru (Thomas tasarım turuna):** ilk değer listesi tek satırda olmak zorunda (satır sonu
-> deyimi bitirir); çok satırlı liste bir sözdizimi kararıdır.
+> **Deviations from the design (main-session decision):** declaration (`Decl`) names are not renamed, `types`
+> resolves struct visibility; the six new meta API functions (`layer_of`, `static_data`, `file_of`, `is_pub`,
+> `file_text`, `uses_file`) are `program`-hook only.
+> **Open question (for the Thomas design round):** an initial-value list must be on a single line (a line break ends
+> the statement); a multi-line list is a syntax decision.
 
-Üst belgeler: [uncle-design/](uncle-design/README.md) (§5 çekirdek dil, §6 uncle, §8 yol haritası),
-[m4-types.md](m4-types.md). Çelişirse üst belge kazanır; çelişki buraya yazılır.
+Parent documents: [uncle-design/](uncle-design/README.md) (§5 core language, §6 uncle, §8 roadmap),
+[m4-types.md](m4-types.md). If they conflict, the parent document wins; the conflict is written down here.
 
-> "Kullanıcı kararı" diye işaretli olanları kullanıcı söyledi; "mühendis önerisi" gerekçesiyle yazıldı ve
-> itiraza açıktır.
+> What is marked "user decision" was said by the user; "engineer's proposal" is written with its rationale and is
+> open to objection.
 
 ---
 
-## 1. Amaç ve bitiş ölçütü
+## 1. Purpose and completion criterion
 
-Erkin'in ilk büyük müşterisi **Thomas** (git benzeri VCS) onlarca dosyadan oluşacak. M4 sonunda dil türlü
-kod yazmaya hazır ama tek dosyayı derliyor. M5, Thomas'ın ilk sürümünü (`thomas init`, bir dosyanın özetini
-alıp saklamak, geri okumak) yazılabilir kılar.
+Erkin's first big customer, **Thomas** (a git-like VCS), will consist of dozens of files. At the end of M4 the
+language is ready for writing typed code, but it compiles a single file. M5 makes Thomas's first version
+(`thomas init`, taking and storing a file's digest, reading it back) writable.
 
-**Yol haritası değişikliği (kullanıcı kararı, 2026-12-12):** eski M5 (optimizasyon + profil) M6'ya, eski M6
-(arm64) M7'ye kayar. Gerekçe: optimizasyonu ölçecek gerçek bir program (Thomas) yokken yazmamak.
+**Roadmap change (user decision, 2026-12-12):** the old M5 (optimisation + profiles) moves to M6, the old M6 (arm64)
+to M7. Rationale: not writing optimisation while there is no real program (Thomas) to measure it on.
 
-M5 bitti sayılır, eğer:
+M5 counts as done if:
 
-1. Üç dosyalı bir proje (`use`, `pub`, aynı adlı iki özel fonksiyon, iki farklı `@katman`) derlenir ve
-   çalışır.
-2. M4'teki SHA-256 programı üç dosyaya bölünür (özet çekirdeği, onaltılık yazım, `main`) ve K tablosu ilk
-   değerli `static` olur; aynı üç özeti basar.
-3. Görünürlük hataları adıyla ve **dosya yoluyla** reddedilir: `use` edilmemiş dosyanın fonksiyonu, `pub`
-   olmayan ad, iki dosyada aynı `pub` ad (iki konum), olmayan dosyayı `use` etmek.
-4. `tests/` altındaki bir test dosyası `src/` dosyalarını `use` edip onların `pub` fonksiyonlarını sınar.
-5. Tek dosyalı eski projeler bayt bayt aynı ikiliyi üretmeye devam eder.
+1. A three-file project (`use`, `pub`, two private functions with the same name, two different `@layer`s) compiles
+   and runs.
+2. The M4 SHA-256 program is split into three files (the digest core, hexadecimal formatting, `main`) and the K table
+   becomes a `static` with an initial value; it prints the same three digests.
+3. Visibility errors are rejected by name and **with the file path**: a function of a file that was not `use`d, a
+   name that is not `pub`, the same `pub` name in two files (two locations), `use`ing a file that does not exist.
+4. A test file under `tests/` `use`s `src/` files and tests their `pub` functions.
+5. Old single-file projects keep producing byte-identical binaries.
 
-## 2. Çok dosyalı projeler (kullanıcı kararı: B, eksiksiz)
+## 2. Multi-file projects (user decision: B, complete)
 
 ```
-// src/nesne.erkin
+// src/object.erkin
 @sys
-use ozet, dosya
+use digest, file
 
-pub fn nesne_yaz(yol: *u8) -> i64 {
-    let h = ozet_hesapla(yol)          // `ozet` dosyasının pub fonksiyonu
-    return yardimci(h)
+pub fn object_write(path: *u8) -> i64 {
+    let h = digest_compute(path)       // a pub function of the `digest` file
+    return helper(h)
 }
 
-fn yardimci(h: u64) -> i64 {           // yalnız bu dosyada görünür
+fn helper(h: u64) -> i64 {             // visible only in this file
     ...
 }
 ```
 
-**Kurallar:**
-- Proje `src/*.erkin` dosyalarından oluşur (`config.erkin` ve `src/contracts/` hariç). Alt dizinler şimdilik
-  yok; `src/` altında `.erkin` dışı dosya ya da alt dizin (contracts dışında) yok sayılmaz, adıyla teşhis
-  edilir. *(Mühendis önerisi: sessizlik yasağı.)*
-- **Dosya adı = modül adı:** `src/nesne.erkin` → `nesne`. Ad tanımlayıcı kuralına uymalı.
-- `use a, b`: dosyanın başında, `@katman`'dan sonra, en fazla bir satır *(mühendis önerisi)*. Kendini `use`
-  etmek ve olmayan dosya teşhis. Döngü serbesttir (`a` `b`'yi, `b` `a`'yı kullanabilir).
-- **Görünürlük:** bir dosya kendi adlarını ve yalnız `use` ettiği dosyaların `pub` adlarını görür.
-  - `use` edilmemiş dosyanın `pub` adı → teşhis, ipucu: "`use nesne` ekle".
-  - `pub` olmayan ad başka dosyadan → teşhis: "`yardimci` `nesne` dosyasına özel".
-- **Özel adlar** dosyaya aittir; iki dosyada aynı özel ad çakışmaz. **`pub` adlar** proje genelinde tektir;
-  çakışırsa iki konumu gösteren teşhis. Bir dosyanın özel adı başka bir dosyanın `pub` adıyla aynıysa ve o
-  dosya `use` edilmişse: teşhis (belirsizlik) *(mühendis önerisi)*.
-- `pub` `fn` ve `static` önünde kullanılır. `struct` adları (types kontratı) aynı kurala uyar: `pub struct`.
-- **`main`** yalnız giriş dosyasında (`src/<proje>.erkin`); `pub` olamaz. Giriş dosyası da `use` edilebilir
-  (ama `main` görünmez).
-- **Katman dosya başınadır.** Config katmanı, dosyaların en yüksek katmanından düşük olamaz (E0011 kuralı
-  dosya başına uygulanır).
-- `uncle test`: `tests/x.erkin` bir test programıdır; `src/` dosyalarını `use` edebilir; giriş fonksiyonu
-  test dosyasının `main`'idir, giriş dosyasının `main`'i derlemeye girmez.
+**Rules:**
+- A project consists of the `src/*.erkin` files (except `config.erkin` and `src/contracts/`). No subdirectories for
+  now; a non-`.erkin` file or a subdirectory under `src/` (other than contracts) is not ignored, it is diagnosed by
+  name. *(Engineer's proposal: the ban on silence.)*
+- **File name = module name:** `src/object.erkin` → `object`. The name must follow the identifier rule.
+- `use a, b`: at the top of the file, after `@layer`, at most one line *(engineer's proposal)*. `use`ing itself and a
+  missing file are diagnosed. Cycles are allowed (`a` can use `b` and `b` can use `a`).
+- **Visibility:** a file sees its own names and only the `pub` names of the files it `use`s.
+  - A `pub` name of a file that was not `use`d → a diagnostic, hint: "add `use object`".
+  - A non-`pub` name from another file → a diagnostic: "`helper` is private to file `object`".
+- **Private names** belong to their file; the same private name in two files does not clash. **`pub` names** are
+  unique across the project; on a clash, a diagnostic showing both locations. If a file's private name is the same as
+  a `pub` name of another file and that file is `use`d: a diagnostic (ambiguity) *(engineer's proposal)*.
+- `pub` is used before `fn` and `static`. `struct` names (the types contract) follow the same rule: `pub struct`.
+- **`main`** only in the entry file (`src/<project>.erkin`); it cannot be `pub`. The entry file can be `use`d too (but
+  `main` is not visible).
+- **The layer is per file.** The config layer cannot be lower than the highest layer of the files (the E0011 rule is
+  applied per file).
+- `uncle test`: `tests/x.erkin` is a test program; it can `use` `src/` files; the entry function is the test file's
+  `main`, and the entry file's `main` does not enter the build.
 
-**Mimari (mühendis önerisi):**
-- `use` ve `pub` çekirdek anahtar kelimesi olur; parser okur.
-- Dosyaları bulmak, okumak, ayrıştırmak ve birleştirmek `uncle`'ın işidir. Birleştirme özel adları içte
-  `$<dosya>$<ad>` biçiminde yeniden adlandırır (lexer `$` kabul etmediği için kullanıcı adıyla çakışmaz) ve
-  görünürlüğü denetler. Kontratlar (deyim genişletmeleri) dosya başına ayrıştırmada, `program` kancaları
-  birleşik program üzerinde koşar.
-- **Konumda dosya:** `Span`'e dosya kimliği eklenir; teşhisler `--> src/nesne.erkin:4:9` biçiminde doğru
-  dosyayı gösterir. Düğüm ağacında her `fn`, `static` ve `decl` kendi dosyasının katmanını taşır; meta API'ye
-  `layer_of(h)` eklenir (`layer()` giriş dosyasının katmanını vermeye devam eder). `types` kontratı her
-  fonksiyonu kendi dosyasının katmanıyla denetler.
-- Yeniden adlandırma `program` kancalarından **önce** yapılır (kancalar birleşik programda iki aynı adlı özel
-  fonksiyonu ayırt edebilsin). Kullanıcıya görünen her yerde (teşhisler, `{ad}`, `name_text`) iç önek
-  gösterilmez; kullanıcı kendi yazdığı adı görür.
-- `pub struct`: `pub` üst seviye kontrat bildiriminin önüne de gelebilir; `Decl` bunu taşır, kontrat
-  görünürlüğü uygular.
-- Tek dosyalı projede birleştirme hiçbir adı değiştirmez: ikili bayt bayt aynı kalır.
+**Architecture (engineer's proposal):**
+- `use` and `pub` become core keywords; the parser reads them.
+- Finding, reading, parsing and merging files is `uncle`'s job. Merging internally renames private names to
+  `$<file>$<name>` (since the lexer does not accept `$`, this never clashes with a user name) and checks visibility.
+  Contracts (statement expansions) run during per-file parsing, `program` hooks on the merged program.
+- **The file in the location:** a file id is added to `Span`; diagnostics show the right file in the form
+  `--> src/object.erkin:4:9`. In the node tree every `fn`, `static` and `decl` carries the layer of its own file;
+  `layer_of(h)` is added to the meta API (`layer()` keeps giving the entry file's layer). The `types` contract checks
+  every function against its own file's layer.
+- Renaming happens **before** the `program` hooks (so hooks can tell two private functions of the same name apart in
+  the merged program). Everywhere the user sees (diagnostics, `{name}`, `name_text`) the internal prefix is not shown;
+  the user sees the name they wrote.
+- `pub struct`: `pub` can also come before a top-level contract declaration; `Decl` carries it, the contract applies
+  the visibility.
+- In a single-file project merging changes no name: the binary stays byte-identical.
 
-**Elenenler:** A (yalnız birleştirme, `use` yok) — kullanıcı görünürlüğün açık olmasını istedi; C (modül ad
-alanları `nesne.yaz(x)`) — `a.b` alan erişimiyle çakışır; ileride bir `module` kontratı olarak eklenebilir.
+**Eliminated:** A (merging only, no `use`) — the user wanted visibility to be explicit; C (module namespaces,
+`object.write(x)`) — clashes with `a.b` field access; it could be added later as a `module` contract.
 
-## 3. İlk değerli tablolar (mühendis önerisi)
+## 3. Initialised tables (engineer's proposal)
 
 ```
 static K: [u32; 64] = [0x428a2f98, 0x71374491, ...]
-static sayac: u64 = 1
+static counter: u64 = 1
 ```
 
-- **Çekirdek ilkeli:** `static ad[N] = [b0, b1, ...]` — N bayt, her öğe 0..=255 tamsayı literali, öğe sayısı
-  N'yi aşamaz (eksik kalan baytlar sıfır). Değerler ikilide dosyadan yüklenen **RW** bir veri segmentinde durur
-  (W^X korunur: yazılabilir, çalıştırılamaz). İlk değerli static yoksa ELF düzeni bugünküyle aynı.
-- **`types` kontratı:** türlü biçimi (`[T; N] = [...]`, skaler `= literal`) denetler (sığma, öğe sayısı) ve
-  küçük sonlu baytlara çevirip çekirdek ilkeline indirir. Yapı ilk değerleri ve dize ilk değerleri bu aşamada
-  yok.
+- **Core primitive:** `static name[N] = [b0, b1, ...]` — N bytes, each element an integer literal 0..=255, the element
+  count cannot exceed N (missing bytes are zero). The values live in an **RW** data segment loaded from the file (W^X is
+  kept: writable, not executable). Without an initialised static the ELF layout is the same as today.
+- **The `types` contract:** checks the typed form (`[T; N] = [...]`, scalar `= literal`) (fitting, element count) and
+  lowers it to the core primitive, converted to little-endian bytes. Struct initial values and string initial values
+  are not in this stage.
 
-## 4. Dil özelliği olmayanlar (mühendis önerisi)
+## 4. Not language features (engineer's proposal)
 
-- **Heap:** Thomas'ın içinde Erkin ile yazılır (işletim sisteminden `mmap` ile blok isteyen basit bir
-  ayırıcı). Dil ve `uncle` heap dayatmaz; ileride paylaşılabilir bir paket olabilir.
-- **Hata işleme:** Linux geleneği — negatif dönüş hata kodudur (`-2` dosya yok). `syscall`'ın `i64` türü bunu
-  taşır. Daha düzenli bir yapı (`Result` benzeri) ileride kontrat olabilir.
-- **Paket/kütüphane arama yolu** (`~/.erkin`'den Erkin kodu paylaşmak): sonra.
+- **Heap:** written in Erkin inside Thomas (a simple allocator that requests blocks from the operating system with
+  `mmap`). Neither the language nor `uncle` imposes a heap; it could later become a shareable package.
+- **Error handling:** the Linux tradition — a negative return is an error code (`-2` no such file). `syscall`'s `i64`
+  type carries this. A more structured form (something like `Result`) could become a contract later.
+- **Package/library search path** (sharing Erkin code from `~/.erkin`): later.
 
-## 5. Teşhisler
+## 5. Diagnostics
 
-Yeni çekirdek teşhis kodları E0055'ten başlar (numaralar planda): `use` sözdizimi/konumu, olmayan dosya,
-kendini `use`, `use` edilmemiş dosyanın adı (ipuçlu), özel ada erişim, `pub` çakışması (iki konum), belirsiz
-ad, `main` yanlış yerde ya da `pub`, `src/` altında tanınmayan dosya, ilk değerli static'te aralık/sayı hatası.
-Hepsi dosya yoluyla.
+New core diagnostic codes start at E0055 (numbers in the plan): `use` syntax/position, a missing file, `use`ing itself,
+a name from a file that was not `use`d (with a hint), access to a private name, a `pub` clash (two locations), an
+ambiguous name, `main` in the wrong place or `pub`, an unrecognised file under `src/`, a range/count error in an
+initialised static. All with the file path.
 
-## 6. Kurucuya bırakılanlar
+## 6. Left to the implementer
 
-- `Span`'deki dosya kimliğinin temsili ve teşhis biçimine yansıması.
-- Birleştirmenin `uncle` içindeki yeri ve veri yapıları.
-- Veri segmentinin ELF'teki yeri (BSS'ten önce, sayfa hizalı).
-- Teşhis metinlerinin kelimesi kelimesine hali.
+- The representation of the file id in `Span` and how it shows in the diagnostic format.
+- Where merging lives inside `uncle`, and its data structures.
+- The place of the data segment in the ELF (before BSS, page-aligned).
+- The exact wording of diagnostic texts.
