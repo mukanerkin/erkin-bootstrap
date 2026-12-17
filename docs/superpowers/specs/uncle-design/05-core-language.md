@@ -1,68 +1,67 @@
-# Erkin ve uncle — tasarım: §5 Çekirdek dil
+# Erkin and uncle — design: §5 Core language
 
-> Onaylı tasarım belgesinin bir bölümü. Dizin: [README.md](README.md)
+> A section of the approved design document. Index: [README.md](README.md)
 
-## 5. Çekirdek dil — mühendis önerisi
+## 5. Core language — engineer's proposal
 
-Çekirdek, assembly'nin yapabildiğini daha okunur yazmaya yeter, fazlasına değil.
+The core is enough to write what assembly can do, more readably — and no more.
 
-**Değerler.** Tek değer türü vardır: hedefin **makine kelimesi** (x86-64'te 64
-bit). Tür kavramı çekirdekte yoktur; türler kontrattır (M4).
+**Values.** There is a single value type: the target's **machine word** (64 bits on
+x86-64). The core has no notion of type; types are a contract (M4).
 
-**Yapılar.**
+**Constructs.**
 
-| Yapı | Örnek | Not |
+| Construct | Example | Note |
 |---|---|---|
-| fonksiyon | `fn add(a, b) { return a + b }` | Parametre ve yereller stack'te |
-| yerel | `let x = 5` · `x = x + 1` | Stack yuvası |
-| global veri | `static buf[256]` | BSS'te bayt tamponu; ad = adres |
-| dize sabiti | `"merhaba\n"` | Salt okunur veride; değeri adres. `len("...")` derleme anında |
-| koşul | `if c { } else { }` | `c != 0` doğrudur |
-| etiket / atlama | `label top` · `goto top` | Döngüler bunun üzerine kontrattır |
-| bellek | `load8/16/32/64(adr)` · `store8/16/32/64(adr, v)` · `&x` | Genişlik açıkça yazılır |
-| aritmetik | `+ - * & \| ^ << >> ~ -` | İşaretsiz/mantıksal |
-| işaretli işlemler | `sdiv srem sar slt sle` + `udiv urem` | Belirsizlik yok: işaret adında yazar |
-| karşılaştırma | `== != < <= > >=` | İşaretsiz, 0/1 üretir, dal yaymaz |
-| sistem çağrısı | `syscall(n, a0, ..., a5)` | Hedefe özgü; hangi katmanda yasak olduğu §4.5.1 |
-| ham bayt | `raw [0x0f, 0x31] clobbers [rax, rdx]` | Ne bozduğunu söylemek zorunlu |
-| katman | `@metal` · `@sys` · `@app` · `@script` | Kural: `config.layer ≥ ağaçtaki en yüksek @katman` |
-| giriş | `fn main()` | `main` dönerse çıkış kodu dönüş değeridir |
+| function | `fn add(a, b) { return a + b }` | Parameters and locals on the stack |
+| local | `let x = 5` · `x = x + 1` | A stack slot |
+| global data | `static buf[256]` | A byte buffer in BSS; name = address |
+| string literal | `"hello\n"` | In read-only data; its value is an address. `len("...")` at compile time |
+| condition | `if c { } else { }` | `c != 0` is true |
+| label / jump | `label top` · `goto top` | Loops are contracts built on this |
+| memory | `load8/16/32/64(addr)` · `store8/16/32/64(addr, v)` · `&x` | The width is written explicitly |
+| arithmetic | `+ - * & \| ^ << >> ~ -` | Unsigned/logical |
+| signed operations | `sdiv srem sar slt sle` + `udiv urem` | No ambiguity: the sign is in the name |
+| comparison | `== != < <= > >=` | Unsigned, produce 0/1, emit no branch |
+| system call | `syscall(n, a0, ..., a5)` | Target-specific; which layers forbid it: §4.5.1 |
+| raw bytes | `raw [0x0f, 0x31] clobbers [rax, rdx]` | Stating what it clobbers is mandatory |
+| layer | `@metal` · `@sys` · `@app` · `@script` | Rule: `config.layer ≥ the highest @layer in the tree` |
+| entry | `fn main()` | If `main` returns, the exit code is its return value |
 
-**Sözdizimi kuralları.** Deyimler satır sonuyla biter (noktalı virgül yok),
-bloklar `{ }`, yorum `//`. Sayılar ondalık, `0x`, `0b`; kelimeye sığmayan sayı
-reddedilir.
+**Syntax rules.** Statements end at the end of a line (no semicolons), blocks are
+`{ }`, comments `//`. Numbers are decimal, `0x`, `0b`; a number that does not fit
+in a word is rejected.
 
-**Çağrı biçimi.** Mühendis önerisi: argümanlar soldan sağa değerlendirilir ve
-x86-64'te ilk aşamada stack üzerinden geçer (basit, sınırsız argüman). Yazmaçla
-argüman geçirme bir optimizasyon kontratının işidir.
+**Calling convention.** Engineer's proposal: arguments are evaluated left to right
+and, at first, are passed on the stack on x86-64 (simple, unlimited arguments).
+Passing arguments in registers is the job of an optimisation contract.
 
-**Programın başlangıcı.** Bir başlangıç taslağı hedefin parçasıdır. Linux
-x86-64'te `_start` tam olarak şunları yapar:
+**Program start-up.** A start-up stub is part of the target. On Linux x86-64,
+`_start` does exactly this:
 
-1. Stack'teki `argc`/`argv`'yi saklar.
-2. `main`'i çağırır.
-3. Dönüş değeriyle `exit` sistem çağrısını yapar.
+1. Saves `argc`/`argv` from the stack.
+2. Calls `main`.
+3. Makes the `exit` system call with the return value.
 
-Taslak ~20 bayttır ve `docs/spec.md`'de baytı baytına yazılır. Gizli değildir,
-belgelenmiş zorunluluktur. Komut satırına çekirdekten `argc()` ve `argv(i)`
-ile erişilir; ikincisi NUL ile biten dizenin adresini verir. Çıplak demir
-hedefinde taslak yoktur ve `argc`/`argv` reddedilir.
+The stub is ~20 bytes and is written out byte by byte in `docs/spec.md`. It is not
+hidden; it is a documented necessity. The command line is reached from the core
+with `argc()` and `argv(i)`; the latter gives the address of a NUL-terminated
+string. A bare-metal target has no stub, and `argc`/`argv` are rejected there.
 
-**Ulaşılamayan kod.** uncle ikiliye yalnız `main`'den (ve kontratların açıkça
-dışa verdiği girişlerden) **ulaşılabilen** fonksiyonları yazar. Bu bir
-optimizasyon sayılmaz, bağlamadır: linker'ların `--gc-sections`'ı gibi.
-"Kullanılmayan kontrat bayt eklemez" garantisi buna dayanır. Kullanıcının hiç
-çağrılmayan bir fonksiyonu için uyarı verilir. Kural kullanıcının kendi
-koduna da uygulanır.
+**Unreachable code.** uncle writes into the binary only the functions **reachable**
+from `main` (and from entries that contracts explicitly export). This does not
+count as an optimisation; it is linking, like a linker's `--gc-sections`. The
+guarantee "an unused contract adds no bytes" rests on it. A warning is given for a
+user function that is never called. The rule applies to the user's own code too.
 
-**Merhaba dünya, çekirdekte:**
+**Hello world, in the core:**
 
 ```erkin
 @metal
 
 fn main() {
-    let msg = "merhaba, dünya\n"
-    syscall(1, 1, msg, len("merhaba, dünya\n"))   // write(stdout, ...)
+    let msg = "hello, world\n"
+    syscall(1, 1, msg, len("hello, world\n"))   // write(stdout, ...)
     return 0
 }
 ```

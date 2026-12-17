@@ -1,23 +1,23 @@
-# Katkı
+# Contributing
 
-Erkin açık kaynaktır ve öyle kalacaktır. Katkılar bu ilkeyle kabul edilir.
+Erkin is open source and will stay that way. Contributions are accepted on that principle.
 
-## Telif ve katkıcı sözleşmesi (CLA)
+## Copyright and the contributor licence agreement (CLA)
 
-Projenin telifinin ileride bir Erkin vakfına ya da kurucunun şirketine
-devredilmesi planlanmaktadır. Devir sonrasında da kaynak açık kalacak ve
-geliştiricilere açık bir lisansla sunulmaya devam edecektir.
+The project's copyright is planned to be transferred in the future to an Erkin
+foundation or to the founder's company. After the transfer the source will remain
+open and will continue to be offered to developers under an open licence.
 
-Bu devrin temiz yapılabilmesi için dışarıdan gelen her katkı, bir **Katkıcı
-Lisans Sözleşmesi (CLA)** imzalanarak kabul edilecektir. CLA, telifi alan
-tarafın projeyi her zaman açık kaynak bir lisansla yayımlamaya devam etmesi
-taahhüdünü içerecektir.
+So that this transfer can be made cleanly, every outside contribution will be
+accepted only with a signed **Contributor License Agreement (CLA)**. The CLA will
+include a commitment by the party receiving the copyright to keep publishing the
+project under an open source licence.
 
-**CLA henüz yayımlanmadı; bu yüzden şu an dış katkı (pull request) kabul
-edilmiyor.** Hata bildirimleri ve öneriler için issue açabilirsiniz.
+**The CLA has not been published yet, so outside contributions (pull requests) are
+not accepted at the moment.** You can open an issue for bug reports and suggestions.
 
-## Kurallar
+## Rules
 
-Katkı kabul edilmeye başladığında [CLAUDE.md](CLAUDE.md)'deki çalışma
-kuralları geçerlidir: tanımlayıcılar İngilizce; yorum, test ve teşhis
-metinleri Türkçe; dış bağımlılık yok; önce test.
+Once contributions are accepted, the working rules in [CLAUDE.md](CLAUDE.md) apply:
+English everywhere (identifiers, comments, tests, diagnostics, documentation); no
+external dependencies; tests first.

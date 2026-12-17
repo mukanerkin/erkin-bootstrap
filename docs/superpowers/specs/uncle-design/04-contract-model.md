@@ -1,55 +1,55 @@
-# Erkin ve uncle — tasarım: §4 Kontrat modeli
+# Erkin and uncle — design: §4 Contract model
 
-> Onaylı tasarım belgesinin bir bölümü. Dizin: [README.md](README.md)
+> A section of the approved design document. Index: [README.md](README.md)
 
-## 4. Kontrat modeli
+## 4. Contract model
 
-### 4.1 Seçilen yaklaşım
+### 4.1 The chosen approach
 
-Değerlendirilen üç yol:
+Three paths were evaluated:
 
-| Yol | Ne | Neden seçildi / seçilmedi |
+| Path | What | Why it was / was not chosen |
 |---|---|---|
-| 1. Şablon | Kontrat bir kalıp → karşılık tarifi | Hesap gerektiren işi (alan ofseti, vtable, tür denetimi, optimizasyon) yapamaz |
-| **2. Derleme anında koşan Erkin kodu** | Kontrat, AST/IR alıp çekirdek AST/IR döndüren Erkin fonksiyonlarıdır; uncle bunu kendi içindeki küçük bir yorumlayıcıda (meta-VM) koşturur | **Kullanıcının seçimi.** Her şeyi yapabilir; "kara kutu yok" vizyonunu gerçekten karşılar |
-| 3. Karma | Basit dönüşümler şablon, gerisi fonksiyon | Elendi; iki mekanizma öğrenmek gerekir. Şablon gerekirse ileride bir kontratın kendisi olarak yazılabilir |
-| (eski) Derleyici eklentisi | Kontrat derleyiciye bayt yazar | Eski projeyi tıkayan model; kesin olarak elendi |
+| 1. Template | A contract is a pattern → replacement recipe | Cannot do work that needs computation (field offsets, vtables, type checking, optimisation) |
+| **2. Erkin code that runs at compile time** | A contract is a set of Erkin functions that take AST/IR and return core AST/IR; uncle runs them in a small interpreter of its own (the meta-VM) | **The user's choice.** It can do everything; it truly meets the "no black box" vision |
+| 3. Hybrid | Simple transformations as templates, the rest as functions | Eliminated; it means learning two mechanisms. If templates are needed later, they can be written as a contract themselves |
+| (old) Compiler plug-in | A contract writes bytes into the compiler | The model that blocked the old project; eliminated for good |
 
-### 4.2 Kontratın takılabildiği üç nokta
+### 4.2 The three points a contract can attach to
 
 ```
-kaynak ─► parser ─► genel AST
+source ─► parser ─► generic AST
                       │
-                      ▼  [YETENEK kontratları: sözdizimi → çekirdek]
-                   çekirdek AST ─► çekirdek IR
-                                      │
-                                      ▼  [OPTİMİZASYON kontratları: IR → IR]
-                                   çekirdek IR
-                                      │
-                                      ▼  [HEDEF: mimari + OS + dosya biçimi]
-                                   makine kodu + ELF
+                      ▼  [CAPABILITY contracts: syntax → core]
+                   core AST ─► core IR
+                                  │
+                                  ▼  [OPTIMISATION contracts: IR → IR]
+                               core IR
+                                  │
+                                  ▼  [TARGET: architecture + OS + file format]
+                               machine code + ELF
 ```
 
-1. **Yetenek kontratı** — yeni bir yapıyı (`while`, `struct`, `class`, tür
-   işaretleri) çekirdek yapılara indirir.
-2. **Optimizasyon kontratı** — çekirdek IR'ı alır, eşdeğer ve daha hızlı/küçük
-   çekirdek IR döndürür (sabit katlama, `/2` → kaydırma, ölü kod…). Yazmaç
-  tahsisi hedefin işidir (§4.4.1).
-3. **Hedef** — bkz. §4.6; ilk aşamada uncle'ın içinde, sonra kontrata açılır.
+1. **Capability contract** — lowers a new construct (`while`, `struct`, `class`,
+   type annotations) to core constructs.
+2. **Optimisation contract** — takes core IR and returns equivalent, faster/smaller
+   core IR (constant folding, `/2` → shift, dead code…). Register allocation is the
+   target's job (§4.4.1).
+3. **Target** — see §4.6; inside uncle at first, opened to contracts later.
 
-### 4.3 Kontrat neye benzer — mühendis önerisi
+### 4.3 What a contract looks like — engineer's proposal
 
-Kontrat, projenin `src/contracts/` dizininde (ya da kurulumun ortak
-`contracts/` dizininde) duran bir `.erkin` dosyasıdır. Çekirdek Erkin ile
-yazılır ve uncle'ın sağladığı **meta API**'yi kullanır:
+A contract is a `.erkin` file that lives in the project's `src/contracts/`
+directory (or in the installation's shared `contracts/` directory). It is written
+in core Erkin and uses the **meta API** that uncle provides:
 
 ```erkin
 // contracts/while.erkin
-// `while koşul { gövde }` yapısını etiket + koşullu atlamaya indirir.
+// Lowers `while cond { body }` to a label + conditional jump.
 @metal
 
 contract while {
-    // Parser `while ... { ... }` biçimini gördüğünde bu fonksiyonu çağırır.
+    // The parser calls this function when it sees the form `while ... { ... }`.
     lower(form) {
         let cond = meta.form_expr(form, 0)
         let body = meta.form_block(form, 0)
@@ -65,23 +65,21 @@ contract while {
 }
 ```
 
-- Çekirdek türsüz olduğu için AST/IR düğümleri meta-VM'de **tutamaç**
-  (bir kelime) olarak taşınır; `meta.*` fonksiyonları uncle'ın Rust tarafında
-  uygulanan yerleşik çağrılardır. Böylece kontrat yazmak için çekirdeğe yeni bir
-  özellik gerekmez.
-- Kontrat kodu **derleme anında** koşar; ürettiği şey programa girer, kontratın
-  kendi kodu girmez. (Kullanılmayan özellik ikiliyi şişirmez.)
-- Bir kontratın **runtime** parçası da olabilir (ör. bir heap ayırıcısı): bu,
-  kontratın programa eklediği çekirdek fonksiyonlardır ve yalnız kullanılırsa
-  ikiliye girer.
+- Because the core is untyped, AST/IR nodes are carried in the meta-VM as
+  **handles** (one word); the `meta.*` functions are built-in calls implemented on
+  uncle's Rust side. So writing a contract needs no new feature in the core.
+- Contract code runs **at compile time**; what it produces goes into the program,
+  the contract's own code does not. (An unused feature does not bloat the binary.)
+- A contract can also have a **runtime** part (e.g. a heap allocator): these are
+  core functions the contract adds to the program, and they enter the binary only
+  if used.
 
-### 4.4 Agnostik parser — mühendis önerisi
+### 4.4 An agnostic parser — engineer's proposal
 
-Kontratın yeni sözdizimi ekleyebilmesi için parser hiçbir anahtar kelimenin
-anlamını bilmez. Deyim başında çekirdeğin tanımadığı bir kelime görünce
-**ayrıştırmayı o kelimeyi sahiplenen kontrata devreder**: kontrat bir
-**token imleci** alır ve meta API'nin yardımcılarıyla kendi biçimini kendisi
-okur:
+So that a contract can add new syntax, the parser knows the meaning of no keyword.
+When it sees a word the core does not recognise at the start of a statement, it
+**hands parsing over to the contract that owns that word**: the contract receives
+a **token cursor** and reads its own form itself with the meta API's helpers:
 
 ```erkin
 contract for {
@@ -99,62 +97,62 @@ contract for {
 }
 ```
 
-Böylece `} else {`, `catch`, `in`, `..` gibi devam kelimelerini ve ayraçları
-parser değil kontrat bilir. Bir ifade ya da blok içindeki çekirdek kod yine
-çekirdek parser'la okunur (`meta.parse_expr` / `meta.parse_block` onu çağırır).
-Kontrat `parse` yazmazsa varsayılan biçim kullanılır:
-`<kelime> <ifade>? { <blok> }` (`while x < 10 { ... }` buna uyar).
+So continuation words and delimiters such as `} else {`, `catch`, `in`, `..` are
+known by the contract, not the parser. Core code inside an expression or block is
+still read by the core parser (`meta.parse_expr` / `meta.parse_block` call it).
+If a contract does not write `parse`, the default form is used:
+`<word> <expr>? { <block> }` (`while x < 10 { ... }` fits it).
 
-Örnek `for` kontratının biçimi `for i in 0..10 { }`'dur — ama bu yalnız
-kurulumla gelen örneğin seçimidir; isteyen C biçimli bir `for` kontratı yazar.
+The example `for` contract's form is `for i in 0..10 { }` — but this is only the
+choice of the example that ships with the installation; anyone can write a C-style
+`for` contract.
 
-Kelime **sahiplenme** kuralı:
+The word **ownership** rule:
 
-- Hiçbir kontrat sahiplenmiyorsa → teşhis: *"`while` sözdizimini tanıyan bir
-  kontrat yok; config.erkin'e eklemeyi unuttun mu?"*
-- İki kontrat aynı kelimeyi sahipleniyorsa → teşhis, ikisinin adıyla.
+- If no contract owns it → diagnostic: *"no contract recognises the `while` syntax;
+  did you forget to add it to config.erkin?"*
+- If two contracts own the same word → diagnostic, naming both.
 
-İfade içi genişletmeler (`a.b()`, `x[i]`, tür işareti `x: u32`) için çekirdek
-dilbilgisi bu biçimleri **okur ama anlamlandırmaz**; anlamı bir kontrat verir,
-vermezse teşhis. Bunların ayrıntısı M4'te kesinleşir.
+For extensions inside expressions (`a.b()`, `x[i]`, the type annotation `x: u32`)
+the core grammar **reads these forms but does not give them meaning**; a contract
+gives the meaning, and if none does, a diagnostic. Their details are settled in M4.
 
-### 4.4.1 Kontratın gördüğü dünya — mühendis önerisi
+### 4.4.1 The world a contract sees — engineer's proposal
 
-- **Düğüm düğüm ve program boyu, ikisi birden.** Kontratın üç kancası vardır:
-  - `parse(cur)` — biçimi okur;
-  - `lower(form)` — bir düğümü indirir;
-  - `program(prog)` — indirmeden sonra tüm program üzerinde bir kez koşar.
-  
-  Tür denetimi ve optimizasyon `program` kancasını kullanır. `lower` da yalnız
-  değildir; meta API üzerinden bağlamı sorgulayabilir: kapsamdaki adlar, bir
-  adın tanımı, kontratın kendi kayıt tablosu (`meta.state_get/set`, kontrat
-  başına ayrı). Bu sayede `struct` kontratı tanımları kaydedip kullanım
-  yerlerinde alan ofsetini bulabilir.
-- **Çekirdek IR hedeften bağımsızdır.** Optimizasyon kontratları bu IR üzerinde
-  koşar. **Yazmaç tahsisi IR işi değildir**: hedef katmanının işidir ve hedef
-  kontrata açılana kadar (M6) Rust'taki kod üreticidedir. M5'in örnek
-  kontratları hedeften bağımsız olanlardır: sabit katlama, güç azaltma
-  (`/2` → kaydırma), ölü kod.
-- **Kontrat kodu çekirdek Erkin'dir, ve başka kontratları kullanabilir.** Bir
-  kontrat `uses [while]` diyerek kendi kodunda `while` kullanabilir. uncle
-  kontratları bağımlılık sırasıyla yükler; döngü varsa teşhis verir.
-  Bağımlılığın en altındaki kontratlar (`while` gibi) yalnız çekirdekle
-  yazılır.
-- **Meta-VM'de ne olur:**
-  - `load*`/`store*`, VM'in kendi korumalı belleğinde çalışır. Kontrat başına
-    bir bellek alanı vardır, büyüdükçe genişler.
-  - Liste ve tablo gibi yapılar meta API'de tutamaç olarak hazır gelir
-    (`meta.list_new/push/get/len`, `meta.map_*`). Böylece kontrat yazarının
-    kendi heap'ini kurması gerekmez.
-  - Derleme anında `syscall` ve `raw` **yasaktır** ve teşhis verir. Kontrat
-    dosya sistemine ya da ağa erişemez; derleme tekrarlanabilir kalır.
-  - Sonsuz döngüye karşı adım sınırı vardır. Sınır aşılınca kontratın adıyla
-    teşhis verilir.
+- **Node by node and program-wide, both.** A contract has three hooks:
+  - `parse(cur)` — reads the form;
+  - `lower(form)` — lowers one node;
+  - `program(prog)` — runs once over the whole program after lowering.
 
-### 4.5 Profil ve config — mühendis önerisi
+  Type checking and optimisation use the `program` hook. `lower` is not alone
+  either; through the meta API it can query the context: the names in scope, a
+  name's definition, the contract's own record table (`meta.state_get/set`,
+  separate per contract). This lets the `struct` contract record definitions and
+  find field offsets at use sites.
+- **The core IR is target-independent.** Optimisation contracts run on this IR.
+  **Register allocation is not an IR job**: it belongs to the target layer and,
+  until the target is opened to contracts (M6), lives in the Rust code generator.
+  M5's example contracts are the target-independent ones: constant folding,
+  strength reduction (`/2` → shift), dead code.
+- **Contract code is core Erkin, and it can use other contracts.** A contract can
+  say `uses [while]` and use `while` in its own code. uncle loads contracts in
+  dependency order; a cycle is diagnosed. The contracts at the bottom of the
+  dependencies (such as `while`) are written in the core alone.
+- **What happens in the meta-VM:**
+  - `load*`/`store*` work in the VM's own protected memory. There is one memory
+    area per contract, which grows as needed.
+  - Structures such as lists and tables come ready-made as handles in the meta API
+    (`meta.list_new/push/get/len`, `meta.map_*`). So a contract author does not
+    need to build their own heap.
+  - `syscall` and `raw` are **forbidden** at compile time and are diagnosed. A
+    contract cannot reach the file system or the network; builds stay reproducible.
+  - There is a step limit against infinite loops. When the limit is exceeded, a
+    diagnostic names the contract.
 
-- **`src/config.erkin`** projenin tek ayar dosyasıdır ve hangi profili, hangi
-  kontratları, hangi hedefi kullandığını **açıkça** yazar:
+### 4.5 Profile and config — engineer's proposal
+
+- **`src/config.erkin`** is the project's single settings file, and it states
+  **explicitly** which profile, which contracts and which target it uses:
 
   ```erkin
   layer     = metal
@@ -163,44 +161,46 @@ vermezse teşhis. Bunların ayrıntısı M4'te kesinleşir.
   contracts = [while, for]
   ```
 
-- **Profil** = hazır bir kontrat demeti + ayarlar. Bir `.erkin` dosyasıdır
-  (`profiles/blockchain.erkin`): hangi kontratları getirdiğini, hangi
-  optimizasyonları açtığını, neyi yasakladığını (ör. "dinamik bellek yok")
-  yazar. `profile = none` hiçbir şey getirmez.
-- **Öncelik** (kullanıcı kararı, eski projeden): `profil < config < komut`.
-  Komut satırında `with anahtar:değer` hepsini ezer (B0 biçimi).
-- Kontrat arama sırası: `src/contracts/` → kurulumun `contracts/` dizini.
-  Bulunamayan kontrat → teşhis.
-- **Birleşme:** config'in `contracts` listesi profilinkine **eklenir**;
-  profilden gelen bir kontratı çıkarmak için `exclude = [...]`. Tekil ayarlarda
-  (`layer`, `target`) config profili ezer.
-- **Yasaklar:** her kontrat sağladığı yetenekleri beyan eder
-  (`provides [heap]`). Profil `forbid = [heap]` der. Yasaklı bir yeteneği
-  sağlayan kontrat projeye girerse (doğrudan ya da `uses` zinciriyle) uncle
-  bunu iki adıyla birlikte reddeder: profilin ve kontratın. Denetimi uncle
-  yapar ve yasak bir beyana dayanır, kodun içine bakılmaz.
+- **Profile** = a ready-made bundle of contracts + settings. It is a `.erkin` file
+  (`profiles/blockchain.erkin`) that states which contracts it brings, which
+  optimisations it enables and what it forbids (e.g. "no dynamic memory").
+  `profile = none` brings nothing.
+- **Precedence** (user decision, carried over from the old project):
+  `profile < config < command`. `with key:value` on the command line overrides all
+  of them (the B0 form).
+- Contract search order: `src/contracts/` → the installation's `contracts/`
+  directory. A contract that cannot be found → diagnostic.
+- **Merging:** config's `contracts` list is **added** to the profile's; to remove a
+  contract that comes from the profile, use `exclude = [...]`. For single-valued
+  settings (`layer`, `target`) config overrides the profile.
+- **Prohibitions:** every contract declares the capabilities it provides
+  (`provides [heap]`). A profile says `forbid = [heap]`. If a contract that
+  provides a forbidden capability enters the project (directly or through a `uses`
+  chain), uncle rejects it, naming both: the profile and the contract. uncle does
+  the checking, and the prohibition rests on a declaration; the code is not
+  inspected.
 
-### 4.5.1 Katmanlar (kullanıcı kararı, 2026-12-11)
+### 4.5.1 Layers (user decision, 2026-12-11)
 
-- Sıra: `@metal < @sys < @app < @script`. Kural:
-  `config.layer ≥ ağaçtaki (kaynak + kontratlar) en yüksek @katman`.
-- Her katmanın neye izin verip neyi yasakladığı **ayrı bir mekanizma değildir**:
-  katman, profildeki `forbid` mekanizmasıyla yasaklarını beyan eder (ör.
-  `@app` → `forbid = [raw, syscall]`; `@metal` → hiçbir şey).
-- **M1–M2:** yalnız sıralama denetlenir.
-- **M3 sonrası:** kontrat mekanizması oturunca katmanların yasak tabloları
-  doldurulur.
+- Order: `@metal < @sys < @app < @script`. Rule:
+  `config.layer ≥ the highest @layer in the tree (source + contracts)`.
+- What each layer allows and forbids is **not a separate mechanism**: a layer
+  declares its prohibitions through the profile's `forbid` mechanism (e.g.
+  `@app` → `forbid = [raw, syscall]`; `@metal` → nothing).
+- **M1–M2:** only the ordering is checked.
+- **After M3:** once the contract mechanism has settled, the layers' prohibition
+  tables are filled in.
 
-### 4.6 Hedef katmanı — mühendis önerisi
+### 4.6 The target layer — engineer's proposal
 
-Kullanıcının vizyonu "yeni mimari = yeni dosya"ydı (eski projede `arch/*.erkin`).
-Bu belgede ilk aşamada **komut kodlayıcı ve ELF yazıcı uncle'ın içinde, Rust
-ile** yazılır. Gerekçe:
+The user's vision was "a new architecture = a new file" (`arch/*.erkin` in the old
+project). In this document, at first, **the instruction encoder and the ELF writer
+are written inside uncle, in Rust**. Rationale:
 
-- En hataya açık ve en mekanik katman bu; Rust'ta bayt seviyesinde testle
-  sağlam bir referans kurmak ucuz.
-- Meta-VM henüz yokken hedefi kontrata koymak, ilk "merhaba dünya"yı M3'ün
-  arkasına iter.
+- This is the most error-prone and most mechanical layer; building a solid
+  reference in Rust with byte-level tests is cheap.
+- Putting the target in a contract while there is no meta-VM yet would push the
+  first "hello world" behind M3.
 
-Hedefin kontrata açılması (mimari/OS/biçim dosyalarının uncle'ı yeniden
-derlemeden takılabilmesi) M6'da ayrı bir karar olarak ele alınır.
+Opening the target to contracts (so architecture/OS/format files can be plugged in
+without recompiling uncle) is handled in M6 as a separate decision.

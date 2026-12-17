@@ -1,380 +1,396 @@
-# Erkin dil tanımı (Basamak 0)
+# The Erkin language definition (Step 0)
 
-Bu belge dilin **bugünkü** halini anlatır. Gerekçeler ve gelecek plan için
-[tasarım belgesine](superpowers/specs/uncle-design/README.md) bakın (§5 çekirdek dil: `05-core-language.md`, §6 uncle: `06-uncle.md`).
-Burada olmayan her şey **teşhisle reddedilir**; sessizce yok sayılmaz.
+This document describes the language **as it is today**. For the rationale and future plans see the
+[design document](superpowers/specs/uncle-design/README.md) (§5 core language: `05-core-language.md`, §6 uncle: `06-uncle.md`).
+Everything not described here is **rejected with a diagnostic**; it is never silently ignored.
 
-## Kaynak ve proje
+## Source and project
 
-- Proje: `src/<ad>.erkin` (giriş), öteki `src/**/*.erkin` dosyaları (M5, B1; bkz. **Çok dosyalı projeler**),
-  `src/config.erkin`, `src/contracts/` (proje kontratları), `tests/*.erkin`.
-- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, bkz. **Meta-VM'de koşturma**), `profile = none`, `contracts = [ad, "yol.erkin", ...]` (bkz. Kontratlar).
-- Dosyanın başında en fazla bir `@metal | @sys | @app | @script` satırı. Katman **dosya başınadır** (M5).
-  Config katmanı, dosyaların (ve kontratların) en yüksek katmanından küçük olamaz (E0011; teşhis o dosyayı
-  gösterir). `uncle compile ... with layer:X` config'i ezer.
-- Yorum: `//` satır sonuna kadar. Deyimler satır sonuyla biter; aynı satırda iki deyim E0005.
+- Project: `src/<name>.erkin` (entry), the other `src/**/*.erkin` files (M5, B1; see **Multi-file projects**),
+  `src/config.erkin`, `src/contracts/` (project contracts), `tests/*.erkin`.
+- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none`, `contracts = [name, "path.erkin", ...]` (see Contracts).
+- At most one `@metal | @sys | @app | @script` line at the top of a file. The layer is **per file** (M5).
+  The config layer cannot be lower than the highest layer of the files (and contracts) (E0011; the diagnostic
+  points at that file). `uncle compile ... with layer:X` overrides the config.
+- Comment: `//` to the end of the line. Statements end at the end of the line; two statements on one line is E0005.
 
-## Sözdizimi (M2 çekirdeği)
+## Syntax (the M2 core)
 
-Anahtar kelimeler: `fn let return if else label goto static raw clobbers as use pub const break continue`
-(son üçü B1.5).
+Keywords: `fn let return if else label goto static raw clobbers as use pub const break continue`
+(the last three are B1.5).
 
 ```
-static buf[256]            // üst seviye; BSS'te bayt tamponu, ad = adres
-static t[4] = [1, 2, 3]    // ilk değerli (M5): veri segmentinde, eksik baytlar sıfır
-const W = 64               // adlı sabit (B1.5): derlemede yerine konur; `pub const` de olur
-use a, b/c                 // dosya başında (M5; dizinli yol B1), bkz. Çok dosyalı projeler
-pub fn f() { ... }         // başka dosyalara açık (M5); `pub static` de olur
-fn ad(p1, p2) { ... }      // fonksiyon; main parametresiz olmalı
-let x = ifade              // yerel tanımı
-x = ifade                  // atama
-return ifade
-if c { ... }               // c != 0 doğrudur
-if c { ... } else { ... }  // `else` kapanan `}` ile aynı satırda
+static buf[256]            // top level; a byte buffer in BSS, name = address
+static t[4] = [1, 2, 3]    // with an initial value (M5): in the data segment, missing bytes zero
+const W = 64               // named constant (B1.5): substituted at compile time; `pub const` too
+use a, b/c                 // at the top of a file (M5; directory paths B1), see Multi-file projects
+pub fn f() { ... }         // visible to other files (M5); `pub static` too
+fn name(p1, p2) { ... }    // function; main must have no parameters
+let x = expr               // local definition
+x = expr                   // assignment
+return expr
+if c { ... }               // c != 0 is true
+if c { ... } else { ... }  // `else` on the same line as the closing `}`
 if c { ... } else if d { ... } else { ... }
-label top                  // etiket: fonksiyon kapsamlı
-goto top                   // ileri ya da geri; if bloğundan dışarı atlamak serbest
-raw [0x0f, 0x31] clobbers [rax, rdx]   // ham bayt; clobbers zorunlu
-let buf[64]                // yerel tampon (M4-1): yığında 64 bayt, sıfırlı; ad = adres
-ifade                      // ifade deyimi
-break                      // döngüden çık (B1.5; anlamını `while`/`for` verir)
-continue                   // döngünün sonraki turuna geç (B1.5; aynı)
+label top                  // label: function-scoped
+goto top                   // forward or backward; jumping out of an if block is allowed
+raw [0x0f, 0x31] clobbers [rax, rdx]   // raw bytes; clobbers is mandatory
+let buf[64]                // local buffer (M4-1): 64 bytes on the stack, zeroed; name = address
+expr                       // expression statement
+break                      // leave the loop (B1.5; `while`/`for` give it its meaning)
+continue                   // go to the loop's next round (B1.5; same)
 ```
 
-Döngü yapısı çekirdekte yoktur; döngüler `label`/`goto`/`if` ile ya da kurulumla gelen `while`/`for`
-kontratlarıyla (aşağıda) yazılır. Config'te listelenmemiş bir kontrat kelimesi (`while`, `for` vb.) E0006 ile
-reddedilir ve ipucu verir: *config.erkin'deki `contracts` listesine eklemeyi unuttun mu?*
+There is no loop construct in the core; loops are written with `label`/`goto`/`if` or with the `while`/`for`
+contracts that ship with the installation (below). A contract word not listed in the config (`while`, `for` etc.)
+is rejected with E0006 and a hint: *did you forget to add it to the `contracts` list in config.erkin?*
 
-### Çekirdek okur, kontrat anlamlandırır (M4-1)
+### The core reads, a contract gives meaning (M4-1)
 
-Çekirdek aşağıdaki biçimleri **okur ve AST'te tutar ama anlamlandırmaz**. Anlamlarını bir kontratın `program`
-kancası verir (M4-2'de `types` kontratı). Kancalar bittikten sonra hâlâ duran her biri adıyla, kendi konumunda
-reddedilir:
+The core **reads the following forms and keeps them in the AST but gives them no meaning**. Their meaning is
+given by a contract's `program` hook (the `types` contract in M4-2). Each one still standing after the hooks
+have finished is rejected by name, at its own location:
 
-| Biçim | Nerede | Kontrat yoksa |
+| Form | Where | Without a contract |
 |---|---|---|
-| `ad: T` | `let x: u32 = 1`, `let x: u32` (değersiz), parametre `fn f(a: u32)`, `static s: u64` | E0052 |
-| `-> T` | fonksiyon imzası, `)`'dan sonra: `fn f(a) -> u64 { … }` | E0052 |
-| `e.ad` | ifade; atama hedefi `e.ad = v` | E0053 (`.` alan erişimi) |
-| `e[i]` | ifade; atama hedefi `e[i] = v` | E0053 (`[]` indeks) |
-| `e as T` | ifade | E0053 (`as` dönüşümü) |
-| `&ad.f`, `&ad[i]`, `&ad.f[i].g` | ifade: alan/eleman adresi (M4-3) | E0053 (`&` alan/indeks adresi) |
-| `a / b`, `a % b` | ikili işleç | E0006 |
-| üst seviye kontrat kelimesi (`sabit X = 1`) | dosya düzeyi; kontratın `parse` kancası okur | E0054 (kelime ve kontrat) |
-| `break`, `continue` (B1.5) | deyim; satır sonu ya da `}` ile biter | E0073 (döngü dışında; `while`/`for` ipucu) |
+| `name: T` | `let x: u32 = 1`, `let x: u32` (no value), parameter `fn f(a: u32)`, `static s: u64` | E0052 |
+| `-> T` | function signature, after `)`: `fn f(a) -> u64 { … }` | E0052 |
+| `e.name` | expression; assignment target `e.name = v` | E0053 (`.` field access) |
+| `e[i]` | expression; assignment target `e[i] = v` | E0053 (`[]` index) |
+| `e as T` | expression | E0053 (`as` conversion) |
+| `&name.f`, `&name[i]`, `&name.f[i].g` | expression: field/element address (M4-3) | E0053 (`&` field/index address) |
+| `a / b`, `a % b` | binary operator | E0006 |
+| top-level contract word (`sabit X = 1`) | file level; read by the contract's `parse` hook | E0054 (word and contract) |
+| `break`, `continue` (B1.5) | statement; ends at the end of the line or `}` | E0073 (outside a loop; `while`/`for` hint) |
 
-Tür ifadesi: `T := ad | *T | [T; N]` (N tamsayı literali). Yeni belirteçler `:`, `->`, `;` (yalnız `[T; N]`
-içinde), `.`, `[`, `]`. İpuçları *config.erkin'deki `contracts` listesine `types` eklemeyi unuttun mu?* der.
-`&` bir ad ya da adla başlayan alan/indeks zinciri alır (`&a.b[2]`); zincirin anlamını kontrat verir, yalnız adlı
-`&x` çekirdekte anlamlıdır. `a.f(…)` (yöntem çağrısı) çekirdekte yoktur (E0006). Kontrat dosyasında `meta.x(…)`/`base.x(…)` eskisi gibidir;
-`0..10` aralığı (for kontratı) `.` alan erişimi sayılmaz.
+Type expression: `T := name | *T | [T; N]` (N an integer literal). New tokens `:`, `->`, `;` (only inside
+`[T; N]`), `.`, `[`, `]`. The hints say *did you forget to add `types` to the `contracts` list in config.erkin?*
+`&` takes a name or a field/index chain starting with a name (`&a.b[2]`); a contract gives the chain its meaning;
+only the plain `&x` is meaningful in the core. `a.f(…)` (a method call) does not exist in the core (E0006). In a
+contract file `meta.x(…)`/`base.x(…)` work as before; the `0..10` range (the for contract) does not count as `.`
+field access.
 
-### İfadeler ve öncelik
+### Expressions and precedence
 
-Tamsayı (ondalık, `0x…`, `0b…`; u64 sınırı), karakter sabiti (`'a'`, B1.5; aşağıda), dize (`"…"`;
-kaçışlar `\n \t \\ \" \0`), ad, çağrı, `&ad`, parantez. Operatör önceliği, **düşükten yükseğe**:
+Integer (decimal, `0x…`, `0b…`; u64 limit), character literal (`'a'`, B1.5; below), string (`"…"`;
+escapes `\n \t \\ \" \0`), name, call, `&name`, parentheses. Operator precedence, **lowest to highest**:
 
-| Seviye | Operatörler | Not |
+| Level | Operators | Note |
 |---|---|---|
-| 1 | `\|\|` | mantıksal veya, kısa devreli (M4-1b) |
-| 2 | `&&` | mantıksal ve, kısa devreli (M4-1b) |
-| 3 | `== != < <= > >=` | **zincirlenmez** (`a < b < c` E0005); 0/1 üretir |
+| 1 | `\|\|` | logical or, short-circuit (M4-1b) |
+| 2 | `&&` | logical and, short-circuit (M4-1b) |
+| 3 | `== != < <= > >=` | **do not chain** (`a < b < c` is E0005); produce 0/1 |
 | 4 | `\|` | |
 | 5 | `^` | |
 | 6 | `&` | |
 | 7 | `<< >>` | |
 | 8 | `+ -` | |
-| 9 | `* / %` | `/ %` yalnız okunur (yukarıda) |
-| 10 | `e as T` | soldan, tekrarlanabilir: `-x as u32` = `(-x) as u32` |
-| 11 | tekli `-` `~` `&ad` | `&ad.f`, `&ad[i]`: bütün zincirin adresi |
-| 12 | sonek `e.ad` `e[i]` | en sıkı |
+| 9 | `* / %` | `/ %` are only read (above) |
+| 10 | `e as T` | from the left, repeatable: `-x as u32` = `(-x) as u32` |
+| 11 | unary `-` `~` `&name` | `&name.f`, `&name[i]`: the address of the whole chain |
+| 12 | postfix `e.name` `e[i]` | tightest |
 
-Aynı seviyede soldan birleşir. Bu C'den farklıdır: bit işleçleri karşılaştırmadan sıkıdır, bu yüzden
-`a & 1 == 0` ifadesi `(a & 1) == 0` demektir; `a < b && c < d` ise `(a < b) && (c < d)`.
-`/` ve `%` okunur ama anlamlarını bir kontrat verir (yoksa E0006). `!` çekirdekte yoktur (E0006); `x == 0` yazılır.
+Operators of the same level associate to the left. This differs from C: the bit operators bind tighter than
+comparison, so `a & 1 == 0` means `(a & 1) == 0`; and `a < b && c < d` is `(a < b) && (c < d)`.
+`/` and `%` are read but a contract gives them their meaning (otherwise E0006). `!` does not exist in the core
+(E0006); write `x == 0`.
 
-**`&&` ve `||` (M4-1b):** sonuç 0 ya da 1'dir (sıfır olmayan her değer doğrudur). Kısa devrelidir: `a && b`'de
-`a` 0 ise, `a || b`'de `a` sıfırdan farklıysa `b` hiç hesaplanmaz (yan etkileri de olmaz). İfadenin her yerinde
-geçerlidir (çağrı argümanı, `let`, `return`, iç içe parantez) ve kontrat kodunda da aynı anlamı taşır.
-Belirteç en uzun eşleşmeyle okunur: `a&&b` mantıksal ve'dir; bit-ve ile adres almak için boşluk gerekir: `a & &x`.
-Çekirdek optimizasyon yapmaz: sabit katlama yoktur, `2 + 3` çalışma anında toplanır
-(`len("…")` dize sabitinin özelliğidir, istisna değildir).
+**`&&` and `||` (M4-1b):** the result is 0 or 1 (every non-zero value is true). They short-circuit: in `a && b`
+if `a` is 0, and in `a || b` if `a` is non-zero, `b` is never evaluated (and has no side effects). They are valid
+everywhere in an expression (call argument, `let`, `return`, nested parentheses) and carry the same meaning in
+contract code. The token is read by longest match: `a&&b` is logical and; a bitwise and with an address-of needs
+a space: `a & &x`.
+The core does no optimisation: there is no constant folding, `2 + 3` is added at run time
+(`len("…")` is a property of the string literal, not an exception).
 
-### Karakter sabiti, `const`, çok satırlı liste (B1.5)
+### Character literal, `const`, multi-line list (B1.5)
 
-**Karakter sabiti.** `'x'` bir tamsayı literalidir (`'a'` = 97, `'\n'` = 10); tamsayı literalinin geçtiği her yerde
-geçer (`static` ilk değeri, `raw`, `match` deseni, `const` değeri) ve `types` kontratında literal kuralına girer
-(`let c: u8 = 'a'`). İçerik tek bir basılabilir ASCII baytıdır (0x20–0x7E) ya da kaçış: dizedekiler
-(`\n \t \\ \" \0`) ve `\'`. `\r`, `\v`, `\f`, `\xNN` yoktur (E0003). Boş `''`, kapanmamış, birden fazla
-karakter, tek baytı aşan (`'ü'`) ya da basılamayan bayt (sekmenin kendisi) **E0071**, konum açılış tırnağı.
-Dizenin içindeki `'` etkilenmez.
+**Character literal.** `'x'` is an integer literal (`'a'` = 97, `'\n'` = 10); it is valid wherever an integer
+literal is (a `static` initial value, `raw`, a `match` pattern, a `const` value) and falls under the literal rule
+of the `types` contract (`let c: u8 = 'a'`). The content is a single printable ASCII byte (0x20–0x7E) or an
+escape: those of strings (`\n \t \\ \" \0`) and `\'`. There is no `\r`, `\v`, `\f`, `\xNN` (E0003). An empty
+`''`, an unclosed literal, more than one character, a character beyond one byte (`'ü'`) or a non-printable byte
+(a literal tab) is **E0071**, located at the opening quote. A `'` inside a string is not affected.
 
-**`const`.** Yalnız üst seviyede: `const AD = değer`, `pub const AD = değer`. Değer tamsayı literali, karakter
-sabiti, `-literal` ya da başka bir `const` adıdır; işlem yoktur (çekirdek hesap yapmaz). Aksi, `const` döngüsü,
-fonksiyon gövdesinde ya da kontrat dosyasında `const` **E0072**.
-- Kullanım: ifadede, `static ad[N]`, `let ad[N]` ve tür ifadesinde `[T; N]` boyutu olarak (boyut sıfırdan büyük
-  değerli bir `const` olmalı; aksi E0039).
-- Çekirdek `const` adlarını **birleştirmede, `program` kancalarından önce** değerleriyle değiştirir ve tanımları
-  siler: `program` kancaları `const` görmez, yerinde literal görür (`-literal` `unary` `-` + `int` olarak).
-  `parse`/`lower` kancaları kaynak okunurken koştuğu için adı (`name`) görür; değeri sonradan yerine konur.
-- Görünürlük M5 kurallarıyla (`pub`, `use`, E0058–E0061); dosyaya özel `const` adları başka dosyadakilerle
-  çakışmaz. Yerel ad ile çakışma E0008. Atama ve `&` **E0036** (mesaj `const`'u anar).
-- Kullanılmayan `const` ikiliye hiçbir şey eklemez; `const` ile yazılan değer literal ile yazılanla **aynı
-  ikiliyi** üretir.
+**`const`.** Top level only: `const NAME = value`, `pub const NAME = value`. The value is an integer literal, a
+character literal, `-literal` or the name of another `const`; there are no operations (the core does no
+arithmetic). Anything else, a `const` cycle, or `const` in a function body or in a contract file is **E0072**.
+- Use: in an expression, and as the size in `static name[N]`, `let name[N]` and the type expression `[T; N]`
+  (the size must be a `const` with a value greater than zero; otherwise E0039).
+- The core replaces `const` names by their values **while merging, before the `program` hooks**, and deletes the
+  definitions: `program` hooks never see a `const`, they see a literal in its place (`-literal` as `unary` `-` +
+  `int`). `parse`/`lower` hooks see the name (`name`), because they run while the source is being read; the
+  value is substituted afterwards.
+- Visibility follows the M5 rules (`pub`, `use`, E0058–E0061); file-private `const` names do not clash with those
+  in other files. A clash with a local name is E0008. Assignment and `&` are **E0036** (the message names `const`).
+- An unused `const` adds nothing to the binary; a value written with `const` produces **the same binary** as one
+  written as a literal.
 
-**Çok satırlı liste.** Çekirdeğin okuduğu köşeli parantezli listelerde (`static ad[N] = [...]`, türlü `static`
-ilk değeri, `raw [...]`, `clobbers [...]`) `[` ile `]` arasındaki satır sonları ve yorumlar yok sayılır; sondaki
-virgül serbesttir. Liste dışında satır sonu deyim bitirmeye devam eder.
+**Multi-line list.** In the bracketed lists the core reads (`static name[N] = [...]`, a typed `static` initial
+value, `raw [...]`, `clobbers [...]`) line breaks and comments between `[` and `]` are ignored; a trailing comma
+is allowed. Outside a list, a line break still ends a statement.
 
 ```
-const FONT_BOYUTU = 80
-static FONT: [u8; FONT_BOYUTU] = [
+const FONT_SIZE = 80
+static FONT: [u8; FONT_SIZE] = [
     0xF0, 0x90, 0x90, 0x90, 0xF0,   // 0
     0x20, 0x60, 0x20, 0x20, 0x70,   // 1
     …
 ]
 ```
 
-### Anlamlar
+### Meanings
 
-- Tek değer türü 64 bit tamsayıdır; dize değeri rodata adresidir (NUL ile biter).
-- **İşaretsiz anlam:** `+ - * & | ^ ~ - >> << < <= > >=` hepsi işaretsizdir.
-  `(0 - 1) < 1` sonucu **0**'dır (0 - 1 = 2^64 - 1). İşaretli olanlar adla yazılır:
-  `slt(a,b)`, `sle(a,b)`, `sar(a,n)`, `sdiv(a,b)`, `srem(a,b)`. `slt(0 - 1, 1)` sonucu **1**'dir.
-- Karşılaştırma `cmp` + `setcc` ile 0/1 üretir, dal yaymaz.
-- **Kaydırma maskesi:** miktar x86 kuralıyla 64'e göre maskelenir (`n & 63`): `1 << 64 == 1`,
-  `1 << 65 == 2`. `>>` mantıksaldır (`(1 << 63) >> 63 == 1`); aritmetik olanı `sar`'dır.
-- **Sıfıra bölme:** `udiv urem sdiv srem` çalışma anında 0'a bölünce CPU tuzağı (SIGFPE) olur;
-  derleyici denetlemez. `uncle run` bunu **136** (128+8) çıkış koduyla raporlar.
-- `load8/16/32/64(adr)` küçük-sonlu okur ve **sıfırla genişletir** (`load8` bir 0xFF baytını 255 yapar).
-  `store8/16/32/64(adr, v)` `v`'nin düşük baytlarını yazar ve **değer üretmez**; ifade içinde kullanımı E0034.
-- `&x` yerelin (ya da parametrenin) yığın adresidir. `static` adı zaten adrestir: atanamaz, `&` alınamaz (E0036).
+- The single value type is a 64-bit integer; a string's value is a rodata address (NUL-terminated).
+- **Unsigned meaning:** `+ - * & | ^ ~ - >> << < <= > >=` are all unsigned.
+  `(0 - 1) < 1` is **0** (0 - 1 = 2^64 - 1). The signed ones are written by name:
+  `slt(a,b)`, `sle(a,b)`, `sar(a,n)`, `sdiv(a,b)`, `srem(a,b)`. `slt(0 - 1, 1)` is **1**.
+- A comparison produces 0/1 with `cmp` + `setcc` and emits no branch.
+- **Shift mask:** the amount is masked modulo 64 by the x86 rule (`n & 63`): `1 << 64 == 1`,
+  `1 << 65 == 2`. `>>` is logical (`(1 << 63) >> 63 == 1`); the arithmetic one is `sar`.
+- **Division by zero:** `udiv urem sdiv srem` dividing by 0 at run time is a CPU trap (SIGFPE);
+  the compiler does not check. `uncle run` reports it with exit code **136** (128+8).
+- `load8/16/32/64(addr)` read little-endian and **zero-extend** (`load8` turns a 0xFF byte into 255).
+  `store8/16/32/64(addr, v)` write the low bytes of `v` and **produce no value**; using one inside an
+  expression is E0034.
+- `&x` is the stack address of a local (or parameter). A `static` name is already an address: it cannot be
+  assigned and `&` cannot be taken of it (E0036).
 
-### Yerleşik adlar
+### Built-in names
 
-Anahtar kelime değildir ama kullanıcı fonksiyonu ya da değişken olarak tanımlanamaz (E0008):
+They are not keywords, but cannot be defined as a user function or variable (E0008):
 `syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv`.
 
-- `syscall(nr, a0..a5)`: Linux syscall, dönüş `rax` (en çok 6 argüman, E0014).
-- `len("…")`: dize sabitinin **bayt** sayısı (`len("ü")` = 2). Yalnız dize sabiti alır (E0013).
-- `argc()`: komut satırı argüman sayısı (program adı dahil, boş çağrıda 1).
-- `argv(i)`: `i`. argümanın NUL ile biten dizesinin adresi.
-- `raw [b, …] clobbers [r, …]`: baytlar olduğu gibi gömülür (0..=255, aksi E0037). Bozulan yazmaçlar
-  bildirilir; bilinmeyen ya da `rsp`/`rbp` E0038 (çerçeve onlara dayanır).
-- `static ad[N]`: N sıfırdan büyük tamsayı literali (E0039); BSS'te sıfırlı.
-- `static ad[N] = [b0, b1, …]` (M5): ilk değerli static. Her öğe 0..=255 tamsayı literali, öğe sayısı N'yi
-  aşamaz (ikisi de E0064, konum taşan öğe); eksik kalan baytlar sıfırdır, boş liste `[]` geçerlidir. Değerler
-  ikilinin **veri segmentinde** (dosyadan yüklenen `R|W`) durur; yazılabilir, ad yine adrestir. Liste birden
-  çok satıra yayılabilir (B1.5, yukarıda). Türlü biçimi `types` kontratı verir (aşağıda).
-- `let ad[N]`: yığında ⌈N/8⌉ ardışık yerel yuva; `ad` en düşük adrestir, **8'e hizalıdır**. Bildirim noktasında
-  sıfırlanır; döngüde ve her fonksiyon girişinde yeniden. N sıfırdan büyük tamsayı literali ya da `const` olmalı (E0039).
-  `static` gibi adı zaten adrestir: atanamaz, `&` alınamaz (E0036). Meta-VM'de de çalışır (kontrat kodunda
-  `let t[16]` + `load64`/`store64`).
+- `syscall(nr, a0..a5)`: a Linux syscall, returns `rax` (at most 6 arguments, E0014).
+- `len("…")`: the **byte** count of a string literal (`len("ü")` = 2). Takes only a string literal (E0013).
+- `argc()`: the number of command-line arguments (including the program name; 1 for an empty call).
+- `argv(i)`: the address of the NUL-terminated string of argument `i`.
+- `raw [b, …] clobbers [r, …]`: the bytes are embedded as they are (0..=255, otherwise E0037). The clobbered
+  registers are declared; an unknown one, or `rsp`/`rbp`, is E0038 (the frame relies on them).
+- `static name[N]`: N an integer literal greater than zero (E0039); zeroed in BSS.
+- `static name[N] = [b0, b1, …]` (M5): a static with an initial value. Each element is an integer literal
+  0..=255, and the element count cannot exceed N (both E0064, located at the overflowing element); missing bytes
+  are zero, and the empty list `[]` is valid. The values live in the binary's **data segment** (loaded from the
+  file, `R|W`); it is writable, and the name is still an address. The list can span several lines (B1.5, above).
+  The typed form is given by the `types` contract (below).
+- `let name[N]`: ⌈N/8⌉ consecutive local slots on the stack; `name` is the lowest address and **8-aligned**. It is
+  zeroed at the point of declaration; again in a loop and on every function entry. N must be an integer literal
+  greater than zero or a `const` (E0039). Like `static`, the name is already an address: it cannot be assigned
+  and `&` cannot be taken of it (E0036). It works in the meta-VM too (`let t[16]` + `load64`/`store64` in
+  contract code).
 
-## Çok dosyalı projeler (M5)
+## Multi-file projects (M5)
 
 ```
-// src/nesne.erkin
+// src/object.erkin
 @sys
-use ozet, dosya
+use digest, file
 
-pub fn nesne_yaz(yol: *u8) -> i64 {
-    let h = ozet_hesapla(yol)          // `ozet` dosyasının pub fonksiyonu
-    return yardimci(h)
+pub fn object_write(path: *u8) -> i64 {
+    let h = digest_compute(path)       // a pub function of the `digest` file
+    return helper(h)
 }
 
-fn yardimci(h: u64) -> i64 { ... }     // yalnız bu dosyada görünür
+fn helper(h: u64) -> i64 { ... }       // visible only in this file
 ```
 
-**Proje düzeni.** Proje `src/` altındaki `.erkin` dosyalarından oluşur, **alt dizinler dahil** (B1); kökteki
-`src/config.erkin` ve `src/contracts/` bunun dışındadır. **Modül adı = `src/`'ye göreli yol**, uzantısız ve `/`
-ayraçlı (`src/nesne.erkin` → `nesne`, `src/third_party/foo/bar.erkin` → `third_party/foo/bar`). Her dosya ve dizin
-adı tanımlayıcı kuralına uymalı; `.erkin` dışı dosya ya da adı tanımlayıcı olmayan dosya/dizin E0063 ile reddedilir
-(yol mesajda). Giriş dosyası `src/<proje>.erkin`'dir; bu yüzden proje adı da tanımlayıcıdır (`uncle new` başka adı
-E0032 ile reddeder ve `-` yerine `_` önerir). Derlemede `src/` altındaki **bütün** dosyalar ayrıştırılır ve denetlenir
-(kullanılmayanlar dahil); tek dosyalı proje bayt bayt M4'teki ikiliyi üretir.
+**Project layout.** A project consists of the `.erkin` files under `src/`, **subdirectories included** (B1);
+`src/config.erkin` and `src/contracts/` at the root are excluded. **Module name = the path relative to `src/`**,
+without the extension and separated by `/` (`src/object.erkin` → `object`, `src/third_party/foo/bar.erkin` →
+`third_party/foo/bar`). Every file and directory name must follow the identifier rule; a non-`.erkin` file, or a
+file/directory whose name is not an identifier, is rejected with E0063 (the path is in the message). The entry
+file is `src/<project>.erkin`, so the project name is an identifier too (`uncle new` rejects any other name with
+E0032 and suggests `_` instead of `-`). When compiling, **every** file under `src/` is parsed and checked (unused
+ones included); a single-file project produces, byte for byte, the same binary as in M4.
 
-**`use a, b/c`.** Dosyanın başında, `@katman` satırlarından sonra, en fazla bir satır (aksi E0055; fonksiyon içinde de
-E0055). Öğe `ad ('/' ad)*` biçimindedir, `/` parçalara bitişik yazılır; `..`, boş parça (`a//b`), baştaki ya da
-sondaki `/` ve parçalar arasında boşluk E0055. Yol **her zaman projenin `src/` köküne göre** çözülür (yazan dosyanın
-dizinine göre değil): aynı `use` satırı her dosyada aynı dosyayı gösterir. Dosya kendini `use` ederse E0057. Döngü
-serbesttir (`a` `b`'yi, `b` `a`'yı kullanabilir; dosyalar arası özyineleme olur).
+**`use a, b/c`.** At the top of the file, after the `@layer` lines, at most one line (otherwise E0055; inside a
+function, E0055 too). An item has the form `name ('/' name)*`, with `/` written directly against the parts; `..`,
+an empty part (`a//b`), a leading or trailing `/`, and spaces between parts are E0055. The path is **always**
+resolved relative to the project's `src/` root (not the directory of the file that wrote it): the same `use`
+line points at the same file in every file. A file that `use`s itself is E0057. Cycles are allowed (`a` can use
+`b` and `b` can use `a`; recursion across files works).
 
-**Kütüphane araması (B1, "CI4'teki gibi").** `use` yolu sırayla aranır, ilk bulunan kazanır:
+**Library search (B1, "like in CI4").** A `use` path is searched in order; the first match wins:
 
-1. `<proje>/src/<yol>.erkin`
-2. `$ERKIN_HOME/lib/<yol>.erkin` (yoksa `~/.erkin/lib/<yol>.erkin`)
-3. `$UNCLE_LIB_DIR/<yol>.erkin` (yoksa `<uncle ikilisinin dizini>/lib/<yol>.erkin`)
+1. `<project>/src/<path>.erkin`
+2. `$ERKIN_HOME/lib/<path>.erkin` (otherwise `~/.erkin/lib/<path>.erkin`)
+3. `$UNCLE_LIB_DIR/<path>.erkin` (otherwise `<directory of the uncle binary>/lib/<path>.erkin`)
 
-Resmi kütüphane (`text`, `io`, `args`, `rand`, `time`) uncle ile gelmez; `erkin-contracts` deposundadır ve
-`~/.erkin`'e (ya da `$ERKIN_HOME`'a) klonlanınca 2. kademeden bulunur (bkz. **Resmi paketler**).
+The official library (`text`, `io`, `args`, `rand`, `time`) does not ship with uncle; it lives in the
+`erkin-contracts` repository and, once cloned to `~/.erkin` (or `$ERKIN_HOME`), is found at tier 2 (see
+**Official packages**).
 
-Hiçbirinde yoksa E0056; mesaj aranan bütün yolları sırayla listeler. **Proje kazanır:** aynı yol hem projede hem
-kütüphanede varsa projedeki seçilir. Sessiz kalmasın diye `uncle check` kütüphaneden gelen ve kütüphanedekini ezen
-her modül için `module <yol> → <dosya>` satırı basar (kontrat satırlarından sonra; proje dosyası köke göreli,
-kütüphane dosyası mutlak). Proje dışındaki dosyalar **yalnız `use` ile ulaşılınca** derlemeye girer: kütüphanedeki
-kullanılmayan (hatta bozuk ya da `.erkin` olmayan) dosyalar ne derlenir ne denetlenir. Kütüphane dosyasının kendi
-`use`'u aynı sırayla çözülür (önce proje). Görünürlük, özel adlar ve dosya başına katman proje dosyalarındaki gibidir;
-kütüphane dosyasındaki teşhis dosyanın mutlak yolunu gösterir.
+If it is in none of them, E0056; the message lists every path searched, in order. **The project wins:** if the
+same path exists both in the project and in a library, the project's is chosen. So that this is not silent,
+`uncle check` prints a `module <path> → <file>` line for every module that comes from a library or that overrides
+one in a library (after the contract lines; a project file relative to the root, a library file absolute). Files
+outside the project enter the build **only when reached through `use`**: unused files in a library (even broken
+or non-`.erkin` ones) are neither compiled nor checked. A library file's own `use` is resolved in the same order
+(project first). Visibility, private names and the per-file layer are as for project files; a diagnostic in a
+library file shows the file's absolute path.
 
-**Görünürlük.** Bir dosya kendi adlarını ve yalnız `use` ettiği dosyaların `pub` adlarını görür. `pub`
-`fn` ve `static` önüne, ayrıca üst seviye kontrat bildiriminin önüne (`pub struct`) gelir. `pub` deyim
-içinde E0005'tir.
+**Visibility.** A file sees its own names and only the `pub` names of the files it `use`s. `pub` comes before
+`fn` and `static`, and also before a top-level contract declaration (`pub struct`). `pub` inside a statement is
+E0005.
 
-| Durum | Teşhis | Konum |
+| Situation | Diagnostic | Location |
 |---|---|---|
-| `use` edilmemiş dosyanın `pub` adı | E0058, ipucu *"`use b` ekle"* | kullanım |
-| başka dosyanın özel adı | E0059, *"`gizli` `b` dosyasına özel"* | kullanım |
-| iki dosyada aynı `pub` ad | E0060, iki konum (ikincisi mesajda `src/a.erkin:1:5`) | ikinci tanım |
-| kendi özel adı, `use` edilen dosyanın `pub` adıyla aynı | E0061 (belirsiz) | özel tanım |
-| `main` giriş dosyası dışında ya da `pub main` | E0062 | tanım |
+| a `pub` name of a file that was not `use`d | E0058, hint *"add `use b`"* | the use |
+| another file's private name | E0059, *"`hidden` is private to file `b`"* | the use |
+| the same `pub` name in two files | E0060, two locations (the second in the message as `src/a.erkin:1:5`) | the second definition |
+| a file's own private name equal to a `pub` name of a `use`d file | E0061 (ambiguous) | the private definition |
+| `main` outside the entry file, or `pub main` | E0062 | the definition |
 
-**Özel adlar** dosyaya aittir: iki dosyada aynı adlı özel `fn` ya da `static` çakışmaz. uncle birleştirmede
-özel adları içte `$<modül>$<ad>` yapar (lexer `$` kabul etmediği için kullanıcının hiçbir adıyla çakışmaz);
-bu, `program` kancalarından **önce** olur, böylece kancalar iki aynı adlı özel fonksiyonu ayırt eder. Kullanıcı
-iç öneki görmez: teşhislerde, `{ad}`'da ve `name_text`'te kendi yazdığı ad görünür. `pub` adlar ve giriş
-dosyasının `main`'i değişmez. **Kontrat bildirimlerinin adları (`struct` …) yeniden adlandırılmaz**: bildirimin
-sahibi kontrattır; görünürlüğünü kontrat dosya kimliğiyle (`file_of`, `is_pub`, `uses_file`) uygular. `types`
-kontratında özel yapı yalnız kendi dosyasında görünür, `pub struct` adı proje genelinde tektir ve yalnız onu
-`use` eden dosyalarda görünür (bkz. `types` teşhisleri).
+**Private names** belong to their file: a private `fn` or `static` with the same name in two files does not
+clash. While merging, uncle internally renames private names to `$<module>$<name>` (the lexer does not accept
+`$`, so this never clashes with any user name); this happens **before** the `program` hooks, so hooks can tell
+two private functions of the same name apart. The user never sees the internal prefix: diagnostics, `{name}` and
+`name_text` show the name as written. `pub` names and the entry file's `main` do not change. **The names of
+contract declarations (`struct` …) are not renamed**: the declaration is owned by its contract, which applies
+visibility through file identity (`file_of`, `is_pub`, `uses_file`). In the `types` contract a private struct is
+visible only in its own file; a `pub struct` name is unique across the project and visible only in the files that
+`use` it (see the `types` diagnostics).
 
-**Dosya başına katman.** Her dosyanın `@katman` satırı kendi kodunu bağlar: aynı projede `@metal` dosyası türsüz
-parametre yazabilir, `@sys` dosyası yazamaz (`types` her fonksiyonu kendi dosyasının katmanıyla, `layer_of`
-ile denetler). `@katman` satırı olmayan dosya config katmanındadır. `meta.layer()` giriş dosyasının
-katmanını vermeye devam eder.
+**Per-file layer.** Each file's `@layer` line binds its own code: in the same project an `@metal` file can write
+untyped parameters and an `@sys` file cannot (`types` checks every function against its own file's layer, with
+`layer_of`). A file without an `@layer` line is at the config layer. `meta.layer()` still gives the entry file's
+layer.
 
-**Dosya yollu teşhisler.** Her konum kendi dosyasını taşır; teşhis `--> <proje>/src/nesne.erkin:4:9`
-biçiminde doğru dosyayı gösterir — ayrıştırma, kontrat genişletmesi, `program` kancası ve `lower` teşhisleri
-dahil.
+**Diagnostics with file paths.** Every location carries its own file; a diagnostic shows the right file in the
+form `--> <project>/src/object.erkin:4:9` — including parse, contract expansion, `program` hook and `lower`
+diagnostics.
 
-**`uncle test` ve `use`.** `tests/x.erkin` bir test programıdır ve `src/` dosyalarını `use` edebilir (`use ozet`
-`src/ozet.erkin`'i gösterir; test dosyasının iç modül adı `tests:x`'tir, `:` içerdiği için hiçbir `use` yolu onu bulmaz; `use tests/x`
-`src/tests/x.erkin`'i gösterir). Test dosyasının `use`'ları da kütüphane aramasından geçer. Giriş
-fonksiyonu test dosyasının `main`'idir; giriş dosyasının `main`'i derlemeye girmez. Test modunda yalnız test
-dosyasından `use` ile ulaşılan dosyalar ayrıştırılır. Görünürlük kuralları aynıdır.
+**`uncle test` and `use`.** `tests/x.erkin` is a test program and can `use` `src/` files (`use digest` points at
+`src/digest.erkin`; the test file's internal module name is `tests:x`, and because it contains `:` no `use` path
+finds it; `use tests/x` points at `src/tests/x.erkin`). A test file's `use`s go through the library search as
+well. The entry function is the test file's `main`; the entry file's `main` does not enter the build. In test
+mode only the files reached from the test file through `use` are parsed. The visibility rules are the same.
 
-**Bilinen sınır.** Adı `p?[Lv][0-9]+` biçiminde (`v3`, `L3`, `pv3`, `pL12`) olan özel bir `fn` ya da `static`in
-iç öneki (`$<modül>$`) meta katmanında (`{ad}`, `name_text`) gizlenmez: bu adlar kontratların `new_name`/`new_label`
-ile ürettiği adlarla (`$while$L3`, `$types$pv7`) metin olarak ayırt edilemiyor. Başka biçimdeki her adda önek
-gizlenir.
+**Known limit.** For a private `fn` or `static` whose name has the form `p?[Lv][0-9]+` (`v3`, `L3`, `pv3`,
+`pL12`), the internal prefix (`$<module>$`) is not hidden at the meta level (`{name}`, `name_text`): these names
+cannot be told apart, as text, from the names contracts generate with `new_name`/`new_label` (`$while$L3`,
+`$types$pv7`). For every name of any other form the prefix is hidden.
 
-## Kontratlar (M3)
+## Contracts (M3)
 
-Bir kontrat, **derleme anında koşan Erkin kodudur**: çekirdek dilin yeni kelimelerini tanımlar. Meta-VM, kontratı
-uygulama koduyla aynı yoldan geçen çekirdek IR'ı olarak yorumlar. Kontrat kodu ikiliye hiç girmez.
+A contract is **Erkin code that runs at compile time**: it defines new words of the core language. The meta-VM
+interprets the contract as core IR that goes through the same path as application code. Contract code never
+enters the binary.
 
-### Kontrat dosyası
+### The contract file
 
 ```
 @metal
-contract for [extends ad | extends "yol.erkin"] {
-    keywords [for]               // sahiplenilen kelimeler (kalıtılır, eklenebilir)
-    uses [while]                 // kontrat kodunda kullanılacak başka kontratlar (isteğe bağlı)
-    parse(cur) { ... }           // isteğe bağlı; yoksa varsayılan biçim: `<kelime> <ifade> { <blok> }` → [ifade, blok]
-    lower(form) { ... }          // çekirdek deyim bloğu döndürür
-    fn yardimci(x) { ... }       // serbest yardımcılar (kalıtılmaz)
+contract for [extends name | extends "path.erkin"] {
+    keywords [for]               // the words it owns (inherited, can be added to)
+    uses [while]                 // other contracts used in the contract's code (optional)
+    parse(cur) { ... }           // optional; otherwise the default form: `<word> <expr> { <block> }` → [expr, block]
+    lower(form) { ... }          // returns a block of core statements
+    fn helper(x) { ... }         // free helpers (not inherited)
 }
 ```
 
-- `program(p) { ... }` (M4-1): bkz. `program` kancası. Bir kontratın `lower` ya da `program` kancasından en az
-  biri olmalıdır (E0045).
-- Gövdede sıra serbest; `parse`, `lower` ve `program` en fazla birer kez. Dosya tam bir `contract` içerir; dosya adı kontrat adıyla
-  aynı olmalıdır (ad başvurusunda; E0051).
-- `contract extends keywords uses meta. base.` yalnız kontrat dosyasında anlamlıdır; uygulamada E0040.
-- Kontrat kodu çekirdek dildir; `syscall raw argc argv` kullanamaz (E0041). Tek kanca çağrısı 10 000 000 adımla
-  (`program` kancası 200 000 000) sınırlıdır (E0042).
-- Kelime tablosundaki adlar uygulamada değişken ya da fonksiyon adı olamaz (E0008). Çekirdek kelimesi sahiplenilemez
-  (E0043); bir kelimeyi iki kontrat sahiplenemez (E0044).
-- Kontratın `@katman`'ları kaynaktakilerle birlikte katman kuralına girer (E0011).
+- `program(p) { ... }` (M4-1): see the `program` hook. A contract must have at least one of the `lower` and
+  `program` hooks (E0045).
+- The order in the body is free; `parse`, `lower` and `program` at most once each. A file contains exactly one
+  `contract`; the file name must equal the contract name (when referenced by name; E0051).
+- `contract extends keywords uses meta. base.` are meaningful only in a contract file; in an application, E0040.
+- Contract code is the core language; it cannot use `syscall raw argc argv` (E0041). A single hook call is limited
+  to 10 000 000 steps (the `program` hook 200 000 000) (E0042).
+- Names in the word table cannot be variable or function names in an application (E0008). A core keyword cannot be
+  owned (E0043); two contracts cannot own the same word (E0044).
+- A contract's `@layer` lines take part in the layer rule together with the source's (E0011).
 
-### Arama sırası ve ortam değişkenleri
+### Search order and environment variables
 
-`contracts = [while, for, "vendor/x.erkin"]`: çıplak ad aranır, tırnaklı değer proje köküne göreli tam yoldur.
-Ad için sıra (ilk bulunan kazanır; `uses` de aynı sırayla çözülür):
+`contracts = [while, for, "vendor/x.erkin"]`: a bare name is searched for; a quoted value is an exact path
+relative to the project root. The order for a name (the first match wins; `uses` is resolved in the same order):
 
-1. `<proje>/src/contracts/<ad>.erkin`
-2. `$ERKIN_HOME/contracts/<ad>.erkin` (yoksa `~/.erkin/contracts/<ad>.erkin`)
-3. kurulum: `$UNCLE_CONTRACTS_DIR/<ad>.erkin` (yoksa `<uncle ikilisinin dizini>/contracts/<ad>.erkin`)
+1. `<project>/src/contracts/<name>.erkin`
+2. `$ERKIN_HOME/contracts/<name>.erkin` (otherwise `~/.erkin/contracts/<name>.erkin`)
+3. installation: `$UNCLE_CONTRACTS_DIR/<name>.erkin` (otherwise `<directory of the uncle binary>/contracts/<name>.erkin`)
 
-Bulunamazsa E0046 aranan yolları listeler. `extends`/`uses` döngüsü E0049; kontratın kendini `uses` etmesi E0048.
+If not found, E0046 lists the paths searched. An `extends`/`uses` cycle is E0049; a contract that `uses` itself is E0048.
 
-### `extends` ve `base`
+### `extends` and `base`
 
-- `extends` yok + aynı ad → **üzerine yazma**: alttaki tamamen gölgelenir.
-- `extends X`, X kontratın kendi adıysa arama kendi kademesinin bir altından başlar (en çok üç halka); başka adsa normal
-  arama; tırnaklı yol tam o dosyadır (bulunamazsa E0047).
-- Yazılmayan kanca kalıtılır; yazılan yerini alır ve alttakini `base.parse(cur)` / `base.lower(form)` ile çağırabilir.
-  `keywords` kalıtılır ve eklenebilir; yardımcı `fn`'ler kalıtılmaz.
+- No `extends` + the same name → **override**: the lower one is shadowed completely.
+- `extends X`: if X is the contract's own name, the search starts one tier below its own (at most three rings);
+  if it is another name, the normal search; a quoted path is exactly that file (if not found, E0047).
+- A hook that is not written is inherited; one that is written replaces it and can call the lower one with
+  `base.parse(cur)` / `base.lower(form)`. `keywords` are inherited and can be added to; helper `fn`s are not inherited.
 
-### `program` kancası (M4-1)
+### The `program` hook (M4-1)
 
 ```
 contract div {
-    program(p) { ... }           // tek parametre: programın kök düğümü
+    program(p) { ... }           // a single parameter: the program's root node
 }
 ```
 
-- Bütün dosya okunup deyim genişletmeleri bittikten sonra, **katman kuralından ve `lower`'dan önce** koşar.
-  Config'te listelenen kontratlardan kancası olanlar config sırasıyla koşar; her biri öncekinin sonucunu görür.
-  `uses` ile gelen kontratın kancası koşmaz.
-- Program bir **düğüm ağacı** olarak verilir (aşağıdaki tablo); kanca onu `child`/`is` ile gezip `replace` ile
-  değiştirir. Kanca dönünce ağaç yeniden programa çevrilir.
-- `extends` zincirinde öbür kancalar gibi kalıtılır; `base.program(p)` çağrılabilir.
-- Adım sınırı **200 000 000** (öbür kancalar 10 000 000; aşılırsa E0042).
-- `meta.layer()`: giriş dosyasının `@katman` satırı varsa onun, yoksa config'teki (ya da `with layer:X`)
-  katmanın numarası: 0 `@metal`, 1 `@sys`, 2 `@app`, 3 `@script`. Bir düğümün kendi dosyasının katmanı
-  `meta.layer_of(h)`'dir (M5).
-- Çok dosyalı projede (M5) kancalar **birleşik** programda bir kez koşar: kök bütün dosyaların bildirimlerini,
-  `static`'lerini ve `fn`'lerini taşır; her düğümün dosyası `file_of(h)` ile okunur.
-- Kancanın kurduğu kodda doğan `lower` hatası, değiştirdiği düğümün konumunu gösterir (kurulan düğüm o konumu
-  alır). Bildirimler de genişletme sayılır: `lower` teşhisi bir bildirimin konumundaysa *(`<kontrat>` kontratının
-  açtığı kodda)* eklenir.
+- Runs after the whole file has been read and the statement expansions are finished, **before the layer rule
+  and `lower`**. Of the contracts listed in config, those with the hook run in config order; each sees the result
+  of the previous one. The hook of a contract that came in through `uses` does not run.
+- The program is given as a **node tree** (the table below); the hook walks it with `child`/`is` and changes it
+  with `replace`. When the hook returns, the tree is turned back into a program.
+- In an `extends` chain it is inherited like the other hooks; `base.program(p)` can be called.
+- Step limit **200 000 000** (the other hooks 10 000 000; exceeding it is E0042).
+- `meta.layer()`: the number of the entry file's `@layer` line if it has one, otherwise of the config's (or
+  `with layer:X`) layer: 0 `@metal`, 1 `@sys`, 2 `@app`, 3 `@script`. The layer of a node's own file is
+  `meta.layer_of(h)` (M5).
+- In a multi-file project (M5) the hooks run once on the **merged** program: the root carries the declarations,
+  `static`s and `fn`s of all files; each node's file is read with `file_of(h)`.
+- A `lower` error that arises in code built by the hook points at the location of the node it replaced (the built
+  node takes that location). Declarations count as expansions too: if a `lower` diagnostic is at a declaration's
+  location, *(in code expanded by the `<contract>` contract)* is appended.
 
-#### Düğüm ağacı
+#### The node tree
 
-`is(h, "tür")` 1/0 döner (`is(0, …)` 0; düğüm olmayan tutamaç E0050; bilinmeyen tür adı E0045). "ad" sütunu
-`name_eq` ile, "sayı" `int_value` ile, "işleç" `op_eq` ile okunur; "tür" `type_of` ile okunur (yoksa 0),
-`set_type` ile değişir (0 siler; `static`'e tür vermek boyutu kaldırır).
+`is(h, "kind")` returns 1/0 (`is(0, …)` is 0; a handle that is not a node is E0050; an unknown kind name is
+E0045). The "name" column is read with `name_eq`, "number" with `int_value`, "operator" with `op_eq`; "type" is
+read with `type_of` (0 if none) and changed with `set_type` (0 removes it; giving a `static` a type removes its
+size).
 
-| Tür adı | Kaynak | Çocuklar | ad / sayı / işleç / tür |
+| Kind name | Source | Children | name / number / operator / type |
 |---|---|---|---|
-| `program` | dosya | bildirimler, sonra `static`'ler, sonra `fn`'ler | — |
-| `fn` | fonksiyon | 0: `list` (param'lar), 1: `block` (gövde) | ad; tür = dönüş |
-| `param` | parametre | — | ad; tür (konum: parametre adı, M4-2) |
-| `static` | `static` | 0: ilk değer (M5, yoksa çocuk yok): boyutlu biçimde `int` çocuklu `list`, türlüde ifade ya da `list` | ad; sayı = boyut (türlüyse 0); tür |
-| `decl` | üst seviye bildirim | 0: biçim | ad = kelime |
-| `block` · `list` | blok, biçim listesi | öğeler | — |
-| `let` | `let` | 0: değer (yoksa çocuk yok) | ad; tür |
-| `let_buf` | `let ad[N]` | — | ad; sayı = boyut |
-| `assign` | `x = e` | 0: değer | ad |
-| `set` | `e.f = v`, `e[i] = v` | 0: yer, 1: değer | — |
-| `return` · `expr_stmt` | | 0: ifade | — |
-| `if` | `if` | 0: koşul, 1: `block`, 2: `block` (else varsa) | — |
-| `label` · `goto` | | — | ad |
+| `program` | file | declarations, then `static`s, then `fn`s | — |
+| `fn` | function | 0: `list` (params), 1: `block` (body) | name; type = return |
+| `param` | parameter | — | name; type (location: the parameter name, M4-2) |
+| `static` | `static` | 0: initial value (M5; no child if none): in the sized form a `list` of `int` children, in the typed form an expression or a `list` | name; number = size (0 if typed); type |
+| `decl` | top-level declaration | 0: form | name = word |
+| `block` · `list` | block, form list | elements | — |
+| `let` | `let` | 0: value (no child if none) | name; type |
+| `let_buf` | `let name[N]` | — | name; number = size |
+| `assign` | `x = e` | 0: value | name |
+| `set` | `e.f = v`, `e[i] = v` | 0: place, 1: value | — |
+| `return` · `expr_stmt` | | 0: expression | — |
+| `if` | `if` | 0: condition, 1: `block`, 2: `block` (if there is an else) | — |
+| `label` · `goto` | | — | name |
 | `break` · `continue` | B1.5 | — | — |
-| `raw` | `raw` | — (opak) | — |
-| `int` · `str` · `name` · `addr` | | — (`&ad.f`/`&ad[i]`: `addr` adsız, 0: zincir) | sayı / — / ad / ad |
-| `call` | çağrı | argümanlar | ad |
-| `unary` · `binary` | | 0 (,1): işlenenler | işleç (`-` `~` / `+` … `/` `%`) |
-| `field` | `e.ad` | 0: taban | ad = alan |
-| `index` | `e[i]` | 0: taban, 1: indeks | — |
-| `cast` | `e as T` | 0: ifade | tür = hedef |
-| `type_name` · `type_ptr` · `type_array` | tür ifadesi | ptr/array: 0: eleman | ad / — / sayı = N |
+| `raw` | `raw` | — (opaque) | — |
+| `int` · `str` · `name` · `addr` | | — (`&name.f`/`&name[i]`: `addr` without a name, 0: the chain) | number / — / name / name |
+| `call` | call | arguments | name |
+| `unary` · `binary` | | 0 (,1): operands | operator (`-` `~` / `+` … `/` `%`) |
+| `field` | `e.name` | 0: base | name = field |
+| `index` | `e[i]` | 0: base, 1: index | — |
+| `cast` | `e as T` | 0: expression | type = target |
+| `type_name` · `type_ptr` · `type_array` | type expression | ptr/array: 0: element | name / — / number = N |
 
-Bildirim biçimi (`parse` kancasının döndürdüğü) düğüme şöyle çevrilir: tamsayı → `int`, ad → `name`, ifade →
-ifade düğümü, tür → tür düğümü, liste → `list`, blok → `block`.
+A declaration form (the one a `parse` hook returns) is turned into nodes like this: integer → `int`, name →
+`name`, expression → expression node, type → type node, list → `list`, block → `block`.
 
 **`replace(h, x)`:**
-- `x` bir düğüm tutamacı ya da kurucuyla yapılmış bir öğe olabilir. Kurucuyla yapılan öğe `h`'nin konumunu alır;
-  `child` ile alınan düğüm kendi konumunu korur. Yerleştirilen düğüm her seferinde derin kopyalanır (aynı düğüm
-  iki yere konabilir).
-- `replace`'ten sonra `h` yeni düğümü gösterir (örn. `binary` iken `call` olur).
-- `x = 0`: deyim, `decl`, `static`, `fn` silinir. Silme ve `block` ile değiştirme **kanca sürerken indeks
-  kaydırmaz**: düğüm boş/dolu bir `block` olur; düzleştirme ağaç programa dönerken yapılır.
-- Tür uyuşmazlığı (ifade yerine deyim, ifadeyi silmek, kökü değiştirmek …) E0050.
-- Kancanın `new_name`/`new_label` adları `$<kontrat>$p…` önekini alır.
+- `x` can be a node handle or an item made with a constructor. An item made with a constructor takes `h`'s
+  location; a node taken with `child` keeps its own location. The placed node is deep-copied every time (the
+  same node can be placed in two places).
+- After `replace`, `h` points at the new node (e.g. a `binary` becomes a `call`).
+- `x = 0`: a statement, `decl`, `static` or `fn` is deleted. Deleting and replacing with a `block` **do not shift
+  indices while the hook is running**: the node becomes an empty/filled `block`; flattening is done when the tree
+  is turned back into a program.
+- A kind mismatch (a statement in place of an expression, deleting an expression, replacing the root …) is E0050.
+- The hook's `new_name`/`new_label` names get the prefix `$<contract>$p…`.
 
-Örnek (`tests/m4/division`): `a / b` → `udiv(a, b)`:
+Example (`tests/m4/division`): `a / b` → `udiv(a, b)`:
 
 ```
 fn walk(h) {
@@ -400,52 +416,52 @@ fn walk(h) {
 
 ### Meta API (v1)
 
-Tüm değerler kelimedir; AST parçaları **tutamaçtır** (`(1 << 62) | indeks`, 0 = boş). Ad ve etiket argümanları hem
-tutamaç hem dize sabiti olabilir. Yanlış tutamaç türü E0050.
+All values are words; AST pieces are **handles** (`(1 << 62) | index`, 0 = empty). Name and label arguments can
+be either a handle or a string literal. A wrong handle kind is E0050.
 
-| Grup | Çağrı | Döndürür |
+| Group | Call | Returns |
 |---|---|---|
-| okuma | `parse_expr(cur)` `parse_block(cur)` `parse_ident(cur)` | ifade · blok · ad |
-| | `expect_word(cur, "in")` `expect_symbol(cur, "..")` | 0 (uymazsa E0005, kullanıcının kaynağında). Semboller: işleçler, `=`, `{ } ( ) [ ] ,` (M4-3) |
-| | `peek_word(cur, "else")` | 1/0, tüketmez |
-| okuma (M4-3) | `peek_symbol(cur, "}")` | 1/0, tüketmez; `expect_symbol` ile aynı küme |
-| | `skip_newlines(cur)` | 0; satır sonlarını atlar (çok satırlı gövdeler) |
-| bağlam | `declared(ad)` | 1/0: ad, açılmakta olan fonksiyonda daha önce parametre ya da `let` olarak (genişletmeden dönenler dahil) bildirildi mi |
-| kurma | `int(v)` `name(ad)` `binary("<", a, b)` `call("f", liste)` | ifade |
-| | `let(ad, e)` `assign(ad, e)` `expr_stmt(e)` `label(l)` `goto(l)` `if_not_goto(e, l)` `return(e)` | deyim |
-| | `block()` `block_push(blok, deyim_ya_da_blok)` | blok (iç bloklar düzleşir) |
-| adlar | `new_label()` `new_name()` | kullanıcının yazamayacağı `$` içeren etiket · ad |
-| liste | `list()` `list_push(l, x)` `list_get(l, i)` `list_len(l)` | — |
-| hata | `error(tutamaç, "mesaj")` | dönmez; E0045 (konum düğümün konumu). Mesajdaki her `{ad}`, tutamaç adı olan bir öğeyse (ad, etiket, ad ifadesi, adlı düğüm) onun adıyla değişir; adsızda olduğu gibi kalır (M4-2). Mesaj dize sabiti ya da kontratın kurduğu NUL'lu bir tampon olabilir |
-| tablo (M4-1) | `map()` `map_get(m, k)` `map_set(m, k, v)` `map_has(m, k)` | anahtar tamsayı, ad tutamacı ya da dize (adlar metinle karşılaştırılır); olmayan anahtar 0 |
-| bellek (M4-1) | `load(w, adr)` `store(w, adr, v)` | `loadW(adr)` ifadesi · `storeW(adr, v)` deyimi; w ∈ 8 16 32 64 |
-| | `let_buf(ad, n)` | `let ad[n]` deyimi |
-| okuma (M4-1) | `parse_type(cur)` | tür ifadesi (`parse` kancasında) |
-| yalnız `program` | `is(h, "tür")` `child_count(h)` `child(h, i)` | 1/0 · sayı · düğüm (sınır dışı E0050) |
-| | `int_value(h)` `name_eq(h, ad)` `op_eq(h, "/")` `type_of(h)` | sayı · 1/0 · 1/0 · tür düğümü ya da 0 |
-| | `set_type(h, T)` `replace(h, x)` `layer()` `static_buf(ad, n)` | 0 · 0 · 0..3 · `static ad[n]` düğümü |
-| | `parent(h)` (M4-1b) | üst düğüm; kök, henüz yerleştirilmemiş öğe ve `parent(0)` 0 |
-| sayı kodları (M4-1b) | `kind(h)` `kind_code("ad")` | düğüm türü kodu (aşağıda); `kind(0)` 0, düğüm olmayan tutamaç E0050, bilinmeyen ad E0045 |
-| | `op(h)` `op_code("+")` | işleç kodu (aşağıda); `unary`/`binary` dışı E0050, bilinmeyen işleç E0045 |
-| ad (M4-3) | `name_text(h, adr, max)` | adlı öğenin (ad, etiket, ad ifadesi, adlı düğüm) metnini `adr`'ye NUL ile yazar, `max − 1` baytta keser; yazılan uzunluk. Adsız öğe E0050, geçersiz adres E0045. Her kancada çalışır |
-| tablo (M4-1b) | `map_keys(m)` | anahtarların `list`'i, **ekleme sırasıyla**; tamsayı anahtar sayı, metin anahtar `name` tutamacı olarak; var olan anahtara `map_set` sırayı değiştirmez |
-| yalnız `program` (M5) | `layer_of(h)` | düğümün dosyasının katmanı 0..3; dosya katmansızsa (ya da tek dosyada) `layer()` |
-| | `file_of(h)` | düğümün dosya indeksi (`Span.file`; 0 giriş dosyası ya da `uncle test`'te test dosyası; tek dosyada 0) |
-| | `is_pub(h)` | 1/0: `fn`, `static` ya da `decl` düğümü `pub` mu (başka düğüm E0050) |
-| | `uses_file(i, j)` | 1/0: `i`. dosya `j`. dosyayı görür mü (`i == j` ya da `i`'de `use <j'nin modülü>`); tek dosyada `uses_file(0, 0)` 1; tablo dışı indeks E0050 |
-| | `file_text(i, adr, max)` | `i`. dosyanın köke göreli yolunu (`src/nesne.erkin`) `adr`'ye NUL ile yazar (`name_text` gibi keser), yazılan uzunluk; tek dosyada 0. dosya boş dize; tablo dışı indeks E0050 |
-| döngü (B1.5) | `bind_jumps(blok, kir, devam)` | 0. Bloktaki (iç içe `if` gövdeleri dahil, ifadelere inmez) bağlanmamış her `break`'i `goto kir`, `continue`'yu `goto devam` yapar; konum `break`'inki. `kir`/`devam` etiket tutamacı ya da dize sabiti. `blok` genişletme kipinde blok ya da tek deyim, program kipinde deyim/`block` düğümü (aksi E0050). Her kancada çalışır. İç döngünün `lower`'ı önce koştuğu için onun deyimleri zaten `goto`'dur; dış döngü yalnız kalanları bağlar |
-| | `static_data(ad, n, baytlar)` | ilk değerli `static ad[n] = baytlar` düğümü (`baytlar` sayıların `list`'i, her biri 0..=255, sayısı ≤ `n`, `n` > 0; aksi E0050) |
+| reading | `parse_expr(cur)` `parse_block(cur)` `parse_ident(cur)` | expression · block · name |
+| | `expect_word(cur, "in")` `expect_symbol(cur, "..")` | 0 (on mismatch E0005, in the user's source). Symbols: operators, `=`, `{ } ( ) [ ] ,` (M4-3) |
+| | `peek_word(cur, "else")` | 1/0, does not consume |
+| reading (M4-3) | `peek_symbol(cur, "}")` | 1/0, does not consume; the same set as `expect_symbol` |
+| | `skip_newlines(cur)` | 0; skips line breaks (multi-line bodies) |
+| context | `declared(name)` | 1/0: whether the name was declared earlier in the function being expanded, as a parameter or `let` (including those returned from expansions) |
+| building | `int(v)` `name(name)` `binary("<", a, b)` `call("f", list)` | expression |
+| | `let(name, e)` `assign(name, e)` `expr_stmt(e)` `label(l)` `goto(l)` `if_not_goto(e, l)` `return(e)` | statement |
+| | `block()` `block_push(block, stmt_or_block)` | block (inner blocks are flattened) |
+| names | `new_label()` `new_name()` | a label · name containing `$`, which the user cannot write |
+| list | `list()` `list_push(l, x)` `list_get(l, i)` `list_len(l)` | — |
+| error | `error(handle, "message")` | does not return; E0045 (location: the node's location). Every `{name}` in the message is replaced by the handle's name if it is an item with a name (name, label, name expression, named node); for one without a name it stays as is (M4-2). The message can be a string literal or a NUL-terminated buffer the contract built |
+| table (M4-1) | `map()` `map_get(m, k)` `map_set(m, k, v)` `map_has(m, k)` | key an integer, a name handle or a string (names are compared as text); a missing key is 0 |
+| memory (M4-1) | `load(w, addr)` `store(w, addr, v)` | the expression `loadW(addr)` · the statement `storeW(addr, v)`; w ∈ 8 16 32 64 |
+| | `let_buf(name, n)` | the statement `let name[n]` |
+| reading (M4-1) | `parse_type(cur)` | a type expression (in a `parse` hook) |
+| `program` only | `is(h, "kind")` `child_count(h)` `child(h, i)` | 1/0 · number · node (out of range E0050) |
+| | `int_value(h)` `name_eq(h, name)` `op_eq(h, "/")` `type_of(h)` | number · 1/0 · 1/0 · type node or 0 |
+| | `set_type(h, T)` `replace(h, x)` `layer()` `static_buf(name, n)` | 0 · 0 · 0..3 · a `static name[n]` node |
+| | `parent(h)` (M4-1b) | the parent node; for the root, an item not yet placed, and `parent(0)`: 0 |
+| number codes (M4-1b) | `kind(h)` `kind_code("name")` | node kind code (below); `kind(0)` 0, a handle that is not a node E0050, an unknown name E0045 |
+| | `op(h)` `op_code("+")` | operator code (below); outside `unary`/`binary` E0050, an unknown operator E0045 |
+| name (M4-3) | `name_text(h, addr, max)` | writes the text of a named item (name, label, name expression, named node) to `addr` with a NUL, truncated at `max − 1` bytes; returns the length written. An item without a name E0050, an invalid address E0045. Works in every hook |
+| table (M4-1b) | `map_keys(m)` | a `list` of the keys, **in insertion order**; an integer key as a number, a text key as a `name` handle; `map_set` on an existing key does not change the order |
+| `program` only (M5) | `layer_of(h)` | the layer of the node's file, 0..3; if the file has no layer (or in a single file), `layer()` |
+| | `file_of(h)` | the node's file index (`Span.file`; 0 is the entry file, or the test file in `uncle test`; 0 in a single file) |
+| | `is_pub(h)` | 1/0: whether a `fn`, `static` or `decl` node is `pub` (any other node E0050) |
+| | `uses_file(i, j)` | 1/0: whether file `i` sees file `j` (`i == j`, or `use <j's module>` in `i`); in a single file `uses_file(0, 0)` is 1; an index outside the table E0050 |
+| | `file_text(i, addr, max)` | writes the root-relative path of file `i` (`src/object.erkin`) to `addr` with a NUL (truncated like `name_text`), returns the length written; in a single file, file 0 is the empty string; an index outside the table E0050 |
+| loop (B1.5) | `bind_jumps(block, brk, cont)` | 0. Turns every unbound `break` in the block (including nested `if` bodies; it does not descend into expressions) into `goto brk` and every `continue` into `goto cont`; the location is the `break`'s. `brk`/`cont` are label handles or string literals. `block` is a block or a single statement in expansion mode, a statement/`block` node in program mode (otherwise E0050). Works in every hook. Because an inner loop's `lower` runs first, its statements are already `goto`s; the outer loop binds only those that remain |
+| | `static_data(name, n, bytes)` | a `static name[n] = bytes` node with an initial value (`bytes` a `list` of numbers, each 0..=255, count ≤ `n`, `n` > 0; otherwise E0050) |
 
-"Yalnız `program`" satırlarındaki işlevler `parse`/`lower` kancasında çağrılırsa E0045. Sayı kodu işlevleri ve
-`map_keys` her kancada çalışır. `kind(h)` kurucuyla yapılmış öğeler (`int(1)`, `call(…)` …) için de türünün kodunu
-verir. `replace`'ten sonra `h`'nin üst düğümü değişmez.
+Calling a function from a "`program` only" row in a `parse`/`lower` hook is E0045. The number-code functions and
+`map_keys` work in every hook. `kind(h)` also gives the kind code for items made with constructors (`int(1)`,
+`call(…)` …). After `replace`, `h`'s parent does not change.
 
-`binary` işleç dizesi çekirdeğin işleçleridir (`+ - * & | ^ << >> == != < <= > >= && ||`).
+A `binary` operator string is one of the core's operators (`+ - * & | ^ << >> == != < <= > >= && ||`).
 
-**Düğüm türü kodları** (`kind`/`kind_code`; düğüm ağacı tablosundaki sırayla):
+**Node kind codes** (`kind`/`kind_code`; in the order of the node tree table):
 
-| Kod | Tür | Kod | Tür | Kod | Tür |
+| Code | Kind | Code | Kind | Code | Kind |
 |---|---|---|---|---|---|
 | 1 | `program` | 11 | `set` | 21 | `addr` |
 | 2 | `fn` | 12 | `return` | 22 | `call` |
@@ -460,152 +476,158 @@ verir. `replace`'ten sonra `h`'nin üst düğümü değişmez.
 | | | | | 31 | `break` (B1.5) |
 | | | | | 32 | `continue` (B1.5) |
 
-**İşleç kodları** (`op`/`op_code`): 1 `+`, 2 `-`, 3 `*`, 4 `&`, 5 `|`, 6 `^`, 7 `<<`, 8 `>>`, 9 `==`, 10 `!=`,
-11 `<`, 12 `<=`, 13 `>`, 14 `>=`, 15 `/`, 16 `%`, 17 `&&`, 18 `||`, 19 `~`. Tekli `-` 2 döner.
+**Operator codes** (`op`/`op_code`): 1 `+`, 2 `-`, 3 `*`, 4 `&`, 5 `|`, 6 `^`, 7 `<<`, 8 `>>`, 9 `==`, 10 `!=`,
+11 `<`, 12 `<=`, 13 `>`, 14 `>=`, 15 `/`, 16 `%`, 17 `&&`, 18 `||`, 19 `~`. Unary `-` returns 2.
 
-### Meta-VM hızı
+### Meta-VM speed
 
-Kontrat kancaları adım sınırlı bir sanal makinede çalışır (kanca başına 10M adım, `program` kancasında 200M).
-Saniyedeki adım sayısını ölçen sınama isteğe bağlıdır (`#[ignore]`) ve şöyle koşturulur:
+Contract hooks run in a step-limited virtual machine (10M steps per hook, 200M in a `program` hook). The test that
+measures steps per second is optional (`#[ignore]`) and is run like this:
 
 ```bash
 cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
 ```
 
-Çıktısı `meta-VM: N adım, T sn, S milyon adım/sn` satırıdır.
+Its output is the line `meta-VM: N steps, T s, S million steps/s`.
 
-### Kurulumla gelen kontratlar
+### Contracts that ship with the installation
 
-uncle ile yalnız temel döngü ve tür kontratları gelir: `while`, `for`, `types` (depoda `contracts/`, kurulum
-kademesi). Çekirdek dışı resmi kontratlar (`match`, `enum`) ve Erkin ile yazılmış kütüphane (`lib/`) ayrı bir depodadır;
-bkz. **Resmi paketler** aşağıda.
+Only the basic loop and type contracts ship with uncle: `while`, `for`, `types` (`contracts/` in the repository, the
+installation tier). Official contracts outside the core (`match`, `enum`) and the library written in Erkin (`lib/`)
+live in a separate repository; see **Official packages** below.
 
-- `contracts/while.erkin`: `while <koşul> { <gövde> }` (varsayılan biçim; etiket + `if_not_goto` + `goto`).
-- `contracts/for.erkin`: `for i in a..b { <gövde> }`; `a` dahil, `b` hariç; `b` döngü başında **bir kez** değerlendirilip
-  üretilmiş bir değişkende tutulur. `i` aynı fonksiyonda daha önce bildirilmişse (`declared`) `let` yerine atama üretilir,
-  yani art arda iki `for i` döngüsü yazılabilir.
-- **`break` / `continue` (B1.5)** — *çekirdek okur, kontrat anlamlandırır.* `while` ve `for`'un `lower` kancası
-  gövdeyi `bind_jumps(govde, bitis, devam)` ile bağlar: `break` döngünün sonuna, `continue` `while`'da koşula,
-  `for`'da sayacı artıran adıma (sonra koşula) gider. İç döngü önce açıldığı için `break` yalnız en içteki döngüden
-  çıkar; `match` kolundaki `break` dıştaki döngüye bağlanır. Döngü dışında kalan `break`/`continue` E0073.
-  `break` kullanmayan döngünün ikilisi B1.5 öncesiyle bayt bayt aynıdır.
-- `contracts/types.erkin` (M4-2, M4-3): tamsayı türleri, yapılar, diziler, işaretçiler; aşağıda **`types` kontratı**.
+- `contracts/while.erkin`: `while <cond> { <body> }` (the default form; label + `if_not_goto` + `goto`).
+- `contracts/for.erkin`: `for i in a..b { <body> }`; `a` inclusive, `b` exclusive; `b` is evaluated **once** at the
+  start of the loop and kept in a generated variable. If `i` was declared earlier in the same function
+  (`declared`), an assignment is generated instead of `let`, so two `for i` loops can be written one after another.
+- **`break` / `continue` (B1.5)** — *the core reads, a contract gives meaning.* The `lower` hook of `while` and
+  `for` binds the body with `bind_jumps(body, end, cont)`: `break` goes to the end of the loop, `continue` goes to
+  the condition in `while` and, in `for`, to the step that increments the counter (then the condition). Because
+  the inner loop is expanded first, `break` leaves only the innermost loop; a `break` in a `match` arm is bound to
+  the enclosing loop. A `break`/`continue` left outside a loop is E0073. The binary of a loop that does not use
+  `break` is byte-identical to the one before B1.5.
+- `contracts/types.erkin` (M4-2, M4-3): integer types, structs, arrays, pointers; see **The `types` contract** below.
 
-Listelenmiş ama kullanılmayan kontrat ikiliye tek bayt eklemez; hiçbir şeyi değiştirmeyen bir `program` kancası da
-(bkz. `bayt_ozdes_m4`) (aynı program `contracts = []` ve `contracts = [while, for]`
-ile bayt bayt aynı ikiliyi üretir).
+A contract that is listed but not used adds not a single byte to the binary; neither does a `program` hook that
+changes nothing (see `byte_identical_m4`) (the same program produces a byte-identical binary with
+`contracts = []` and `contracts = [while, for]`).
 
-### Resmi paketler (`erkin-contracts`)
+### Official packages (`erkin-contracts`)
 
-`match` ve `enum` kontratları ile kütüphane (`text`, `io`, `args`, `rand`, `time`) uncle ile gelmez;
-[`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) deposundadır. Depo `contracts/` ve `lib/`
-dizinleriyle uncle'ın kullanıcı kademesinin düzenindedir, bu yüzden kurulum tek klondur:
+The `match` and `enum` contracts and the library (`text`, `io`, `args`, `rand`, `time`) do not ship with uncle;
+they live in the [`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) repository. The repository
+follows the layout of uncle's user tier, with `contracts/` and `lib/` directories, so installing is a single clone:
 
 ```bash
 git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
-Başka yere klonlanırsa `ERKIN_HOME` klonun yoluna ayarlanır. uncle paketleri `$ERKIN_HOME/contracts/<ad>.erkin` ve
-`$ERKIN_HOME/lib/<yol>.erkin`'de bulur (arama sıraları yukarıda); bunun için uncle'da hiçbir özel durum yoktur.
-`match` ve `enum` `uses [while]` der; `while` kurulumdan gelir. Bu depoda paketler `packages/erkin-contracts` git
-submodule'üdür; testler onu `ERKIN_HOME` olarak verir (klonlanmamışsa `git submodule update --init` öneren
-hatayla düşerler).
+If cloned elsewhere, `ERKIN_HOME` is set to the clone's path. uncle finds the packages in
+`$ERKIN_HOME/contracts/<name>.erkin` and `$ERKIN_HOME/lib/<path>.erkin` (search orders above); uncle has no
+special case for this. `match` and `enum` say `uses [while]`; `while` comes from the installation. In this
+repository the packages are the `packages/erkin-contracts` git submodule; the tests pass it as `ERKIN_HOME` (if it
+has not been cloned they fail with an error suggesting `git submodule update --init`).
 
-- `contracts/match.erkin` (B1.5, `keywords [match]`): tamsayı eşleme deyimi.
+- `contracts/match.erkin` (B1.5, `keywords [match]`): an integer matching statement.
 
   ```
   match op & 0xF000 {
       0x1000 => { c.pc = nnn }
-      '+', '-' => { … }          // birden çok desen
-      Sonuc.Tamam => { … }       // enum üyesi
-      _ => { … }                 // isteğe bağlı varsayılan; en fazla bir, sonda
+      '+', '-' => { … }          // several patterns
+      Result.Ok => { … }         // an enum member
+      _ => { … }                 // optional default; at most one, at the end
   }
   ```
 
-  Desen: tamsayı literali, karakter sabiti, `-literal`, `const` adı ya da `Ad.Uye` (enum). İfade bir kez hesaplanıp
-  üretilmiş bir değişkende tutulur; kollar sırayla `==` ile denetlenir, ilk eşleşen kol koşar, düşme yoktur. `_`
-  yoksa eşleşmeyen durumda hiçbir şey olmaz. Şimdilik yalnız deyim (değer üretmez). Boş `match`, aynı desen iki
-  kez (`const` ile aynı değerli literal de çakışır), `_`'nin sonda olmaması, `_`'nin başka desenle yazılması ya da
-  sabit olmayan desen E0045. `types` ile kullanılırsa `match` `types`'tan önce listelenir.
-- `contracts/enum.erkin` (B1.5, `keywords [enum]`): adlı tamsayı sabitleri, üst seviye bildirim.
+  Pattern: an integer literal, a character literal, `-literal`, a `const` name or `Name.Member` (enum). The
+  expression is evaluated once and kept in a generated variable; the arms are checked in order with `==`, the
+  first matching arm runs, there is no fall-through. Without `_`, nothing happens when nothing matches. For now
+  only a statement (it produces no value). An empty `match`, the same pattern twice (a literal with the same value
+  as a `const` clashes too), `_` not at the end, `_` written together with another pattern, or a non-constant
+  pattern is E0045. If used with `types`, `match` is listed before `types`.
+- `contracts/enum.erkin` (B1.5, `keywords [enum]`): named integer constants, a top-level declaration.
 
   ```
-  pub enum Sonuc { Tamam, ConstraintError, GecersizIslem }   // 0, 1, 2
-  enum Renk {
-      Kirmizi            // 0
-      Yesil = 10,        // 10
-      Mavi               // 11
+  pub enum Result { Ok, ConstraintError, InvalidOperation }   // 0, 1, 2
+  enum Colour {
+      Red                // 0
+      Green = 10,        // 10
+      Blue               // 11
   }
   ```
 
-  Üyeler `,` ya da satır sonuyla ayrılır. Değerler 0'dan başlar, `= N` (tamsayı literali ya da karakter sabiti)
-  sonrakini N+1'den sürdürür. `Ad.Uye` erişimini `program` kancası tamsayı literaline çevirir, bildirimi siler.
-  Görünürlük `types`'taki yapılar gibi: özel enum kendi dosyasında, `pub enum` onu `use` eden dosyalarda. `enum`
-  adı şimdilik tür adı değildir (değişken `u64` ya da başka tamsayı türüyle bildirilir); yerel ad, parametre ya
-  da `static` enum adını gölgeler. Bilinmeyen üye, aynı üye ya da aynı değer iki kez E0045.
+  Members are separated by `,` or a line break. Values start at 0; `= N` (an integer literal or a character
+  literal) continues the next one from N+1. The `program` hook turns a `Name.Member` access into an integer literal
+  and deletes the declaration. Visibility is like that of structs in `types`: a private enum in its own file, a
+  `pub enum` in the files that `use` it. For now an `enum` name is not a type name (the variable is declared as
+  `u64` or another integer type); a local name, parameter or `static` shadows the enum name. An unknown member, the
+  same member twice or the same value twice is E0045.
 
-  **Sıra:** `enum`'un kancası `types`'tan önce koşmalıdır, yoksa `types` `Ad.Uye`'yi yapı alanı sanar. `[types,
-  enum]` sırası sessiz yanlış değer vermez: `types` E0045 ile *"`enum` kontratı `types`'tan önce listelenmeli"*
-  der. İkisini de kullanan projede önerilen sıra:
+  **Order:** `enum`'s hook must run before `types`, otherwise `types` takes `Name.Member` for a struct field. The
+  order `[types, enum]` does not give a silent wrong value: `types` says, with E0045, *"the `enum` contract must
+  be listed before `types`"*. The recommended order for a project that uses both:
 
   ```
   contracts = [enum, match, types, while, for]
   ```
 
-### `types` kontratı (M4-2, M4-3)
+### The `types` contract (M4-2, M4-3)
 
-`contracts = [types]` tür işaretlerini (`: T`, `-> T`, `e as T`), `/` `%`'yi, `struct` bildirimini, `e.f`, `e[i]` ve
-`&e.f`/`&e[i]`'yi anlamlandırır; türlü programı
-türsüz çekirdeğe çevirir ve işaretleri siler. Tamamen Erkin ile, `program` kancasında yazılmıştır
-(`uses [while, for]`). Tür işareti olmayan bir `@metal` program `contracts = []` ve `[types]` ile bayt bayt aynı
-ikiliyi verir.
+`contracts = [types]` gives meaning to type annotations (`: T`, `-> T`, `e as T`), to `/` `%`, to the `struct`
+declaration, and to `e.f`, `e[i]` and `&e.f`/`&e[i]`; it turns the typed program into the untyped core and removes
+the annotations. It is written entirely in Erkin, in the `program` hook (`uses [while, for]`). An `@metal` program
+without type annotations gives a byte-identical binary with `contracts = []` and with `[types]`.
 
-**Türler:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, işaretçi `*T`, dizi `[T; N]` (N > 0) ve `struct` adları. `word`
-türü yazılmamış her şeydir (64 bit, işaretsiz davranır). `T` her tür olabilir. Bilinmeyen ad teşhistir.
+**Types:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, pointer `*T`, array `[T; N]` (N > 0) and `struct` names. The
+`word` type is everything left unannotated (64 bits, behaves as unsigned). `T` can be any type. An unknown name is
+a diagnostic.
 
-**Kanonik biçim:** her türlü değer 64 bitte tutulur; işaretsizler sıfırla, işaretliler işaretle genişletilmiş.
+**Canonical form:** every typed value is kept in 64 bits; unsigned ones zero-extended, signed ones sign-extended.
 
-**Örtük dönüşüm `S → T`** (atama, `let` değeri, argüman, dönüş, ikili işlemin birleştirmesi):
+**Implicit conversion `S → T`** (assignment, `let` value, argument, return, unifying a binary operation):
 
 1. `S == T`;
-2. değer kaybolmayan genişletme: `uN → uM`, `iN → iM`, `uN → iM` (M > N);
-3. her tür → `word`;
-4. `word → T` yalnız `@metal`'de; orada dar `T`'ye kanonik biçim için kırpılır (`& maske` / işaretle genişletme);
-5. **literal** (tamsayı literali, `-literal`, karşılaştırma ve `&&`/`||` sonucu) değeri `T`'ye sığıyorsa.
-   `word` her literali alır (negatifler ikiye tümleyen). Bağlam yoksa literal `u64`'tür (`let x = -1` teşhis);
-6. gerisi teşhis (mesaj `as T` önerir).
+2. a widening that loses no value: `uN → uM`, `iN → iM`, `uN → iM` (M > N);
+3. any type → `word`;
+4. `word → T` only in `@metal`; there it is truncated for the canonical form of a narrow `T` (`& mask` / sign
+   extension);
+5. a **literal** (an integer literal, `-literal`, the result of a comparison and of `&&`/`||`) if its value fits
+   in `T`. `word` takes any literal (negatives as two's complement). Without context a literal is `u64`
+   (`let x = -1` is a diagnostic);
+6. anything else is a diagnostic (the message suggests `as T`).
 
-**İkili işlemler:** `+ - * & | ^ / %` iki tarafı tek türe birleştirir (literal öbür tarafın türünü alır,
-genişletilebilen taraf geniş türe çıkar, `@metal`'de `word` öbür türe uyar); sonuç o türdür. `<< >>`'nin sonucu
-sol tarafın türüdür, sağ taraf herhangi bir tamsayı. `== != < <= > >=` iki tarafı birleştirir, sonuç literaldir;
-`&& ||` her tamsayıyı alır, sonuç literaldir.
+**Binary operations:** `+ - * & | ^ / %` unify both sides to one type (a literal takes the other side's type, the
+side that can be widened goes up to the wider type, in `@metal` `word` adapts to the other type); the result is
+that type. The result of `<< >>` is the type of the left side; the right side is any integer. `== != < <= > >=`
+unify both sides, and the result is a literal; `&& ||` take any integer, and the result is a literal.
 
-**Çeviri:**
+**Translation:**
 
-| İşlem | `u8/u16/u32` | `i8/i16/i32` | `u64`, `word` | `i64` |
+| Operation | `u8/u16/u32` | `i8/i16/i32` | `u64`, `word` | `i64` |
 |---|---|---|---|---|
-| `+ - *`, tekli `-`, `<<` | sonuca `& maske` | sonuca `sar(x << k, k)`, k = 64 − bit | dokunulmaz | dokunulmaz |
-| `~` | `& maske` | dokunulmaz (kanonik kalır) | dokunulmaz | dokunulmaz |
-| `/` | `udiv` | `sdiv`, sonra `sar(x << k, k)` (`-128 / -1` → −128) | `udiv` | `sdiv` |
+| `+ - *`, unary `-`, `<<` | `& mask` on the result | `sar(x << k, k)` on the result, k = 64 − bits | untouched | untouched |
+| `~` | `& mask` | untouched (stays canonical) | untouched | untouched |
+| `/` | `udiv` | `sdiv`, then `sar(x << k, k)` (`-128 / -1` → −128) | `udiv` | `sdiv` |
 | `%` | `urem` | `srem` | `urem` | `srem` |
 | `>>` | `>>` | `sar` | `>>` | `sar` |
-| `< <= > >=` | çekirdek | `slt`/`sle`; `a > b` → `slt(b, a)`, `a >= b` → `sle(b, a)` | çekirdek | `slt`/`sle` |
-| `& \| ^ == !=` | dokunulmaz | dokunulmaz | dokunulmaz | dokunulmaz |
+| `< <= > >=` | core | `slt`/`sle`; `a > b` → `slt(b, a)`, `a >= b` → `sle(b, a)` | core | `slt`/`sle` |
+| `& \| ^ == !=` | untouched | untouched | untouched | untouched |
 
-Kaydırma miktarı türün bit genişliğiyle maskelenir (`& 7/15/31`; 64 bitte çekirdek zaten `& 63`).
+The shift amount is masked with the type's bit width (`& 7/15/31`; at 64 bits the core already does `& 63`).
 
-**`e as T`:** her tamsayı/`word` ↔ her tamsayı/`word`. Kaynak kendi türünde hesaplanır (literal kaynak `word`
-sayılır: `-1 as u8` → 255), hedef dar işaretsizse `& maske`, dar işaretliyse işaretle genişletme.
+**`e as T`:** any integer/`word` ↔ any integer/`word`. The source is computed in its own type (a literal source
+counts as `word`: `-1 as u8` → 255); if the target is narrow unsigned, `& mask`, if narrow signed, sign extension.
 
-**Literal sınırları:** `let x: u8 = 256` teşhis, `let y: i8 = -128` olur (`-literal` birlikte değerlendirilir),
-`let z: u8 = -1` teşhis; `0xFFFFFFFF` `u32`'ye sığar, `i32`'ye sığmaz.
+**Literal limits:** `let x: u8 = 256` is a diagnostic, `let y: i8 = -128` is fine (`-literal` is evaluated as a
+whole), `let z: u8 = -1` is a diagnostic; `0xFFFFFFFF` fits in `u32` but not in `i32`.
 
-**Yerleşiklerin türleri:** `load8/16/32/64 → u8/u16/u32/u64`; `syscall → i64`; `argc → u64`; `argv → word`;
-`len → u64`; `udiv urem sdiv srem sar slt sle → word`; dize literali ve `argv → *u8` (M4-3; `*u8 → word` örtük
-olduğundan `load8("..")` bozulmaz). Yerleşiklerin argümanları her tamsayıyı ve işaretçiyi alır. Tanımsız ad `word` sayılır (teşhis çekirdekte, E0007). Türsüz `let x = e`, `e`'nin türünü alır;
-`let ad[N]` `word`'dür.
+**Types of the built-ins:** `load8/16/32/64 → u8/u16/u32/u64`; `syscall → i64`; `argc → u64`; `argv → word`;
+`len → u64`; `udiv urem sdiv srem sar slt sle → word`; a string literal and `argv → *u8` (M4-3; since `*u8 → word`
+is implicit, `load8("..")` does not break). The built-ins' arguments take any integer and pointer. An undefined name
+counts as `word` (the diagnostic is in the core, E0007). An untyped `let x = e` takes the type of `e`;
+`let name[N]` is `word`.
 
-**Yapılar (M4-3):**
+**Structs (M4-3):**
 
 ```
 struct IndexHeader {
@@ -615,307 +637,318 @@ struct IndexHeader {
 }
 ```
 
-Yalnız üst seviyede. Alanlar `,` ya da satır sonuyla ayrılır, son ayırıcı isteğe bağlıdır. Yapılar birbirini
-tanımdan önce anabilir; kendini değerle içeremez (`*Ad` olur). Kontratın `parse` kancası bildirimi
-`[ad, [[alan, tür], …]]` biçimine okur, `program` kancası yerleşimi hesaplayıp bildirimi siler.
+Top level only. Fields are separated by `,` or a line break; the last separator is optional. Structs can refer to
+each other before their definition; a struct cannot contain itself by value (`*Name` is fine). The contract's
+`parse` hook reads the declaration into the form `[name, [[field, type], …]]`; the `program` hook computes the
+layout and deletes the declaration.
 
-**Yerleşim (C kuralı):** tamsayının boyutu hizasıdır (1/2/4/8); `*T` 8/8; `[T; N]` boyutu N × boyut(T), hizası
-hiza(T). Her alan kendi hizasına yuvarlanır; yapının hizası en büyük alan hizası, boyutu bunun katı. Örnek:
-`struct S { a: u8, b: u32, c: u16 }` → a@0, b@4, c@8, boyut 12.
+**Layout (the C rule):** an integer's size is its alignment (1/2/4/8); `*T` 8/8; `[T; N]` has size N × size(T)
+and alignment align(T). Each field is rounded up to its own alignment; the struct's alignment is the largest field
+alignment, and its size is a multiple of it. Example: `struct S { a: u8, b: u32, c: u16 }` → a@0, b@4, c@8, size 12.
 
-**Yer:**
-- `let h: H` (değersiz, H yapı ya da dizi) → `let h[boyut]`: yığında sıfırlı tampon, `h`'nin değeri adresidir.
-- Değersiz skaler `let x: u32` → `let x = 0`.
-- `static h: H` → `static h[boyut]`. Türlü skaler `static s: u32` → `static s[8]`; okuma `loadN(s)` (işaretlide
-  işaretle genişletme), atama `s = v` → `storeN(s, v)`.
+**Placement:**
+- `let h: H` (without a value, H a struct or an array) → `let h[size]`: a zeroed buffer on the stack; the value of
+  `h` is its address.
+- An unvalued scalar `let x: u32` → `let x = 0`.
+- `static h: H` → `static h[size]`. A typed scalar `static s: u32` → `static s[8]`; reading is `loadN(s)` (with sign
+  extension if signed), assignment `s = v` → `storeN(s, v)`.
 
-**İlk değerli türlü static (M5):**
+**Typed static with an initial value (M5):**
 
 ```
 pub static K: [u32; 64] = [0x428a2f98, 0x71374491, ...]
-static sayac: u64 = 1
-static fark: i8 = -1
+static counter: u64 = 1
+static diff: i8 = -1
 ```
 
-- Skaler `static s: T = <literal>`; dizi `static a: [T; N] = [<literal>, …]` (T tamsayı ya da `word`; öğe sayısı
-  ≤ N, eksikler sıfır). Literal `5`, `-1`, `0xFF` biçimindedir; her biri literal kuralıyla (sığma) T'ye denetlenir.
-- Değer küçük sonlu baytlara çevrilir ve çekirdeğin `static ad[boyut] = [...]` biçimine (`static_data`) iner;
-  skaler 8 baytlık yuvanın düşük baytlarını doldurur (negatif değer ikiye tümleyen, `T`'nin genişliğinde).
-- Teşhis (E0045, konum ilk değer ya da öğe): ifade ya da ad ilk değer (*"ilk değer literal olmalı"*), dize ilk
-  değeri, yapı ilk değeri ya da yapı dizisi, skalerde liste, dizide liste olmayan değer, N'den fazla öğe (konum ilk
-  fazla öğe), sığmayan literal.
+- Scalar `static s: T = <literal>`; array `static a: [T; N] = [<literal>, …]` (T an integer type or `word`; element
+  count ≤ N, missing ones zero). A literal has the form `5`, `-1`, `0xFF`; each is checked against T with the
+  literal rule (it must fit).
+- The value is turned into little-endian bytes and lowers to the core's `static name[size] = [...]` form
+  (`static_data`); a scalar fills the low bytes of an 8-byte slot (a negative value as two's complement, in the
+  width of `T`).
+- Diagnostics (E0045, located at the initial value or the element): an expression or a name as the initial value
+  (*"the initial value must be a literal"*), a string initial value, a struct initial value or an array of
+  structs, a list for a scalar, a non-list value for an array, more than N elements (located at the first extra
+  element), a literal that does not fit.
 
-**`pub struct` (M5):** yapılar dosya başınadır. Özel yapı yalnız kendi dosyasında görünür; iki dosyada aynı adlı
-özel yapı çakışmaz. `pub struct` yalnız kendi dosyasında ve onu `use` eden dosyalarda görünür; adı proje genelinde
-tektir.
+**`pub struct` (M5):** structs are per file. A private struct is visible only in its own file; private structs of
+the same name in two files do not clash. A `pub struct` is visible only in its own file and in the files that `use`
+it; its name is unique across the project.
 
-**Erişim:**
-- `e.f`: `e` yapı (yerel, static, iç içe alan) ya da yapıya işaretçi (otomatik). Adres = taban + ofset.
-- `e[i]`: `e` dizi, `*T` ya da `*[T; N]` (eleman indekslenir: `pa[i]` ile `a[i]` aynı adres). Adres =
-  taban + i × boyut(eleman); `i` her tamsayı; sınır denetimi yok.
-- Sonuç skalerse okumada `loadN` (u8/u16/u32 sıfırla, i8/i16/i32 işaretle genişletilir), atamada (`e.f = v`,
-  `e[i] = v`) `storeN` kullanılır; yapı ya da diziyse sonuç adresin kendisidir (zincir: `a.b[3].c`).
-- `&h` (yapı/dizi yerel ya da static, türlü skaler static) → `*H`, adın kendisine çevrilir. `&x` (skaler yerel
-  ya da parametre) → `*T`. `&e.f`, `&e[i]` → alan/eleman işaretçisi.
+**Access:**
+- `e.f`: `e` is a struct (local, static, nested field) or a pointer to a struct (automatic). Address = base + offset.
+- `e[i]`: `e` is an array, `*T` or `*[T; N]` (the element is indexed: `pa[i]` and `a[i]` are the same address).
+  Address = base + i × size(element); `i` any integer; no bounds check.
+- If the result is a scalar, reading uses `loadN` (u8/u16/u32 zero-extended, i8/i16/i32 sign-extended) and
+  assignment (`e.f = v`, `e[i] = v`) uses `storeN`; if it is a struct or array, the result is the address itself
+  (chains: `a.b[3].c`).
+- `&h` (a struct/array local or static, a typed scalar static) → `*H`, translated to the name itself. `&x` (a scalar
+  local or parameter) → `*T`. `&e.f`, `&e[i]` → a field/element pointer.
 
-**İşaretçiler:**
-- Örtük: `*[T; N] → *T`; her işaretçi → `word`; literal `0` → her işaretçi (başka literal ve karşılaştırma
-  sonucu dönüşmez); `@metal`'de `word → *T`.
-- `p + n`, `p - n` (n tamsayı) n × boyut(T) ilerler (`*[T; N]`'de bütün dizi). `== != < <= > >=` aynı türden iki
-  işaretçi arasında (işaretsiz). Başka aritmetik (`n + p`, `p - q`, `p * 2`, kaydırma, tekli işleç) teşhis.
-- `as`: işaretçi ↔ işaretçi, işaretçi ↔ tamsayı/`word`; dar hedefte kırpılır.
+**Pointers:**
+- Implicit: `*[T; N] → *T`; any pointer → `word`; the literal `0` → any pointer (other literals and comparison
+  results do not convert); `word → *T` in `@metal`.
+- `p + n`, `p - n` (n an integer) advance by n × size(T) (for `*[T; N]`, the whole array). `== != < <= > >=`
+  between two pointers of the same type (unsigned). Any other arithmetic (`n + p`, `p - q`, `p * 2`, shifts,
+  unary operators) is a diagnostic.
+- `as`: pointer ↔ pointer, pointer ↔ integer/`word`; truncated for a narrow target.
 
-**Katmanlar** (`meta.layer()`, dosyanın `@katman`'ı):
+**Layers** (`meta.layer()`, the file's `@layer`):
 
 | | `@metal` | `@sys`, `@app`, `@script` |
 |---|---|---|
-| parametre ve dönüş türü | isteğe bağlı (yazılmazsa `word`) | **her** `fn`'de zorunlu (`fn main() -> u64` dahil) |
-| `word → T` | örtük (dar türe kırpılır) | `as` ister |
-| işaretçi aritmetiği (`p + n`), tamsayı ↔ işaretçi `as` | serbest | `@sys` serbest; `@app`, `@script` yasak (`p[i]` serbest) |
+| parameter and return types | optional (`word` if not written) | mandatory on **every** `fn` (`fn main() -> u64` included) |
+| `word → T` | implicit (truncated to a narrow type) | requires `as` |
+| pointer arithmetic (`p + n`), integer ↔ pointer `as` | allowed | `@sys` allowed; `@app`, `@script` forbidden (`p[i]` allowed) |
 
-**Teşhisler** (hepsi E0045, *"`types` kontratı: …"*):
+**Diagnostics** (all E0045, *"`types` contract: …"*):
 
-| Sınıf | Konum | Mesaj |
+| Class | Location | Message |
 |---|---|---|
-| uyumsuz atama / `let` / argüman / dönüş | değer ifadesi | *"`u64` değeri `u32` türüne örtük dönüşmez; `as u32` yaz"* |
-| birleşemeyen ikili işlem | ikili düğüm (sol işlenenin başı) | *"`u32` ile `i32` birleşemez; birini `as` ile dönüştür"* |
-| sığmayan literal | literal ya da `-literal` | *"`256` literali `u8` türüne sığmıyor"* |
-| `@sys`+'ta türsüz parametre | parametre adı | *"`a` parametresinin türü yazılmalı …"* |
-| `@sys`+'ta türsüz dönüş | fonksiyon | *"`f` fonksiyonunun dönüş türü yazılmalı …"* (dönüş, parametrelerden önce denetlenir) |
-| bilinmeyen tür adı | tür adı (`*u33`'te `u33`) | *"bilinmeyen tür adı `u33` …"* |
-| bilinmeyen alan | `field` düğümü | *"`yok` alanı `H` yapısında yok"* |
-| alan erişimi yapı olmayan değerde | `field` düğümü | *"`.f` alan erişimi yapı olmayan değerde: türü `u32` …"* |
-| indeks dizi/işaretçi olmayan değerde | `index` düğümü | *"indeks dizi ya da işaretçi olmayan değerde: türü `u32`"* |
-| indeks tamsayı değil | indeks ifadesi | *"indeks tamsayı olmalı; türü `*u8`"* |
-| aynı alan iki kez / boş yapı / yapı adı tekrarı (ya da yerleşik tür adı) | bildirim (`struct` kelimesi) | adı anar |
-| kendini değerle içeren yapı | bildirim | *"`S` yapısı kendini değerle içeriyor …; alanı işaretçi yap: `*S`"* |
-| `struct` içinde `fn` | bildirim | *"`struct` içinde metot yok …"* |
-| `[T; 0]` | tür işareti | *"dizi uzunluğu sıfırdan büyük olmalı"* |
-| yapı/dizi kopyalama, değerle argüman (türsüz parametre ve yerleşik dahil) | değer ifadesi | *"`S` değeri kopyalanamaz ve değerle geçirilemez; işaretçi kullan (`&ad`, `*S`)"* |
-| yapı/dizi parametre / dönüş türü | parametre / fonksiyon | *"`s` parametresi `S` değeriyle geçirilemez …; işaretçi kullan: `s: *S`"* |
-| yapı/diziyle aritmetik, karşılaştırma; yapı/dizi `as` | ikili / `cast` düğümü | türü anar, işaretçi önerir |
-| işaretçiyle izinsiz işlem (`p * 2`, `n + p`, `p - q`, kaydırma) | ikili düğüm | *"… işaretçide yalnız `p + n`, `p - n` ve aynı türden karşılaştırma var"* |
-| `@app`/`@script`'te işaretçi aritmetiği | ikili düğüm | *"işaretçi aritmetiği `@app` ve `@script` katmanında yasak; `p[i]` indeksini kullan"* |
-| `@app`/`@script`'te tamsayı ↔ işaretçi `as` | `cast` düğümü | *"tamsayı ↔ işaretçi `as` dönüşümü `@app` ve `@script` katmanında yasak"* |
-| uyumsuz işaretçiler | değer ifadesi | *"`*[u32; 4]` değeri `*u8` türüne örtük dönüşmez; `as *u8` yaz"* |
-| başka dosyanın özel yapısı (M5) | tür adı | *"`S` yapısı `src/a.erkin` dosyasına özel; o dosyada `pub struct S` yaz"* |
-| `use` edilmemiş dosyanın `pub struct`'ı (M5) | tür adı | *"`Nokta` yapısı `src/nokta.erkin` dosyasında `pub`; `use nokta` ekle"* |
-| `src` dosyasından test dosyasının `pub struct`'ı (M5) | tür adı | *"`G` yapısı `tests/t.erkin` dosyasında `pub` ama bu dosya onu göremez"* (test dosyası `use` edilemez) |
-| iki dosyada aynı `pub struct` (M5) | bildirim | *"`S` `src/a.erkin` dosyasında da `pub struct` olarak tanımlı …"* |
+| incompatible assignment / `let` / argument / return | the value expression | *"a `u64` value does not convert implicitly to `u32`; write `as u32`"* |
+| binary operation that cannot be unified | the binary node (start of the left operand) | *"`u32` and `i32` cannot be unified; convert one with `as`"* |
+| literal that does not fit | the literal or `-literal` | *"the literal `256` does not fit in `u8`"* |
+| untyped parameter in `@sys`+ | the parameter name | *"the type of parameter `a` must be written …"* |
+| untyped return in `@sys`+ | the function | *"the return type of function `f` must be written …"* (the return is checked before the parameters) |
+| unknown type name | the type name (`u33` in `*u33`) | *"unknown type name `u33` …"* |
+| unknown field | the `field` node | *"struct `H` has no field `missing`"* |
+| field access on a non-struct value | the `field` node | *"`.f` field access on a value that is not a struct: its type is `u32` …"* |
+| index on a value that is not an array/pointer | the `index` node | *"index on a value that is not an array or pointer: its type is `u32`"* |
+| index not an integer | the index expression | *"the index must be an integer; its type is `*u8`"* |
+| the same field twice / empty struct / repeated struct name (or a built-in type name) | the declaration (the `struct` word) | names it |
+| struct containing itself by value | the declaration | *"struct `S` contains itself by value …; make the field a pointer: `*S`"* |
+| `fn` inside `struct` | the declaration | *"there are no methods inside `struct` …"* |
+| `[T; 0]` | the type annotation | *"the array length must be greater than zero"* |
+| copying a struct/array, passing one by value as an argument (untyped parameters and built-ins included) | the value expression | *"an `S` value cannot be copied or passed by value; use a pointer (`&name`, `*S`)"* |
+| struct/array parameter / return type | the parameter / function | *"parameter `s` cannot be passed as an `S` value …; use a pointer: `s: *S`"* |
+| arithmetic or comparison with a struct/array; `as` on a struct/array | the binary / `cast` node | names the type, suggests a pointer |
+| an operation not allowed on pointers (`p * 2`, `n + p`, `p - q`, shifts) | the binary node | *"… pointers only have `p + n`, `p - n` and comparison with the same type"* |
+| pointer arithmetic in `@app`/`@script` | the binary node | *"pointer arithmetic is forbidden in the `@app` and `@script` layers; use the index `p[i]`"* |
+| integer ↔ pointer `as` in `@app`/`@script` | the `cast` node | *"integer ↔ pointer `as` conversion is forbidden in the `@app` and `@script` layers"* |
+| incompatible pointers | the value expression | *"a `*[u32; 4]` value does not convert implicitly to `*u8`; write `as *u8`"* |
+| another file's private struct (M5) | the type name | *"struct `S` is private to file `src/a.erkin`; write `pub struct S` in that file"* |
+| a `pub struct` of a file that was not `use`d (M5) | the type name | *"struct `Point` is `pub` in file `src/point.erkin`; add `use point`"* |
+| a test file's `pub struct` from a `src` file (M5) | the type name | *"struct `G` is `pub` in file `tests/t.erkin`, but this file cannot see it"* (a test file cannot be `use`d) |
+| the same `pub struct` in two files (M5) | the declaration | *"`S` is also defined as a `pub struct` in file `src/a.erkin` …"* |
 
-Tür adları mesajlarda yazıldığı gibi görünür: `*u8`, `[u32; 64]`, `*[u8; 4]`, `IndexHeader`.
+Type names appear in messages as written: `*u8`, `[u32; 64]`, `*[u8; 4]`, `IndexHeader`.
 
-M4'te **yok** (teşhis): bütün yapıyı/diziyi atama ya da kopyalama, yapı/diziyi değerle parametre ya da dönüş
-olarak geçirme, yapı/diziyle aritmetik, `struct` içinde metot. İlk değerli `static` M5'te geldi (yukarıda);
-yapı ve dize ilk değerleri hâlâ yok.
+**Not** in M4 (a diagnostic): assigning or copying a whole struct/array, passing a struct/array by value as a
+parameter or return, arithmetic with structs/arrays, methods inside `struct`. `static` with an initial value
+arrived in M5 (above); struct and string initial values still do not exist.
 
 
 
-**Hız:** `tests/m43/sha256` (207 satır, `contracts = [types, while, for]`) üzerinde kanca 266 373 adım koşar;
-`uncle check` debug'da ≈65 ms, release'te ≈10 ms (süreç başlatma dahil). `tests/m42/conversion` (49 satır) M4-2'de
-40 268, M4-3'te 57 212 adımdır (bileşik tür denetimleri). `m43` takımı (81 test) debug'da ≈0,7 sn.
+**Speed:** on `tests/m43/sha256` (207 lines, `contracts = [types, while, for]`) the hook runs 266 373 steps;
+`uncle check` takes ≈65 ms in debug and ≈10 ms in release (process start-up included). `tests/m42/conversion`
+(49 lines) is 40 268 steps in M4-2 and 57 212 in M4-3 (compound type checks). The `m43` suite (81 tests) takes
+≈0.7 s in debug.
 
-### Açılan kodda hata
+### Errors in expanded code
 
-Bir kontratın açtığı kodda doğan çekirdek hatası, kullanıcının kaynağında kelimenin konumunu gösterir ve mesajına
-*(`while` kontratının açtığı kodda)* eklenir. Konumu olmayan kontrat teşhislerine (E0041) kontrat dosyası mesajda yazılır.
+A core error arising in code expanded by a contract points at the location of the word in the user's source,
+and *(in code expanded by the `while` contract)* is appended to its message. For contract diagnostics without a
+location (E0041), the contract file is written in the message.
 
-## Üretilen kod (x86-64 Linux, ELF64)
+## Generated code (x86-64 Linux, ELF64)
 
-- Çağrı biçimi: argümanlar soldan sağa push edilir, çağıran `add rsp, 8*n` ile temizler, dönüş `rax`.
-  Parametre `i` (n parametre): `[rbp + 16 + 8*(n-1-i)]`; yerel `j`: `[rbp - 8*(j+1)]`.
-  Çerçeve `8*locals`, 16'ya yuvarlanır.
-- Syscall: argümanlar sırayla `rdi, rsi, rdx, r10, r8, r9`; numara `rax`.
-- **`_start`'ın iki biçimi** (metnin başı). `main`'in dönüşü çıkış kodudur.
-  - Argümansız (`argc`/`argv` kullanılmıyorsa; 20 bayt):
+- Calling convention: arguments are pushed left to right, the caller cleans up with `add rsp, 8*n`, the return is
+  in `rax`. Parameter `i` (of n parameters): `[rbp + 16 + 8*(n-1-i)]`; local `j`: `[rbp - 8*(j+1)]`.
+  The frame is `8*locals`, rounded up to 16.
+- Syscall: arguments in order `rdi, rsi, rdx, r10, r8, r9`; the number in `rax`.
+- **The two forms of `_start`** (at the start of the text). `main`'s return value is the exit code.
+  - Without arguments (if `argc`/`argv` are not used; 20 bytes):
     `call main; mov rdi, rax; mov rax, 60; syscall`
     = `E8 rel32` `48 89 C7` `48 B8 3C 00 00 00 00 00 00 00` `0F 05`.
-  - Argümanlı (`argc`/`argv` kullanılıyorsa; başa 13 bayt eklenir, toplam 33): önce başlangıç `rsp`'yi
-    BSS'teki 8 baytlık yuvaya saklar:
+  - With arguments (if `argc`/`argv` are used; 13 bytes are prepended, 33 in total): first it saves the initial
+    `rsp` into an 8-byte slot in BSS:
     `mov rax, rsp` = `48 89 E0`; `lea rcx, [rip+disp32]` = `48 8D 0D disp32`; `mov [rcx], rax` = `48 89 01`;
-    ardından yukarıdaki dört komut (`E8 rel32` …). `argc()` yuvadan `rsp`'yi okuyup `[rsp]`'yi,
-    `argv(i)` `[rsp + 8 + 8*i]`'yi alır.
-- **ELF:** 64 baytlık başlık + 3 program başlığı yuvası (0xE8 bayt; ilk değerli `static` varsa 4, aşağıda), metin giriş adresi `0x4000E8`
-  (BSS yokken üçüncü yuva boştur: metnin adresi BSS'e bağlı olmasın diye). Metin `R|X`, rodata `R`
-  sayfa sınırında. `static` ya da `argc`/`argv` varsa üçüncü segment **BSS** (`R|W`, dosyada yer tutmaz,
-  bellekte sıfırlı); rodatanın bittiği yerden sonraki 0x1000 sınırında başlar. **Rodata boşsa sıfır boyutlu
-  `PT_LOAD` yazılmaz** (program başlığı sayısı buna göre azalır; BSS adresi değişmez).
-  **Hiçbir segment hem yazılabilir hem çalıştırılabilir değildir (W^X).** Section header yoktur.
-- **BSS düzeni:** ilk değersiz `static`'ler tanım sırasıyla, her biri 8'e yukarı yuvarlanmış boyutla art arda;
-  `argc`/`argv` kullanılıyorsa en sonda 8 baytlık `rsp` yuvası. Boyut `0x1000`'e yuvarlanmadan
-  `p_memsz` olarak yazılır.
-- **Veri segmenti (M5):** ilk değerli `static` varsa ELF'te **4 program başlığı yuvası** (0x120 bayt) ayrılır ve
-  metin giriş adresi **`0x400120`** olur. Veri segmenti `R|W` (çalıştırılamaz, W^X), rodatadan sonraki 0x1000
-  sınırında başlar ve dosyadan yüklenir (`p_filesz` = `p_memsz` = veri boyu). İçinde ilk değerli `static`'ler
-  tanım sırasıyla, her biri 8'e yuvarlanmış boyutla; ilk değer baytları başa, kalanı sıfır. BSS bu durumda
-  veriden sonraki 0x1000 sınırına kayar. Segment sırası: metin, rodata (boşsa yok), veri, BSS (yoksa yok).
-  İlk değerli `static` yoksa düzen yukarıdakiyle (3 yuva, `0x4000E8`) **bayt bayt aynıdır**. Meta-VM'de de ilk
-  değerler belleğe yazılır (kontrat kodu aynı biçimi kullanabilir).
+    then the four instructions above (`E8 rel32` …). `argc()` reads `rsp` from the slot and takes `[rsp]`;
+    `argv(i)` takes `[rsp + 8 + 8*i]`.
+- **ELF:** a 64-byte header + 3 program header slots (0xE8 bytes; 4 if there is a `static` with an initial value,
+  below), text entry address `0x4000E8` (without BSS the third slot is empty, so that the text address does not
+  depend on BSS). Text `R|X`, rodata `R`, on a page boundary. If there is a `static` or `argc`/`argv`, the third
+  segment is **BSS** (`R|W`, takes no room in the file, zeroed in memory); it starts at the 0x1000 boundary after
+  the end of rodata. **If rodata is empty, no zero-sized `PT_LOAD` is written** (the program header count drops
+  accordingly; the BSS address does not change).
+  **No segment is both writable and executable (W^X).** There are no section headers.
+- **BSS layout:** the `static`s without an initial value in definition order, one after another, each with its size
+  rounded up to 8; if `argc`/`argv` are used, the 8-byte `rsp` slot at the very end. The size is written as
+  `p_memsz` without rounding to `0x1000`.
+- **Data segment (M5):** if there is a `static` with an initial value, **4 program header slots** (0x120 bytes) are
+  reserved in the ELF and the text entry address becomes **`0x400120`**. The data segment is `R|W` (not executable,
+  W^X), starts at the 0x1000 boundary after rodata and is loaded from the file (`p_filesz` = `p_memsz` = data size).
+  It holds the `static`s with initial values in definition order, each with its size rounded to 8; the initial
+  value bytes at the start, the rest zero. BSS then moves to the 0x1000 boundary after the data. Segment order:
+  text, rodata (absent if empty), data, BSS (absent if none). Without a `static` with an initial value, the layout
+  is **byte-identical** to the one above (3 slots, `0x4000E8`). In the meta-VM the initial values are written to
+  memory as well (contract code can use the same form).
 
-## Meta-VM'de koşturma (B0, `target = vm`)
+## Running in the meta-VM (B0, `target = vm`)
 
-`uncle run <kaynak> with target:vm` (ya da config'te `target = vm`; `with` config'i ezer) programı makine kodu
-yerine uncle'ın meta-VM'inde koşturur. Ön yüz aynıdır (kontratlar, kancalar, katman, `lower`); VM, kod
-üreticinin okuduğu IR'ı yorumlar. Amaç iki yönlüdür: segfault yerine adıyla teşhis, ve derleyiciyi bağımsız bir
-çalıştırıcıyla ölçmek (`uncle test` her programı iki hedefte koşturur, aşağıda). `vm` yalnız `run` ve `test` ile
-çalışır; `compile`'da E0070. `check` iki hedefi de kabul eder.
+`uncle run <source> with target:vm` (or `target = vm` in config; `with` overrides config) runs the program in
+uncle's meta-VM instead of as machine code. The front end is the same (contracts, hooks, layers, `lower`); the VM
+interprets the IR the code generator reads. The purpose is twofold: a diagnostic by name instead of a segfault, and
+measuring the compiler with an independent executor (`uncle test` runs every program on both targets, below).
+`vm` works only with `run` and `test`; with `compile` it is E0070. `check` accepts both targets.
 
-**Komutlar.** Kontrat kipindeki IR komutları aynı anlamla (aritmetik kod üreticiyle aynı: işaretsiz/işaretli,
-kaydırma maskesi, `load` sıfır genişletme, `&&`/`||` kısa devre). `argc`/`argv`: argümanlar VM belleğine
-NUL'lu dizeler olarak yazılır, `argv(0)` program adı. `raw` yorumlanamaz: modül yüklenirken, hiç çalışmasa da
-**E0065** (konum `raw` deyimi). Adım sınırı yoktur (makine kodu gibi).
+**Instructions.** The IR instructions have the same meaning as in contract mode (arithmetic is the same as the
+code generator's: unsigned/signed, shift mask, `load` zero extension, `&&`/`||` short-circuit). `argc`/`argv`: the
+arguments are written into VM memory as NUL-terminated strings; `argv(0)` is the program name. `raw` cannot be
+interpreted: **E0065** while loading the module, even if it never runs (located at the `raw` statement). There is no
+step limit (as with machine code).
 
-**Taklit edilen sistem çağrıları** (x86-64 Linux numaraları; dönüşler Linux gibi, hata `-errno`). Başka numara
-**E0066** (numara ve bilinen ad mesajda).
+**Emulated system calls** (x86-64 Linux numbers; returns as in Linux, errors as `-errno`). Any other number is
+**E0066** (the number and the known name are in the message).
 
-| No | Ad | VM'deki karşılığı |
+| No | Name | What it does in the VM |
 |---|---|---|
-| 0 | `read` | fd 0 → gerçek stdin (testte `girdi`); açılmış dosya → gerçek dosya |
-| 1 | `write` | fd 1/2 → gerçek stdout/stderr; açılmış dosya |
-| 2 | `open` | gerçek dosya; bayraklar `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`; başka bayrak E0066; fd'ler 3'ten başlar |
+| 0 | `read` | fd 0 → the real stdin (`stdin` in a test); an opened file → the real file |
+| 1 | `write` | fd 1/2 → the real stdout/stderr; an opened file |
+| 2 | `open` | a real file; flags `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`; any other flag E0066; fds start at 3 |
 | 3 | `close` | |
 | 8 | `lseek` | |
-| 9 | `mmap` | yalnız `mmap(0, n, 3, 0x22, -1, 0)` (okunur-yazılır, özel, anonim); yeni sıfırlı bölge; başka biçim E0066; toplam 1 GiB üstü `-ENOMEM` |
-| 11 | `munmap` | bölgeyi bütün olarak geçersizleştirir (bir kısmı E0066) |
-| 60, 231 | `exit`, `exit_group` | programı bitirir, çıkış kodu düşük 8 bit |
-| 228 | `clock_gettime` | gerçek saat (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`; başkası `-EINVAL`) |
-| 318 | `getrandom` | gerçek rastgelelik |
+| 9 | `mmap` | only `mmap(0, n, 3, 0x22, -1, 0)` (read-write, private, anonymous); a new zeroed region; any other form E0066; above 1 GiB in total `-ENOMEM` |
+| 11 | `munmap` | invalidates the region as a whole (part of one is E0066) |
+| 60, 231 | `exit`, `exit_group` | ends the program; the exit code is the low 8 bits |
+| 228 | `clock_gettime` | the real clock (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`; anything else `-EINVAL`) |
+| 318 | `getrandom` | real randomness |
 
-**Bellek kuralı.** Bellek ayrı bölgelerdir: rodata (dizeler, salt okunur), veri (`static`'ler; ilk değerler
-kopyalı), argümanlar, yığın çerçeveleri ve her `mmap` için bir bölge. Her erişim (sistem çağrısı tamponları
-dahil) tek bir canlı bölgenin içinde kalmalıdır; değilse **E0067** (genişlik, okuma/yazma, adres). Dönen
-çerçevenin belleği ve `munmap` edilen bölge geçersizleşir; 0 ve düşük adresler hiçbir bölgeye düşmez. Çerçeve
-belleği 8 MiB'ı aşarsa **E0069** (yığın taştı). Sıfıra bölme ve `sdiv(en küçük, -1)` **E0068** (makine
-kodunda SIGFPE, 136). Adresler makine kodundakinden farklıdır: adres yazdıran program iki hedefte farklı sonuç
-verir.
+**The memory rule.** Memory consists of separate regions: rodata (strings, read-only), data (`static`s; initial
+values copied), arguments, stack frames, and one region per `mmap`. Every access (system call buffers included) must
+stay inside a single live region; otherwise **E0067** (width, read/write, address). The memory of a returned frame
+and a `munmap`ped region become invalid; 0 and low addresses fall in no region. If frame memory exceeds 8 MiB,
+**E0069** (stack overflow). Division by zero and `sdiv(minimum, -1)` are **E0068** (SIGFPE in machine code, 136).
+Addresses differ from those in machine code: a program that prints addresses gives different results on the two
+targets.
 
-**Bilinen sınır.** Denetim bölge düzeyindedir: bir yerel tamponun ya da `static`'in taşması aynı
-çerçevedeki/veri bölgesindeki komşuya yazıyorsa yakalanmaz (makine kodunda da sessizdir). Dönmüş bir çerçevenin
-adresi, aynı yerde yeni bir çerçeve açıldıysa yeniden geçerlidir (`tests/b0/dangling_frame`: yazma yakalanmaz,
-çerçeve kapandıktan sonraki okuma yakalanır).
+**Known limit.** The check is at region level: an overflow of a local buffer or of a `static` that writes into a
+neighbour in the same frame/data region is not caught (it is silent in machine code too). The address of a returned
+frame becomes valid again if a new frame was opened at the same place (`tests/b0/dangling_frame`: the write is not
+caught, the read after the frame has closed is).
 
-**Teşhis.** Program o ana kadar yazdığını yazmış olabilir; teşhis stderr'e, çıkış kodu **2**. Konum hatayı
-doğuran IR komutunun konumudur ve kendi dosyasını gösterir (çok dosyalı projede başka dosya da); mesaj fonksiyon
-adını iç önek (`$<modül>$`) gizlenmiş olarak taşır. Konum bir kontrat kelimesinin kendisiyse **Açılan kodda
-hata** kuralı geçerlidir.
-
+**Diagnostic.** The program may already have written what it wrote up to that point; the diagnostic goes to
+stderr, exit code **2**. The location is that of the IR instruction that caused the error and shows its own file
+(another file, too, in a multi-file project); the message carries the function name with the internal prefix
+(`$<module>$`) hidden. If the location is a contract word itself, the **Errors in expanded code** rule applies.
 ```
-error[E0067]: vm: geçersiz bellek erişimi: 8 bayt okuma, adres 0x140000000 (`eleman` fonksiyonunda)
-  --> cok_dosya/src/dizi.erkin:7:12
+error[E0067]: vm: invalid memory access: 8-byte read, address 0x140000000 (in function `element`)
+  --> multi_file/src/array.erkin:7:12
 ```
 
-**IR konumları.** `ir::Function.spans` her komutun kaynak konumunu taşır (`body` ile aynı uzunlukta). Kod
-üretici bu alanı okumaz: **ikililer bayt bayt değişmez.**
+**IR locations.** `ir::Function.spans` carries the source location of every instruction (the same length as
+`body`). The code generator does not read this field: **binaries do not change by a single byte.**
 
-**İki hedefte test.** `uncle test` her test programını makine kodunda ve VM'de koşturur; ikisi de beklentiyi
-tutmalıdır. VM'e `stdin` aynı baytlarla verilir (yoksa stdin boş), `args` aynı argv olur. Rapor hedefi
-adlandırır: `ok   ad (x86_64-linux-elf, vm)`, `FAIL ad: failed (vm): …`; iki hedef farklı sonuç verirse
-ayrıca `machine code and vm differ: exit code 1 / 0` (yalnız farklı alanlar; teşhiste ikisinin tamamı).
-`// target:` başlığı testi tek hedefe bağlar (ör. `raw` kullanan test `// target: x86_64-linux-elf`).
+**Testing on two targets.** `uncle test` runs every test program as machine code and in the VM; both must meet
+the expectation. The VM gets the same bytes as `stdin` (stdin is empty if there are none), and `args` becomes the
+same argv. The report names the target: `ok   name (x86_64-linux-elf, vm)`, `FAIL name: failed (vm): …`; if the
+two targets give different results, also `machine code and vm differ: exit code 1 / 0` (only the fields that
+differ; for a diagnostic, both in full). The `// target:` header ties a test to a single target (e.g. a test that
+uses `raw`: `// target: x86_64-linux-elf`).
 
-**Çapraz tarama** (`crates/uncle/tests/b0.rs`): `tests/**` altındaki her proje (ve `cases/` programları)
-iki hedefte koşar, çıkış kodu, stdout ve stderr aynı olmalıdır; `tests/*.erkin` programları `uncle test` ile.
-`raw` kullananlar (`tests/b0/raw`) ve bilerek hatalı örnekler (`tests/b0/`: sınır dışı okuma/yazma, dönen
-çerçeve, sıfıra bölme, sonsuz özyineleme, çok dosyalı proje, `while` açılımı) açık listelerdedir: VM'de doğru
-kod, dosya, satır ve fonksiyonla teşhis, makine kodunda çöküş (≥128) doğrulanır. Liste dışında hiçbir proje
-atlanamaz.
+**Cross sweep** (`crates/uncle/tests/b0.rs`): every project under `tests/**` (and the `cases/` programs) runs on
+both targets, and the exit code, stdout and stderr must be identical; the `tests/*.erkin` programs through
+`uncle test`. Those that use `raw` (`tests/b0/raw`) and the deliberately faulty examples (`tests/b0/`:
+out-of-bounds read/write, dangling frame, division by zero, infinite recursion, multi-file project, `while`
+expansion) are in explicit lists: in the VM a diagnostic with the right code, file, line and function is checked,
+and in machine code a crash (≥128). No project outside the lists can be skipped.
 
-## uncle komutları
+## uncle commands
 
-| Komut | Davranış |
+| Command | Behaviour |
 |---|---|
-| `uncle new <ad>` | Proje iskeleti (`hello, world` + test); ad `[a-z_][a-z0-9_]*` (B1), aksi E0032 ve hiçbir dosya oluşmaz |
-| `uncle compile <kaynak> [to:<dizin>] [as:<ad>] [with k:v (and\|,) k:v ...]` | `target/<ad>` (ya da `to:`); hedef `vm` ise (config ya da `with target:vm`) konumsuz E0070, hiçbir şey yazılmaz |
-| `uncle run <kaynak> [as:<ad>] [with ... and args:"a, b"]` | `cache/<ad>`'a derler, `args` öğeleriyle çalıştırır (her öğe olduğu gibi bir argv girdisi; `argv(0)` ikilinin yolu); çıkış kodu programınki (sinyal: 128+sinyal). Hedef `vm` ise ikili yazılmaz, program meta-VM'de koşar (`argv(0)` yine `cache/<ad>` yolu); VM teşhisi stderr'e, çıkış 2 |
-| `uncle check <kaynak> [with ...]` | Derler ama çıktı yazmaz; başarıda `ok: <ad>` ve config'teki her kontrat için `contract <ad> → <yol> ⟶ <alttaki yol>` satırı (proje içi yollar köke göreli, dışarıdakiler mutlak), ardından kütüphaneden gelen ya da onu ezen her modül için `module <yol> → <dosya>` satırı (B1); çıkış 0 |
-| `uncle test <kaynak>` | `tests/*.erkin`; başlıklar `// expected-exit: N` (zorunlu), `// expected-stdout: …`, `// args: input:a.txt, repeat:5` (virgüllerden bölünür, `args` ile aynı kural), `// stdin: …` (yoksa stdin boş), `// target: x86_64-linux-elf\|vm` (testi yalnız o hedefte koşar; başka değer testi düşürür). Başlıksız her test **iki hedefte** koşar (bkz. **Meta-VM'de koşturma**); kaçışlar `\n` `\t` `\\`; aynı başlık iki kez ya da eski (Türkçe) başlık adı testi düşürür; test dosyası `src/` dosyalarını `use` edebilir (M5) |
+| `uncle new <name>` | Project skeleton (`hello, world` + a test); the name is `[a-z_][a-z0-9_]*` (B1), otherwise E0032 and no file is created |
+| `uncle compile <source> [to:<dir>] [as:<name>] [with k:v (and\|,) k:v ...]` | `target/<name>` (or `to:`); if the target is `vm` (config or `with target:vm`), E0070 without a location, and nothing is written |
+| `uncle run <source> [as:<name>] [with ... and args:"a, b"]` | Compiles to `cache/<name>` and runs it with the `args` items (each item is one argv entry as it is; `argv(0)` is the binary's path); the exit code is the program's (signal: 128+signal). If the target is `vm`, no binary is written and the program runs in the meta-VM (`argv(0)` is still the `cache/<name>` path); a VM diagnostic goes to stderr, exit 2 |
+| `uncle check <source> [with ...]` | Compiles but writes no output; on success `ok: <name>` and, for each contract in config, a line `contract <name> → <path> ⟶ <lower path>` (paths inside the project relative to the root, outside ones absolute), then a `module <path> → <file>` line for every module that comes from a library or overrides one (B1); exit 0 |
+| `uncle test <source>` | `tests/*.erkin`; headers `// expected-exit: N` (mandatory), `// expected-stdout: …`, `// args: input:a.txt, repeat:5` (split at commas, the same rule as `args`), `// stdin: …` (stdin is empty if absent), `// target: x86_64-linux-elf\|vm` (runs the test only on that target; any other value fails the test). Every test without that header runs **on both targets** (see **Running in the meta-VM**); escapes `\n` `\t` `\\`; the same header twice, or an old (Turkish) header name, fails the test; a test file can `use` `src/` files (M5) |
 
-**Komut biçimi (B0):** `to:` ve `as:` tek token, `with`'ten önce, her biri bir kez (`check` almaz,
-`run` `to:` almaz). `with`'ten sonra `anahtar:değer` öğeleri; aralarında `and` ya da `,` (ayrı token ya da
-öğenin sonunda: `layer:sys,`). Anahtarlar `layer`, `target`, `profile`, `contracts` (config'i ezer;
-`contracts:"while, for"` listenin yerine geçer, `contracts:""` boş liste) ve `args` (yalnız `run`; öğeler
-programa olduğu gibi geçer, uncle isimleri çözmez: `args:"input:a.txt, repeat:5"` → `argv(1)` =
-`input:a.txt`, `argv(2)` = `repeat:5`). Çok parçalı değer kabuğun tırnağıyla gelir; uncle onu virgüllerden
-böler ve öğelerin kenar boşluklarını kırpar (öğe içinde boşluk olabilir). Değer tırnak içinde yazılır
-(tırnaksız `{{…}}`'yi kabuk açabilir). `{{ … }}` değişmez bir gruptur: içi virgül, boşluk ve baş/son
-boşluklarıyla olduğu gibi kalır, `{{` ve `}}` atılır; öğenin herhangi bir yerinde, birden çok kez olabilir
-(`args:"title:{{Merhaba, dünya}}, repeat:5"` → `title:Merhaba, dünya` ve `repeat:5`). Bilinen sınırlar:
-grup dışında öğe içinde virgül, grubun içinde `}}` olamaz. Boş öğe (`a,,b`, `a, `), kapanmamış `{{` ve eşi
-olmayan `}}` hatadır; boş değer (`args:""`) boş listedir. Aynı kural `contracts` ve `// args:` için
-geçerlidir. Bilinmeyen ya da
-tekrarlanan anahtar, eksik/fazla ayırıcı ve eski biçim (`to out`, `with -layer:sys`) CLI hatasıdır
-(`error: …`, ipuçlu); geçersiz değer konumsuz E0021.
+**Command form (B0):** `to:` and `as:` are single tokens, before `with`, each at most once (`check` takes neither,
+`run` does not take `to:`). After `with` come `key:value` items, separated by `and` or `,` (a separate token or at
+the end of an item: `layer:sys,`). The keys are `layer`, `target`, `profile`, `contracts` (override config;
+`contracts:"while, for"` replaces the list, `contracts:""` is the empty list) and `args` (only `run`; the items are
+passed to the program as they are, uncle does not interpret names: `args:"input:a.txt, repeat:5"` → `argv(1)` =
+`input:a.txt`, `argv(2)` = `repeat:5`). A multi-part value comes in the shell's quotes; uncle splits it at commas
+and trims the whitespace around items (an item can contain spaces). The value is written in quotes (the shell may
+expand an unquoted `{{…}}`). `{{ … }}` is a literal group: its contents stay as they are, with commas, spaces and
+leading/trailing whitespace, and `{{` and `}}` are dropped; it can appear anywhere in an item, more than once
+(`args:"title:{{Hello, world}}, repeat:5"` → `title:Hello, world` and `repeat:5`). Known limits: a comma inside an
+item outside a group, and `}}` inside a group, are not possible. An empty item (`a,,b`, `a, `), an unclosed `{{`
+and an unmatched `}}` are errors; an empty value (`args:""`) is the empty list. The same rule applies to
+`contracts` and `// args:`. An unknown or repeated key, a missing/extra separator and the old form (`to out`,
+`with -layer:sys`) are CLI errors (`error: …`, with a hint); an invalid value is E0021 without a location.
 
-Çıkış kodları: teşhis 2; `uncle test`'te başarısız test 1. Teşhiste stdout boş kalır ve çıktı dosyası
-yazılmaz (eski çıktı da korunur). Çıktı geçici dosyaya yazılıp `rename` edilir.
+Exit codes: diagnostic 2; a failed test in `uncle test` 1. On a diagnostic stdout stays empty and no output file
+is written (the old output is kept as well). Output is written to a temporary file and then `rename`d.
 
-## Teşhis kodları
+## Diagnostic codes
 
-Tek kaynak: `crates/erkin_syntax/src/diag.rs`. Biçim: `error[KOD]: mesaj` + `  --> yol:satır:sütun`.
+Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` + `  --> path:line:column`.
 
-| Kod | Anlamı |
+| Code | Meaning |
 |---|---|
-| E0001 | beklenmeyen karakter |
-| E0002 | kapanmamış dize |
-| E0003 | bilinmeyen kaçış |
-| E0004 | sayı 64 bite sığmıyor |
-| E0005 | sözdizimi: beklenen ≠ bulunan |
-| E0006 | çekirdekte olmayan sözcük ya da sahipsiz `/` `%` (kontrat gerektirir; `/ %` için `types` ipucu) |
-| E0007 | tanımsız ad |
-| E0008 | ad zaten tanımlı |
-| E0009 | argüman sayısı uyuşmuyor |
-| E0010 | `main` yok |
-| E0011 | config katmanı kaynaktan düşük |
-| E0012 | tanınmayan katman |
-| E0013 | `len` dize sabiti dışında |
-| E0014 | syscall'a 6'dan fazla argüman |
-| E0020 | bilinmeyen config anahtarı |
-| E0021 | geçersiz config değeri / `with` seçeneği / `run`'a `to` |
-| E0030 | G/Ç hatası |
-| E0031 | giriş dosyası yok |
-| E0032 | geçersiz proje adı |
-| E0033 | yol zaten var |
-| E0034 | `store*` değer üretmez, ifadede kullanılamaz |
-| E0035 | tanımsız etiket |
-| E0036 | `static`, tampon (`let ad[N]`) ya da `const` adı atanamaz ve `&` alınamaz |
-| E0037 | `raw` baytı 0..=255 olmalı |
-| E0038 | `clobbers`'ta bilinmeyen yazmaç ya da `rsp`/`rbp` |
-| E0039 | `static` boyutu sıfır olamaz; `let ad[N]`'de N sıfırdan büyük tamsayı literali olmalı; boyut adı sıfırdan büyük değerli bir `const` olmalı |
-| E0040 | `meta.`/`base.`/`contract` kontrat dosyası dışında |
-| E0041 | kontrat derleme anında `syscall`/`raw`/`argc`/`argv` kullanamaz |
-| E0042 | kontrat adım sınırını aştı |
-| E0043 | çekirdek kelimesi sahiplenilemez |
-| E0044 | kelimeyi iki kontrat sahipleniyor |
-| E0045 | kontratın kendi hatası (`meta.error`, VM'de sıfıra bölme ya da taşma, geçersiz adres, eksik kanca, meta işlevinin yanlış kullanımı) |
-| E0046 | kontrat bulunamadı (aranan yollar listelenir) |
-| E0047 | `extends` hedefi ya da `base.` kancası yok |
-| E0048 | kontrat kendini `uses` ile kullanıyor |
-| E0049 | `uses`/`extends` döngüsü |
-| E0050 | meta çağrısında yanlış tutamaç türü |
-| E0051 | ad başvurusuyla bulunan dosyada başka bir kontrat adı bildirilmiş |
-| E0052 | kancalardan sonra hâlâ duran tür işareti (`: T`, `-> T`); `types` ipucu |
-| E0053 | kancalardan sonra hâlâ duran `.` alan erişimi, `[]` indeks ya da `as` dönüşümü; `types` ipucu |
-| E0054 | üst seviye bildirim hiçbir `program` kancasınca işlenmedi (kelime ve kontrat) |
-| E0055 | `use` sözdizimi ya da yeri (dosya başında, `@katman`'dan sonra, en fazla bir; deyim olarak değil) |
-| E0056 | `use` edilen dosya yok (aranan yol mesajda) |
-| E0057 | dosya kendini `use` ediyor |
-| E0058 | `use` edilmemiş dosyanın `pub` adı; ipucu "`use <dosya>` ekle" |
-| E0059 | başka dosyanın özel adı: "`<ad>` `<dosya>` dosyasına özel" |
-| E0060 | iki dosyada aynı `pub` ad; iki konum |
-| E0061 | belirsiz ad: kendi özel adı ile `use` edilen dosyanın `pub` adı aynı |
-| E0062 | `main` giriş dosyası dışında ya da `pub main` |
-| E0063 | `src/` altında tanınmayan dosya ya da dizin (`contracts/` ve `config.erkin` hariç); konumsuz, yol mesajda |
-| E0064 | ilk değerli static: öğe 0..=255 dışında ya da öğe sayısı N'den fazla |
-| E0065 | `vm` hedefi `raw` çalıştıramaz (yüklemede; konum `raw` deyimi) |
-| E0066 | vm: taklit edilmeyen sistem çağrısı ya da desteklenmeyen biçim (`open` bayrağı, `mmap` biçimi, kısmi `munmap`) |
-| E0067 | vm: geçersiz bellek erişimi (genişlik, okuma/yazma, adres; fonksiyon adı) |
-| E0068 | vm: sıfıra bölme ya da işaretli bölme taşması |
-| E0069 | vm: yığın taştı (çerçeveler 8 MiB'ı aştı) |
-| E0070 | `vm` hedefi yalnız `run` ve `test` ile çalışır (`compile`'da; konumsuz) |
-| E0071 | karakter sabiti: boş, kapanmamış, birden fazla karakter, tek baytı aşan (`'ü'`) ya da basılamayan bayt (B1.5) |
-| E0072 | `const`: değer tamsayı/karakter/`-literal`/`const` adı değil, `const` döngüsü, fonksiyon gövdesinde ya da kontrat dosyasında (B1.5) |
-| E0073 | `break`/`continue` döngü dışında (kancalardan sonra kaldı); ipucu: `while`/`for` config'te mi (B1.5) |
+| E0001 | unexpected character |
+| E0002 | unterminated string |
+| E0003 | unknown escape |
+| E0004 | number does not fit in 64 bits |
+| E0005 | syntax: expected ≠ found |
+| E0006 | a word not in the core, or an unowned `/` `%` (needs a contract; `types` hint for `/ %`) |
+| E0007 | undefined name |
+| E0008 | name already defined |
+| E0009 | argument count mismatch |
+| E0010 | no `main` |
+| E0011 | config layer lower than the source's |
+| E0012 | unrecognised layer |
+| E0013 | `len` outside a string literal |
+| E0014 | more than 6 arguments to syscall |
+| E0020 | unknown config key |
+| E0021 | invalid config value / `with` option / `to` given to `run` |
+| E0030 | I/O error |
+| E0031 | no entry file |
+| E0032 | invalid project name |
+| E0033 | path already exists |
+| E0034 | `store*` produces no value and cannot be used in an expression |
+| E0035 | undefined label |
+| E0036 | a `static`, buffer (`let name[N]`) or `const` name cannot be assigned and `&` cannot be taken of it |
+| E0037 | a `raw` byte must be 0..=255 |
+| E0038 | unknown register in `clobbers`, or `rsp`/`rbp` |
+| E0039 | a `static` size cannot be zero; in `let name[N]` N must be an integer literal greater than zero; a size name must be a `const` with a value greater than zero |
+| E0040 | `meta.`/`base.`/`contract` outside a contract file |
+| E0041 | a contract cannot use `syscall`/`raw`/`argc`/`argv` at compile time |
+| E0042 | a contract exceeded the step limit |
+| E0043 | a core keyword cannot be owned |
+| E0044 | two contracts own the word |
+| E0045 | the contract's own error (`meta.error`, division by zero or overflow in the VM, invalid address, missing hook, misuse of a meta function) |
+| E0046 | contract not found (the paths searched are listed) |
+| E0047 | no `extends` target, or no `base.` hook |
+| E0048 | a contract `uses` itself |
+| E0049 | `uses`/`extends` cycle |
+| E0050 | wrong handle kind in a meta call |
+| E0051 | a file found by name reference declares a different contract name |
+| E0052 | a type annotation (`: T`, `-> T`) still standing after the hooks; `types` hint |
+| E0053 | a `.` field access, `[]` index or `as` conversion still standing after the hooks; `types` hint |
+| E0054 | a top-level declaration was handled by no `program` hook (word and contract) |
+| E0055 | `use` syntax or position (at the top of the file, after `@layer`, at most one; not as a statement) |
+| E0056 | the `use`d file does not exist (the paths searched are in the message) |
+| E0057 | a file `use`s itself |
+| E0058 | a `pub` name of a file that was not `use`d; hint "add `use <file>`" |
+| E0059 | another file's private name: "`<name>` is private to file `<file>`" |
+| E0060 | the same `pub` name in two files; two locations |
+| E0061 | ambiguous name: a file's own private name equals a `pub` name of a `use`d file |
+| E0062 | `main` outside the entry file, or `pub main` |
+| E0063 | an unrecognised file or directory under `src/` (except `contracts/` and `config.erkin`); no location, the path is in the message |
+| E0064 | static with an initial value: an element outside 0..=255, or more elements than N |
+| E0065 | the `vm` target cannot run `raw` (at load time; located at the `raw` statement) |
+| E0066 | vm: a system call that is not emulated, or an unsupported form (`open` flag, `mmap` form, partial `munmap`) |
+| E0067 | vm: invalid memory access (width, read/write, address; function name) |
+| E0068 | vm: division by zero or signed division overflow |
+| E0069 | vm: stack overflow (frames exceeded 8 MiB) |
+| E0070 | the `vm` target works only with `run` and `test` (with `compile`; no location) |
+| E0071 | character literal: empty, unclosed, more than one character, beyond one byte (`'ü'`) or a non-printable byte (B1.5) |
+| E0072 | `const`: the value is not an integer/character/`-literal`/`const` name, a `const` cycle, in a function body or in a contract file (B1.5) |
+| E0073 | `break`/`continue` outside a loop (left over after the hooks); hint: is `while`/`for` in config (B1.5) |
 
-Teşhisin konumu her zaman kendi dosyasını gösterir (M5): `--> <proje>/src/<dosya>.erkin:satır:sütun`.
+A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 
-E0022 (M2'deki "`contracts` boş olmalı") M3'te **kaldırıldı**.
+E0022 (M2's "`contracts` must be empty") was **removed** in M3.

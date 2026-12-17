@@ -1,76 +1,77 @@
-# Erkin ve uncle — tasarım: §8 Yol haritası · §9 Test stratejisi · §10 Kurucuya bırakılanlar
+# Erkin and uncle — design: §8 Roadmap · §9 Test strategy · §10 Left to the founder
 
-> Onaylı tasarım belgesinin bir bölümü. Dizin: [README.md](README.md)
+> A section of the approved design document. Index: [README.md](README.md)
 
-## 8. Yol haritası
+## 8. Roadmap
 
-> 2026-12-12 (kullanıcı kararı): Thomas'a hazırlık için yeni bir M5 eklendi; optimizasyon M6'ya, arm64 M7'ye kaydı.
-> 2026-12-12 (kullanıcı kararı, M5 sonrası): M6/M7 yerine yetenek merdiveni (§8.1).
-> 2026-12-12 (kullanıcı kararı, B1 sonrası): basamak 1.5 "yazım kolaylıkları" eklendi; temel yazılışlar (karakter sabiti, çok satırlı liste, `const`) çekirdekte.
+> 2026-12-12 (user decision): a new M5 was added to prepare for Thomas; optimisation moved to M6, arm64 to M7.
+> 2026-12-12 (user decision, after M5): a capability ladder replaces M6/M7 (§8.1).
+> 2026-12-12 (user decision, after B1): step 1.5 "syntax conveniences" was added; basic spellings (character literal, multi-line list, `const`) are in the core.
 
-Her aşamanın bitiş ölçütü **çalıştırılarak** doğrulanır.
+Each stage's completion criterion is verified **by running it**.
 
-| Aşama | Kapsam | Bitti sayılır, eğer |
+| Stage | Scope | Counts as done if |
 |---|---|---|
-| **M0 — İskelet** | Workspace, `uncle help`, `uncle new`, test altyapısı, git | `uncle new merhaba` geçerli bir proje dizini üretir; `cargo test` yeşil |
-| **M1 — Merhaba dünya** | Lexer/parser (çekirdeğin alt kümesi), `fn main`, `return`, dize sabiti, `syscall`, x86-64 kodlayıcı, W^X ayrık ELF64; `uncle compile/run/test` | §5'teki merhaba dünya derlenir, çalışır, doğru çıktıyı ve çıkış kodunu verir; kodlayıcı testleri baytları Intel kılavuzundan türetir |
-| **M2 — Çekirdek tamam** | §5 tablosunun tamamı, teşhisler (satır/sütun), `uncle check` | Fibonacci, faktöriyel, `cat` çekirdekle yazılır ve testleri geçer; her ret adıyla teşhis verir |
-| **M3 — Kontrat motoru** | Meta-VM, meta API, genel biçim ayrıştırma, `config.contracts`, kontrat arama | `while` ve `for` kontrat olarak yazılır ve çalışır; config'te yoksa adıyla reddedilir; kullanılmayan kontrat ikiliye bayt eklemez |
-| **M4 — Türler kontrat olarak** | Tür işareti kancası; `u8…u64`, `i8…i64`, `struct`, dizi kontratları | Türlü bir program türsüz çekirdeğe iner; tür hatası kontratın teşhisiyle reddedilir |
-| **M5 — Thomas hazırlığı** | Çok dosyalı projeler (`use`, `pub`), ilk değerli `static` ([m5-thomas-preparation.md](../m5-thomas-preparation.md)) | Üç dosyalı proje ve üç dosyaya bölünmüş SHA-256 çalışır; görünürlük hataları dosya yoluyla reddedilir |
-| **M6 → ayrı yol** | Optimizasyon + profil (IR→IR kancası, `constfold`, `strength`) | Performans projeleri (kitapların "ölç-hızlandır" ailesi) isteyince açılır |
-| **M7 → Basamak 7** | arm64 (QEMU); hedefin kontrata açılması kararı | Basamak 7'nin kabul testleriyle |
+| **M0 — Skeleton** | Workspace, `uncle help`, `uncle new`, test infrastructure, git | `uncle new hello` produces a valid project directory; `cargo test` is green |
+| **M1 — Hello world** | Lexer/parser (a subset of the core), `fn main`, `return`, string literal, `syscall`, x86-64 encoder, W^X-separated ELF64; `uncle compile/run/test` | The hello world in §5 compiles, runs, and gives the right output and exit code; encoder tests derive their bytes from the Intel manual |
+| **M2 — Core complete** | The whole table in §5, diagnostics (line/column), `uncle check` | Fibonacci, factorial and `cat` are written in the core and pass their tests; every rejection gives a diagnostic by name |
+| **M3 — Contract engine** | Meta-VM, meta API, generic form parsing, `config.contracts`, contract search | `while` and `for` are written as contracts and work; if missing from config they are rejected by name; an unused contract adds no bytes to the binary |
+| **M4 — Types as a contract** | Type annotation hook; `u8…u64`, `i8…i64`, `struct`, array contracts | A typed program lowers to the untyped core; a type error is rejected with the contract's diagnostic |
+| **M5 — Thomas preparation** | Multi-file projects (`use`, `pub`), `static` with an initial value ([m5-thomas-preparation.md](../m5-thomas-preparation.md)) | A three-file project and SHA-256 split across three files work; visibility errors are rejected with the file path |
+| **M6 → separate track** | Optimisation + profiles (IR→IR hook, `constfold`, `strength`) | Opened when performance projects (the books' "measure-and-speed-up" family) ask for it |
+| **M7 → Step 7** | arm64 (QEMU); the decision to open the target to contracts | By Step 7's acceptance tests |
 
-### 8.1 Yetenek merdiveni (M5'ten sonra)
+### 8.1 The capability ladder (after M5)
 
-> 2026-12-12 (kullanıcı kararı): M5'ten sonra Erkin, kullanıcının Türkçe programlama dilleri kitap
-> serisindeki (`/projects/books/programlama-dilleri`) mini projeler ve capstone'lar yazılarak büyür.
-> Girdi: [inventory-book-projects.md](../inventory-book-projects.md). Ürünler (Thomas, scbot,
-> Ekmekçi, ERP …) acele değildir; "bu dille şu yapılabiliyor" vitrini ve piyasa ihtiyacını görmek
-> içindir, uygun basamakta devreye girer.
+> 2026-12-12 (user decision): after M5, Erkin grows by writing the mini projects and capstones in
+> the user's Turkish series of books on programming languages (`/projects/books/programlama-dilleri`).
+> Input: [inventory-book-projects.md](../inventory-book-projects.md). The products (Thomas, scbot,
+> Ekmekçi, ERP …) are not urgent; they are a showcase of "this language can do this" and a way to
+> see market needs, and come in at a suitable step.
 
-**İlkeler**
-- **Çekirdek temiz** (kullanıcı, 2026-12-13): çekirdeğe yalnız her türlü projenin ortak ihtiyacı girer; gerisi (ör. HTTP) kontrat.
-- **Çekirdek ilkel kalır.** Yeni yetenek önce kontrat ya da Erkin ile yazılmış `use`'lanabilir
-  dosya olarak aranır. Çekirdeğe (sözdizimi, IR, kodlayıcı) dokunmak ancak kontratla yapılamadığı
-  gösterilirse ve kullanıcı onayıyla olur.
-- **Her basamak bir capstone ile kapanır.** Kabul testi: kitap projelerinin Erkin sürümü, başvuru
-  kodunun bir kez üretilip dondurulmuş çıktısıyla aynı çıktıyı verir.
-- **Doğruluk dış ölçüyle:** başvuru çıktıları, Intel kılavuzu, bağımsız uygulamalar. Self-host sabit
-  noktası tek başına doğruluk kanıtı sayılmaz.
-- **Büyük dil kararları sırası gelince**, ayrı tasarım turuyla, seçenekli sorulur.
-- Dile özgü projeler (sahiplik, Makefile, gas …) atlanır.
+**Principles**
+- **The core stays clean** (user, 2026-12-13): only needs common to every kind of project go into the core; the rest (e.g. HTTP) is a contract.
+- **The core stays primitive.** A new capability is first sought as a contract or as a `use`-able
+  file written in Erkin. Touching the core (syntax, IR, encoder) happens only if it is shown that a
+  contract cannot do it, and with the user's approval.
+- **Every step closes with a capstone.** Acceptance test: the Erkin version of the book projects
+  gives the same output as the frozen output produced once from the reference code.
+- **Correctness by an external measure:** reference outputs, the Intel manual, independent
+  implementations. A self-hosting fixed point alone does not count as proof of correctness.
+- **Big language decisions are asked when their turn comes**, in a separate design round, with options.
+- Language-specific projects (ownership, Makefile, gas …) are skipped.
 
-| Basamak | Erkin'e eklenen | Kabul (kitaplardan) | Karar | Vitrin |
+| Step | Added to Erkin | Acceptance (from the books) | Decision | Showcase |
 |---|---|---|---|---|
-| **0 — Güvenlik ağı** ✅ ([b0-safety-net.md](../b0-safety-net.md), `2fa12ee`) | Kullanıcı programını meta-VM'de koşturma (bellek erişimi denetimli, sistem çağrıları taklit); makine kodu ↔ VM çıktı karşılaştırması; kitap çıktısı karşılaştırma düzeni | Mevcut bütün e2e programları iki yolda aynı sonucu verir; sınır dışı erişim adıyla teşhis | Küçük | — |
-| **1 — Bugün + küçük kütüphane** ✅ ([b1-today-and-library.md](../b1-today-and-library.md), `a9d77e0`) | Erkin ile yazılmış ortak yardımcılar (sayı↔metin, satır okuma, rastgele, zaman); projeler arası kütüphane paylaşımı | Envanterin `BUGUN` listesi (21) + **CHIP-8** | Kütüphanenin yeri | scbot backtest çekirdeği |
-| **1.5 — Yazım kolaylıkları** ✅ ([b15-syntax-conveniences.md](../b15-syntax-conveniences.md), `33957cc`) | Çekirdek: karakter sabiti, çok satırlı liste, `const`; kontrat: `break`/`continue`, `match`, `enum` | CHIP-8 + `ada_hesap` + `c_sayac` yeniden yazılır, çıktılar aynı | Kullanıcı kararı: temel yazılışlar çekirdekte | — |
-| **2 — Bellek ve veri yapıları** ([b2-memory-and-data-structures.md](../b2-memory-and-data-structures.md); bellek modeli profille seçilir, varsayılan `region`) | Ayırıcı, dinamik dize, büyüyen liste, sözlük | Kelime sayaçları, vektör, log analizi, ADT'ler | **Büyük:** serbest bırakma modeli | Thomas (Rust sürümü ölçü) |
-| **3 — Kimlik** | Fonksiyon işaretçisi / dolaylı çağrı; kontratla ön/son koşul, değişmez | Ada sözleşmeli projeler + **raykilit** | Orta | — |
-| **4 — Ondalık** | `f64` ya da kontratla sabit nokta | **Güdüm** + **mikrograd** | **Büyük** | SLM yolu |
-| **5 — Dil yazmak** | Generic (kontratla şablon açma), zengin metin işleme | **minicw** | Büyük | Self-host provası |
-| **6 — Eşzamanlılık ve ağ** | İş parçacığı, soket, HTTP | İşçi havuzu + **goping** | Büyük | Ekmekçi |
-| **7 — Hedefler** | arm64 (eski M7), RISC-V, çıplak donanım, en son 16 bit | ARM/RISC-V projeleri + çekirdek capstone'ları | Orta | — |
-| Ayrı yollar | Optimizasyon (eski M6) — **benchmark takımıyla ölçülür** (kullanıcı, 2026-12-13: küçük programlarla Erkin vs assembly vs C vs Rust vs Zig; ikili boyutu ve hız), C ABI, EVM | İsteyen proje çıkınca | Sırası gelince | — |
-| Sonra | `class`/`interface` kontratları, `uncle doc`, `@script` yorumlama, `.e`, Windows/PE, **self-host** (ölçüt: kendini derleyen derleyici bütün testleri ve kitap projelerini aynı ikiliyle derler) | — | — | — |
+| **0 — Safety net** ✅ ([b0-safety-net.md](../b0-safety-net.md), `2fa12ee`) | Running the user's program in the meta-VM (memory access checked, system calls emulated); machine code ↔ VM output comparison; a layout for comparing book outputs | Every existing e2e program gives the same result on both paths; an out-of-bounds access is diagnosed by name | Small | — |
+| **1 — Today + a small library** ✅ ([b1-today-and-library.md](../b1-today-and-library.md), `a9d77e0`) | Shared helpers written in Erkin (number↔text, line reading, random, time); sharing a library between projects | The inventory's `TODAY` list (21) + **CHIP-8** | Where the library lives | scbot backtest core |
+| **1.5 — Syntax conveniences** ✅ ([b15-syntax-conveniences.md](../b15-syntax-conveniences.md), `33957cc`) | Core: character literal, multi-line list, `const`; contracts: `break`/`continue`, `match`, `enum` | CHIP-8 + `ada_calc` + `c_counter` rewritten, outputs identical | User decision: basic spellings in the core | — |
+| **2 — Memory and data structures** ([b2-memory-and-data-structures.md](../b2-memory-and-data-structures.md); the memory model is chosen by profile, default `region`) | Allocator, dynamic string, growable list, dictionary | Word counters, vector, log analysis, ADTs | **Big:** the freeing model | Thomas (the Rust version as yardstick) |
+| **3 — Identity** | Function pointers / indirect calls; pre/postconditions and invariants by contract | Ada design-by-contract projects + **raykilit** | Medium | — |
+| **4 — Decimals** | `f64`, or fixed point by contract | **Güdüm** + **micrograd** | **Big** | The SLM track |
+| **5 — Writing a language** | Generics (template instantiation by contract), rich text processing | **minicw** | Big | Self-hosting rehearsal |
+| **6 — Concurrency and networking** | Threads, sockets, HTTP | Worker pool + **goping** | Big | Ekmekçi |
+| **7 — Targets** | arm64 (the old M7), RISC-V, bare metal, 16-bit last | ARM/RISC-V projects + kernel capstones | Medium | — |
+| Separate tracks | Optimisation (the old M6) — **measured with a benchmark suite** (user, 2026-12-13: small programs in Erkin vs assembly vs C vs Rust vs Zig; binary size and speed), C ABI, EVM | When a project asks for it | When its turn comes | — |
+| Later | `class`/`interface` contracts, `uncle doc`, `@script` interpretation, `.e`, Windows/PE, **self-hosting** (criterion: the compiler that compiles itself compiles every test and book project to the same binary) | — | — | — |
 
-## 9. Test stratejisi
+## 9. Test strategy
 
-- **Kodlayıcı:** her komut için bayt seviyesinde birim testi; beklenen baytlar
-  kılavuzdan türetilir, çıktıdan değil (yoksa test totolojidir).
-- **Uçtan uca:** `tests/` altındaki Erkin programları derlenir, çalıştırılır,
-  stdout ve çıkış kodu beklentiyle karşılaştırılır. Aynı takım `uncle test`'in
-  de ilk müşterisidir.
-- **Teşhis:** her ret durumu için "bu program şu kodla reddedilmeli" testi.
-- **Kontratlar (M3+):** kontrat çıkışı (indirilmiş çekirdek AST) metin olarak
-  basılabilir ve altın dosyayla karşılaştırılır.
+- **Encoder:** a byte-level unit test for every instruction; the expected bytes are
+  derived from the manual, not from the output (otherwise the test is a tautology).
+- **End to end:** the Erkin programs under `tests/` are compiled and run, and stdout
+  and the exit code are compared with what is expected. The same suite is also
+  `uncle test`'s first customer.
+- **Diagnostics:** for every rejection, a test "this program must be rejected with
+  this code".
+- **Contracts (M3+):** a contract's output (the lowered core AST) can be printed as
+  text and compared with a golden file.
 
-## 10. Kurucuya bırakılanlar
+## 10. Left to the founder
 
-- Crate içi modül düzeni, AST/IR veri yapılarının ayrıntısı.
-- Lexer'ın Unicode politikası (tanımlayıcılar ASCII, dizeler UTF-8 — öneri).
-- ELF ayrıntıları (segment hizalaması, başlangıç adresi) — W^X şartıyla.
-- Meta-VM'in iç tasarımı (ağaç yürüten mi, IR yorumlayıcısı mı); dışarıya
-  görünen tek şey meta API.
-- Teşhis metinlerinin kelimesi kelimesine hali.
+- The module layout inside crates, the details of the AST/IR data structures.
+- The lexer's Unicode policy (identifiers ASCII, strings UTF-8 — proposed).
+- ELF details (segment alignment, start address) — subject to W^X.
+- The meta-VM's internal design (tree-walking or an IR interpreter); the only thing
+  visible from outside is the meta API.
+- The exact wording of diagnostic texts.

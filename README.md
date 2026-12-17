@@ -1,12 +1,13 @@
 # Erkin
 
-Erkin, assembly seviyesinden başlayan evrensel bir programlama dilidir. Çekirdeği
-primitif ve optimizasyonsuzdur; `class`, `while`, türler ya da optimizasyon gibi
-her şey projeye isteğe bağlı eklenen **kontratlarla** gelir. Bir bootloader yalnız
-ihtiyacını taşır, bir sunucu hızını profilinden alır. LLVM, assembler, linker ya da
-libc kullanılmaz: makine kodu ve çalıştırılabilir dosya doğrudan üretilir.
+Erkin is a universal programming language that starts at the assembly level. Its core
+is primitive and does no optimisation; everything else — `class`, `while`, types or
+optimisation — comes through **contracts** that a project adds when it wants them. A
+bootloader carries only what it needs; a server gets its speed from its profile. No
+LLVM, assembler, linker or libc is used: machine code and the executable are produced
+directly.
 
-Araç zinciri tek bir ikilidir: **uncle** (UNiversal Computer Language Erkin).
+The toolchain is a single binary: **uncle** (UNiversal Computer Language Erkin).
 
 ```bash
 cargo build --release
@@ -16,36 +17,37 @@ cargo build --release
 ./target/release/uncle run examples/cat with args:"README.md"
 ```
 
-## Kurulum
+## Installation
 
-uncle ile yalnız temel döngü ve tür kontratları gelir (`while`, `for`, `types`). `match`, `enum`
-ve Erkin ile yazılmış kütüphane (`text`, `io`, `args`, `rand`, `time`) resmi paket deposu
-[erkin-contracts](https://github.com/mukanerkin/erkin-contracts)'tadır; uncle onları
-`~/.erkin` (ya da `$ERKIN_HOME`) altında arar:
+Only the basic loop and type contracts ship with uncle (`while`, `for`, `types`). `match`, `enum`
+and the library written in Erkin (`text`, `io`, `args`, `rand`, `time`) live in the official
+package repository [erkin-contracts](https://github.com/mukanerkin/erkin-contracts); uncle looks
+for them under `~/.erkin` (or `$ERKIN_HOME`):
 
 ```bash
 git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
-Bu depoyu geliştirirken paketler `packages/erkin-contracts` submodule'üdür; testlerden önce:
+While developing this repository, the packages are the `packages/erkin-contracts` submodule;
+before running the tests:
 
 ```bash
 git submodule update --init
 ```
 
-## Kullanım
+## Usage
 
-Komutlar isimli yazılır: `to:<dizin>`, `as:<ad>`, `with anahtar:değer and anahtar:değer`
-(ör. `uncle compile . to:out as:ornek with layer:sys`). `args:"…"` programın argümanlarıdır ve
-yalnız `run`'da verilir.
+Commands are written with named parts: `to:<dir>`, `as:<name>`, `with key:value and key:value`
+(e.g. `uncle compile . to:out as:example with layer:sys`). `args:"…"` are the program's
+arguments and are given only to `run`.
 
-Tasarım: [docs/superpowers/specs/uncle-design/](docs/superpowers/specs/uncle-design/README.md)
+Design: [docs/superpowers/specs/uncle-design/](docs/superpowers/specs/uncle-design/README.md)
 
-## Lisans
+## License
 
-Erkin ve uncle, [Apache License 2.0](LICENSE) ile lisanslanmıştır. Dağıtımlarda
-[NOTICE](NOTICE) dosyası korunmalıdır. uncle ile derlediğiniz programlar sizindir;
-bu lisansa tabi değildir (ayrıntı NOTICE'ta).
+Erkin and uncle are licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE)
+file must be preserved in distributions. Programs you compile with uncle are yours; they are
+not subject to this license (details in NOTICE).
 
-Erkin, Mukan Erkin Törük'ün vizyonu ve girişimiyle başlatılmıştır. Katkı için:
+Erkin was started through the vision and initiative of Mukan Erkin Törük. To contribute:
 [CONTRIBUTING.md](CONTRIBUTING.md).
