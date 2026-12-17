@@ -1,19 +1,19 @@
-//! Basamak 1: kitap projelerinin örnek koşucusu.
+//! Stage 1: the example runner of the book projects.
 //!
-//! `tests/books/<proje>/` bir uncle projesidir; `examples/` altındaki her örnek iki hedefte
-//! (`x86_64-linux-elf` ve `vm`) `uncle run . with target:<hedef> [and args:…]` ile, proje kökü
-//! çalışma dizini olarak koşar. Örnek düzeni (00-ortak):
+//! `tests/books/<project>/` is an uncle project; every example under `examples/` runs on two targets
+//! (`x86_64-linux-elf` and `vm`) with `uncle run . with target:<target> [and args:…]`, with the project root
+//! as the working directory. Example layout (00-shared):
 //!
-//! - `<ad>.out` (zorunlu): beklenen stdout, bayt bayt.
-//! - `<ad>.args` (isteğe bağlı): `args:` değeri; sondaki satır sonları atılır. Göreli dosya
-//!   yolları proje köküne göredir.
-//! - `<ad>.in` (isteğe bağlı): stdin.
-//! - `<ad>.code` (isteğe bağlı): beklenen çıkış kodu; yoksa 0.
-//! - `SOURCE.md` (zorunlu): her `<ad>.out`'un kaynağını adıyla anar.
+//! - `<name>.out` (required): the expected stdout, byte for byte.
+//! - `<name>.args` (optional): the `args:` value; trailing newlines are dropped. Relative file
+//!   paths are relative to the project root.
+//! - `<name>.in` (optional): stdin.
+//! - `<name>.code` (optional): the expected exit code; 0 if absent.
+//! - `SOURCE.md` (required): names the source of every `<name>.out`.
 //!
-//! Sessiz değil: `.out`'suz örnek, tanınmayan dosya, `examples/`'i ya da `SOURCE.md`'si olmayan
-//! proje, `SOURCE.md`'nin anmadığı örnek ve iki hedeften birindeki fark test hatasıdır; rapor
-//! projeyi, örneği ve hedefi adlandırır. Her koşu projenin geçici bir kopyasında yapılır.
+//! Not silent: an example without `.out`, an unrecognised file, a project without `examples/` or `SOURCE.md`,
+//! an example that `SOURCE.md` does not mention and a difference on one of the two targets are test errors; the report
+//! names the project, the example and the target. Every run is made on a temporary copy of the project.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -27,7 +27,7 @@ fn root() -> PathBuf {
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
+    // The counter keeps the directories of two tests that pick the same label apart.
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("uncle-books-{}-{}-{}", std::process::id(), n, tag));
@@ -36,8 +36,8 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
-/// Dizini (`cache/` ve `target/` hariç) geçici bir yere `<geçici>/<ad>` olarak kopyalar.
-fn kopyala(from: &Path) -> PathBuf {
+/// Copies the directory (except `cache/` and `target/`) to a temporary place as `<temp>/<name>`.
+fn copy_dir(from: &Path) -> PathBuf {
     fn rec(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for e in std::fs::read_dir(from).unwrap() {
@@ -50,91 +50,91 @@ fn kopyala(from: &Path) -> PathBuf {
             if f.is_dir() { rec(&f, &t) } else { std::fs::copy(&f, &t).map(|_| ()).unwrap() }
         }
     }
-    let ad = from.file_name().unwrap().to_str().unwrap().to_string();
-    let to = temp_dir(&ad).join(&ad);
+    let name = from.file_name().unwrap().to_str().unwrap().to_string();
+    let to = temp_dir(&name).join(&name);
     rec(from, &to);
     to
 }
 
-const HEDEFLER: [&str; 2] = ["x86_64-linux-elf", "vm"];
+const TARGETS: [&str; 2] = ["x86_64-linux-elf", "vm"];
 
-/// Bir örneğin dosyaları.
+/// The files of one example.
 #[derive(Default)]
-struct Ornek {
+struct Example {
     args: Option<String>,
-    girdi: Option<Vec<u8>>,
-    cikti: Option<Vec<u8>>,
-    kod: Option<String>,
+    input: Option<Vec<u8>>,
+    output: Option<Vec<u8>>,
+    code: Option<String>,
 }
 
-/// Bir projenin `examples/` dizinini okur; düzen hatası açıklamasıyla döner.
-fn ornekleri_oku(proje: &Path, ad: &str) -> Result<BTreeMap<String, Ornek>, String> {
-    let dir = proje.join("examples");
-    if !proje.join("src/config.erkin").is_file() {
-        return Err(format!("{ad}: uncle projesi değil (`src/config.erkin` yok)"));
+/// Reads the `examples/` directory of a project; returns the layout error with its explanation.
+fn read_examples(project: &Path, name: &str) -> Result<BTreeMap<String, Example>, String> {
+    let dir = project.join("examples");
+    if !project.join("src/config.erkin").is_file() {
+        return Err(format!("{name}: not an uncle project (`src/config.erkin` is missing)"));
     }
     if !dir.is_dir() {
-        return Err(format!("{ad}: `examples/` dizini yok"));
+        return Err(format!("{name}: `examples/` directory is missing"));
     }
-    let mut ornekler: BTreeMap<String, Ornek> = BTreeMap::new();
-    let mut kaynak = None;
-    let mut girdiler: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
-    girdiler.sort();
-    for yol in girdiler {
-        let dosya = yol.file_name().unwrap().to_string_lossy().into_owned();
-        if yol.is_dir() {
-            return Err(format!("{ad}: `examples/` altında tanınmayan dizin: `{dosya}`"));
+    let mut examples: BTreeMap<String, Example> = BTreeMap::new();
+    let mut source = None;
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for path in entries {
+        let file_name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            return Err(format!("{name}: unrecognised directory under `examples/`: `{file_name}`"));
         }
-        if dosya == "SOURCE.md" {
-            kaynak = Some(std::fs::read_to_string(&yol).unwrap());
+        if file_name == "SOURCE.md" {
+            source = Some(std::fs::read_to_string(&path).unwrap());
             continue;
         }
-        let Some((kok, uzanti)) = dosya.rsplit_once('.').filter(|(k, _)| !k.is_empty()) else {
-            return Err(format!("{ad}: `examples/` altında tanınmayan dosya: `{dosya}`"));
+        let Some((stem, extension)) = file_name.rsplit_once('.').filter(|(k, _)| !k.is_empty()) else {
+            return Err(format!("{name}: unrecognised file under `examples/`: `{file_name}`"));
         };
-        let o = ornekler.entry(kok.to_string()).or_default();
-        let baytlar = std::fs::read(&yol).unwrap();
-        let metin = || String::from_utf8(baytlar.clone()).map_err(|_| format!("{ad}: `{dosya}` UTF-8 değil"));
-        match uzanti {
+        let o = examples.entry(stem.to_string()).or_default();
+        let bytes = std::fs::read(&path).unwrap();
+        let text = || String::from_utf8(bytes.clone()).map_err(|_| format!("{name}: `{file_name}` is not UTF-8"));
+        match extension {
             "args" => {
-                let a = metin()?.trim_end_matches(['\n', '\r']).to_string();
+                let a = text()?.trim_end_matches(['\n', '\r']).to_string();
                 if a.is_empty() {
-                    return Err(format!("{ad}: `{dosya}` boş"));
+                    return Err(format!("{name}: `{file_name}` is empty"));
                 }
                 o.args = Some(a);
             }
-            "in" => o.girdi = Some(baytlar),
-            "out" => o.cikti = Some(baytlar),
-            "code" => o.kod = Some(metin()?.trim().to_string()),
-            _ => return Err(format!("{ad}: `examples/` altında tanınmayan dosya: `{dosya}` (uzantılar: .args .in .out .code)")),
+            "in" => o.input = Some(bytes),
+            "out" => o.output = Some(bytes),
+            "code" => o.code = Some(text()?.trim().to_string()),
+            _ => return Err(format!("{name}: unrecognised file under `examples/`: `{file_name}` (extensions: .args .in .out .code)")),
         }
     }
-    let Some(kaynak) = kaynak else {
-        return Err(format!("{ad}: `examples/SOURCE.md` yok (her `.out`'un kaynağı yazılır)"));
+    let Some(source) = source else {
+        return Err(format!("{name}: `examples/SOURCE.md` is missing (the source of every `.out` is written there)"));
     };
-    if ornekler.is_empty() {
-        return Err(format!("{ad}: `examples/` altında hiç örnek yok"));
+    if examples.is_empty() {
+        return Err(format!("{name}: no example under `examples/`"));
     }
-    for (kok, o) in &ornekler {
-        if o.cikti.is_none() {
-            return Err(format!("{ad}/{kok}: `{kok}.out` yok (beklenen stdout zorunlu)"));
+    for (stem, o) in &examples {
+        if o.output.is_none() {
+            return Err(format!("{name}/{stem}: `{stem}.out` is missing (the expected stdout is required)"));
         }
-        if !kaynak.contains(&format!("{kok}.out")) {
-            return Err(format!("{ad}/{kok}: `SOURCE.md` `{kok}.out`'un kaynağını anmıyor"));
+        if !source.contains(&format!("{stem}.out")) {
+            return Err(format!("{name}/{stem}: `SOURCE.md` does not mention the source of `{stem}.out`"));
         }
     }
-    Ok(ornekler)
+    Ok(examples)
 }
 
-/// Örneği bir hedefte koşturur; beklenenden farkı açıklamasıyla döner.
-fn kos(proje: &Path, ad: &str, kok: &str, o: &Ornek, hedef: &str) -> Option<String> {
-    let kim = format!("{ad}/{kok} ({hedef})");
-    let beklenen_kod: i32 = match o.kod.as_deref().map(str::parse).unwrap_or(Ok(0)) {
+/// Runs the example on one target; returns the difference from the expectation with its explanation.
+fn run_example(project: &Path, name: &str, stem: &str, o: &Example, target: &str) -> Option<String> {
+    let who = format!("{name}/{stem} ({target})");
+    let expected_code: i32 = match o.code.as_deref().map(str::parse).unwrap_or(Ok(0)) {
         Ok(k) => k,
-        Err(_) => return Some(format!("{kim}: `.code` sayı değil: `{}`", o.kod.as_deref().unwrap_or(""))),
+        Err(_) => return Some(format!("{who}: `.code` is not a number: `{}`", o.code.as_deref().unwrap_or(""))),
     };
-    let p = kopyala(proje);
-    let mut args = vec!["run".to_string(), ".".to_string(), "with".to_string(), format!("target:{hedef}")];
+    let p = copy_dir(project);
+    let mut args = vec!["run".to_string(), ".".to_string(), "with".to_string(), format!("target:{target}")];
     if let Some(a) = &o.args {
         args.push("and".to_string());
         args.push(format!("args:{a}"));
@@ -150,139 +150,139 @@ fn kos(proje: &Path, ad: &str, kok: &str, o: &Ornek, hedef: &str) -> Option<Stri
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // Girdi ayrı iş parçacığında yazılır: program okumadan yazarsa boru tıkanmasın.
+    // The input is written on a separate thread so that the pipe does not clog if the program writes without reading.
     let mut stdin = child.stdin.take().unwrap();
-    let girdi = o.girdi.clone().unwrap_or_default();
-    let yazici = std::thread::spawn(move || {
-        // Program girdinin hepsini okumadan çıkabilir; kırık boru hata sayılmaz.
-        let _ = stdin.write_all(&girdi);
+    let input = o.input.clone().unwrap_or_default();
+    let writer = std::thread::spawn(move || {
+        // The program may exit without reading all of the input; a broken pipe is not an error.
+        let _ = stdin.write_all(&input);
     });
-    let cikis = child.wait_with_output().unwrap();
-    yazici.join().unwrap();
-    let kod = cikis.status.code();
-    let beklenen = o.cikti.as_ref().unwrap();
-    if kod == Some(beklenen_kod) && &cikis.stdout == beklenen {
+    let result = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    let code = result.status.code();
+    let expected = o.output.as_ref().unwrap();
+    if code == Some(expected_code) && &result.stdout == expected {
         return None;
     }
     Some(format!(
-        "{kim}: beklenen çıkış {beklenen_kod}, gelen {kod:?}\n  beklenen stdout: {:?}\n  gelen stdout:    {:?}\n  stderr: {}",
-        String::from_utf8_lossy(beklenen),
-        String::from_utf8_lossy(&cikis.stdout),
-        String::from_utf8_lossy(&cikis.stderr)
+        "{who}: expected exit {expected_code}, got {code:?}\n  expected stdout: {:?}\n  actual stdout:   {:?}\n  stderr: {}",
+        String::from_utf8_lossy(expected),
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
     ))
 }
 
-/// `kok` altındaki her projenin her örneğini iki hedefte koşturur. Koşulan (örnek, hedef)
-/// sayısı ve bütün hatalar döner.
-fn kitap_kos(kok: &Path, yalniz: Option<&str>) -> (usize, Vec<String>) {
-    let mut projeler: Vec<PathBuf> = std::fs::read_dir(kok).unwrap().map(|e| e.unwrap().path()).collect();
-    projeler.sort();
-    let mut hatalar = Vec::new();
-    let mut sayi = 0;
-    for proje in projeler {
-        let ad = proje.file_name().unwrap().to_string_lossy().into_owned();
-        if yalniz.is_some_and(|y| y != ad) {
+/// Runs every example of every project under `stem` on two targets. The number of (example, target)
+/// runs and all errors are returned.
+fn run_books(stem: &Path, only: Option<&str>) -> (usize, Vec<String>) {
+    let mut projects: Vec<PathBuf> = std::fs::read_dir(stem).unwrap().map(|e| e.unwrap().path()).collect();
+    projects.sort();
+    let mut errors = Vec::new();
+    let mut count = 0;
+    for project in projects {
+        let name = project.file_name().unwrap().to_string_lossy().into_owned();
+        if only.is_some_and(|y| y != name) {
             continue;
         }
-        if !proje.is_dir() {
-            hatalar.push(format!("{ad}: `tests/books/` altında yalnız proje dizinleri olur"));
+        if !project.is_dir() {
+            errors.push(format!("{name}: only project directories may be under `tests/books/`"));
             continue;
         }
-        let ornekler = match ornekleri_oku(&proje, &ad) {
+        let examples = match read_examples(&project, &name) {
             Ok(o) => o,
             Err(e) => {
-                hatalar.push(e);
+                errors.push(e);
                 continue;
             }
         };
-        for (ornek, o) in &ornekler {
-            for hedef in HEDEFLER {
-                sayi += 1;
-                if let Some(h) = kos(&proje, &ad, ornek, o, hedef) {
-                    hatalar.push(h);
+        for (example, o) in &examples {
+            for target in TARGETS {
+                count += 1;
+                if let Some(h) = run_example(&project, &name, example, o, target) {
+                    errors.push(h);
                 }
             }
         }
     }
-    (sayi, hatalar)
+    (count, errors)
 }
 
-/// Bütün kitap örnekleri iki hedefte geçer.
+/// All book examples pass on two targets.
 #[test]
-fn kitap_ornekleri_iki_hedefte() {
-    let (sayi, hatalar) = kitap_kos(&root().join("tests/books"), None);
-    eprintln!("tests/books: {sayi} (örnek, hedef) koşuldu");
-    assert!(hatalar.is_empty(), "{} hata ({sayi} koşu):\n{}", hatalar.len(), hatalar.join("\n"));
-    assert!(sayi >= 4, "en az örnek port koşmalı: {sayi}");
+fn book_examples_on_two_targets() {
+    let (count, errors) = run_books(&root().join("tests/books"), None);
+    eprintln!("tests/books: {count} (example, target) runs done");
+    assert!(errors.is_empty(), "{} errors ({count} runs):\n{}", errors.len(), errors.join("\n"));
+    assert!(count >= 4, "at least the sample port must run: {count}");
 }
 
-/// Koşucunun kanıtı: kitaptan bağımsız örnek port, iki örnek × iki hedef.
+/// Proof of the runner: a sample port independent of any book, two examples × two targets.
 #[test]
-fn kitap_kosucusu_ornek() {
-    let (sayi, hatalar) = kitap_kos(&root().join("tests/books"), Some("sample_hello"));
-    assert!(hatalar.is_empty(), "{}", hatalar.join("\n"));
-    assert_eq!(sayi, 4, "sample_hello: iki örnek iki hedefte koşmalı");
+fn book_runner_sample() {
+    let (count, errors) = run_books(&root().join("tests/books"), Some("sample_hello"));
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    assert_eq!(count, 4, "sample_hello: two examples must run on two targets");
 }
 
-// ---- Düzen hataları: geçici bir kitap dizininde ----
+// ---- Layout errors: in a temporary book directory ----
 
-/// Örnek portun kopyasını tek projeli geçici bir kitap dizinine koyar: (kitap dizini, proje).
-fn gecici_kitap() -> (PathBuf, PathBuf) {
-    let p = kopyala(&root().join("tests/books/sample_hello"));
+/// Puts a copy of the sample port into a temporary book directory with a single project: (book directory, project).
+fn temp_book() -> (PathBuf, PathBuf) {
+    let p = copy_dir(&root().join("tests/books/sample_hello"));
     (p.parent().unwrap().to_path_buf(), p)
 }
 
-fn tek_hata(kitap: &Path, parca: &str) {
-    let (_, hatalar) = kitap_kos(kitap, None);
-    assert_eq!(hatalar.len(), 1, "tek hata bekleniyordu: {hatalar:?}");
-    assert!(hatalar[0].contains(parca), "`{parca}` bekleniyordu: {}", hatalar[0]);
+fn single_error(book: &Path, part: &str) {
+    let (_, errors) = run_books(book, None);
+    assert_eq!(errors.len(), 1, "a single error was expected: {errors:?}");
+    assert!(errors[0].contains(part), "`{part}` was expected: {}", errors[0]);
 }
 
 #[test]
-fn kitap_kosucusu_eksik_cikti() {
-    let (kitap, p) = gecici_kitap();
-    std::fs::write(p.join("examples/yeni.in"), "x\n").unwrap();
-    tek_hata(&kitap, "sample_hello/yeni: `yeni.out` yok");
+fn book_runner_missing_output() {
+    let (book, p) = temp_book();
+    std::fs::write(p.join("examples/new_example.in"), "x\n").unwrap();
+    single_error(&book, "sample_hello/new_example: `new_example.out` is missing");
 }
 
 #[test]
-fn kitap_kosucusu_taninmayan_uzanti() {
-    let (kitap, p) = gecici_kitap();
+fn book_runner_unknown_extension() {
+    let (book, p) = temp_book();
     std::fs::write(p.join("examples/hello.txt"), "x\n").unwrap();
-    tek_hata(&kitap, "tanınmayan dosya: `hello.txt`");
+    single_error(&book, "unrecognised file under `examples/`: `hello.txt`");
 }
 
 #[test]
-fn kitap_kosucusu_ornekler_yok() {
-    let (kitap, p) = gecici_kitap();
+fn book_runner_no_examples() {
+    let (book, p) = temp_book();
     std::fs::remove_dir_all(p.join("examples")).unwrap();
-    tek_hata(&kitap, "sample_hello: `examples/` dizini yok");
+    single_error(&book, "sample_hello: `examples/` directory is missing");
 }
 
 #[test]
-fn kitap_kosucusu_kaynak_anmiyor() {
-    let (kitap, p) = gecici_kitap();
+fn book_runner_source_not_mentioned() {
+    let (book, p) = temp_book();
     let k = std::fs::read_to_string(p.join("examples/SOURCE.md")).unwrap();
     std::fs::write(p.join("examples/SOURCE.md"), k.replace("with_stdin.out", "")).unwrap();
-    tek_hata(&kitap, "`SOURCE.md` `with_stdin.out`'un kaynağını anmıyor");
+    single_error(&book, "`SOURCE.md` does not mention the source of `with_stdin.out`");
 }
 
 #[test]
-fn kitap_kosucusu_yanlis_cikti_hedefi_adlandirir() {
-    let (kitap, p) = gecici_kitap();
-    std::fs::write(p.join("examples/with_stdin.out"), "yanlış\n").unwrap();
-    let (sayi, hatalar) = kitap_kos(&kitap, None);
-    assert_eq!(sayi, 4);
-    assert_eq!(hatalar.len(), 2, "iki hedefte de fark: {hatalar:?}");
-    assert!(hatalar[0].starts_with("sample_hello/with_stdin (x86_64-linux-elf)"), "{}", hatalar[0]);
-    assert!(hatalar[1].starts_with("sample_hello/with_stdin (vm)"), "{}", hatalar[1]);
+fn book_runner_wrong_output_names_target() {
+    let (book, p) = temp_book();
+    std::fs::write(p.join("examples/with_stdin.out"), "wrong\n").unwrap();
+    let (count, errors) = run_books(&book, None);
+    assert_eq!(count, 4);
+    assert_eq!(errors.len(), 2, "a difference on both targets: {errors:?}");
+    assert!(errors[0].starts_with("sample_hello/with_stdin (x86_64-linux-elf)"), "{}", errors[0]);
+    assert!(errors[1].starts_with("sample_hello/with_stdin (vm)"), "{}", errors[1]);
 }
 
 #[test]
-fn kitap_kosucusu_tek_hedef_farki() {
-    // Statik tamponun adresi iki hedefte farklıdır (makine 0x401000, vm 1<<32; bkz. b0.rs):
-    // makine kodu 1, VM 0 döner. Beklenen 1 iken yalnız VM'yi adlandıran hatalar çıkmalı.
-    let (kitap, p) = gecici_kitap();
+fn book_runner_single_target_difference() {
+    // The address of a static buffer differs on the two targets (machine 0x401000, vm 1<<32; see b0.rs):
+    // machine code returns 1, the VM 0. With 1 expected, only errors naming the VM must come out.
+    let (book, p) = temp_book();
     std::fs::write(p.join("src/sample_hello.erkin"), "@metal\nstatic t[8]\nfn main() {\n    return (t >> 12) & 255\n}\n").unwrap();
     for f in ["hello", "with_stdin"] {
         for u in ["args", "in"] {
@@ -291,29 +291,29 @@ fn kitap_kosucusu_tek_hedef_farki() {
         std::fs::write(p.join(format!("examples/{f}.out")), "").unwrap();
         std::fs::write(p.join(format!("examples/{f}.code")), "1\n").unwrap();
     }
-    let (sayi, hatalar) = kitap_kos(&kitap, None);
-    assert_eq!(sayi, 4);
-    assert_eq!(hatalar.len(), 2, "yalnız vm farklı olmalı: {hatalar:?}");
-    for h in &hatalar {
-        assert!(h.contains("(vm): beklenen çıkış 1, gelen Some(0)"), "{h}");
+    let (count, errors) = run_books(&book, None);
+    assert_eq!(count, 4);
+    assert_eq!(errors.len(), 2, "only the vm must differ: {errors:?}");
+    for h in &errors {
+        assert!(h.contains("(vm): expected exit 1, got Some(0)"), "{h}");
     }
 }
 
-/// `tests/` dizini olan her kitap projesinin `uncle test`'i iki hedefte geçer (uncle test her testi
-/// zaten iki hedefte koşturur). Bu testler başka hiçbir yerde koşmadığı için sessiz kalmasınlar.
+/// The `uncle test` of every book project that has a `tests/` directory passes on two targets (uncle test runs every test
+/// on two targets anyway). Since these tests run nowhere else they must not stay silent.
 #[test]
-fn kitap_projelerinin_uncle_testleri() {
-    let kitap = root().join("tests/books");
-    let mut adlar: Vec<PathBuf> = std::fs::read_dir(&kitap)
+fn book_projects_uncle_tests() {
+    let book = root().join("tests/books");
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&book)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.join("tests").is_dir())
         .collect();
-    adlar.sort();
-    assert!(adlar.len() >= 2, "en az c_range ve zig_chip8'in testleri bekleniyordu: {adlar:?}");
-    let mut hatalar = Vec::new();
-    for proje in &adlar {
-        let p = kopyala(proje);
+    names.sort();
+    assert!(names.len() >= 2, "at least the tests of c_range and zig_chip8 were expected: {names:?}");
+    let mut errors = Vec::new();
+    for project in &names {
+        let p = copy_dir(project);
         let out = Command::new(env!("CARGO_BIN_EXE_uncle"))
             .current_dir(p.parent().unwrap())
             .env("UNCLE_CONTRACTS_DIR", root().join("contracts"))
@@ -324,14 +324,14 @@ fn kitap_projelerinin_uncle_testleri() {
             .output()
             .unwrap();
         if !out.status.success() {
-            hatalar.push(format!(
-                "{}: uncle test başarısız ({:?})\n{}{}",
-                proje.file_name().unwrap().to_string_lossy(),
+            errors.push(format!(
+                "{}: uncle test failed ({:?})\n{}{}",
+                project.file_name().unwrap().to_string_lossy(),
                 out.status.code(),
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
     }
-    assert!(hatalar.is_empty(), "kitap projelerinin uncle testleri:\n{}", hatalar.join("\n"));
+    assert!(errors.is_empty(), "book projelerinin uncle testleri:\n{}", errors.join("\n"));
 }

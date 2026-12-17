@@ -1,16 +1,16 @@
-//! M3 uçtan uca sınamaları: `while`/`for` kontratları, genişletme, `uses`,
-//! kötü kontratlar ve bayt özdeşliği. Ortam değişkenleri yalnız alt sürece verilir.
+//! M3 end-to-end tests: the `while`/`for` contracts, expansion, `uses`,
+//! bad contracts and byte identity. Environment variables are given only to the child process.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Depo kökü (`crates/uncle` iki seviye yukarıda).
+/// Root of the repository (`crates/uncle` is two levels up).
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    // Sayaç, aynı etiketi seçen iki testin dizinlerini ayırır.
+    // The counter keeps the directories of two tests that pick the same label apart.
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("uncle-m3-{}-{}-{}", std::process::id(), n, tag));
@@ -20,24 +20,24 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn contracts_dir() -> PathBuf {
-    std::fs::canonicalize(root().join("contracts")).expect("depo kökünde contracts/ olmalı")
+    std::fs::canonicalize(root().join("contracts")).expect("contracts/ must exist at the repo root")
 }
 
-/// Kurulum dizini depodaki `contracts/`; kullanıcı dizini boş bir geçici dizin.
+/// The install directory is the repo's `contracts/`; the user directory is an empty temporary directory.
 fn uncle(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_uncle"));
     c.env("UNCLE_CONTRACTS_DIR", contracts_dir()).env("ERKIN_HOME", home);
     c
 }
 
-fn proje(ad: &str) -> PathBuf {
-    root().join("tests/m3").join(ad)
+fn project_dir(name: &str) -> PathBuf {
+    root().join("tests/m3").join(name)
 }
 
-fn run(ad: &str) -> Output {
+fn run(name: &str) -> Output {
     let home = temp_dir("home");
-    // Kopya üzerinde koşulur: `cache/` paralel testlerde paylaşılmaz.
-    uncle(&home).arg("run").arg(kopyala(ad)).output().unwrap()
+    // Runs on a copy: `cache/` is not shared between parallel tests.
+    uncle(&home).arg("run").arg(copy_project(name)).output().unwrap()
 }
 
 fn check(dir: &Path) -> Output {
@@ -49,8 +49,8 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// Proje dizinini (cache/target hariç) geçici bir dizine kopyalar.
-fn kopyala(ad: &str) -> PathBuf {
+/// Copies the project directory (except cache/target) to a temporary directory.
+fn copy_project(name: &str) -> PathBuf {
     fn rec(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for e in std::fs::read_dir(from).unwrap() {
@@ -63,75 +63,75 @@ fn kopyala(ad: &str) -> PathBuf {
             if f.is_dir() { rec(&f, &t) } else { std::fs::copy(&f, &t).map(|_| ()).unwrap() }
         }
     }
-    let to = temp_dir(ad).join(ad);
-    rec(&proje(ad), &to);
+    let to = temp_dir(name).join(name);
+    rec(&project_dir(name), &to);
     to
 }
 
 #[test]
-fn dongu_testleri_gecer() {
+fn loop_tests_pass() {
     let home = temp_dir("home");
-    let o = uncle(&home).arg("test").arg(kopyala("loop")).output().unwrap();
-    assert!(o.status.success(), "dongu testleri geçmeli: {}", out(&o));
-    assert!(out(&o).contains("3/3 passed"), "3/3 geçmeli: {}", out(&o));
+    let o = uncle(&home).arg("test").arg(copy_project("loop")).output().unwrap();
+    assert!(o.status.success(), "the loop tests must pass: {}", out(&o));
+    assert!(out(&o).contains("3/3 passed"), "3/3 must pass: {}", out(&o));
 }
 
 #[test]
-fn dongu_run_fib_elli_bes() {
+fn loop_run_fib_fifty_five() {
     let o = run("loop");
-    assert_eq!(o.status.code(), Some(55), "while ile fib(10) = 55 olmalı: {}", out(&o));
+    assert_eq!(o.status.code(), Some(55), "fib(10) with while must be 55: {}", out(&o));
 }
 
 #[test]
-fn iki_for_doksan() {
+fn two_for_ninety() {
     let o = run("two_for");
-    assert_eq!(o.status.code(), Some(90), "iki ayrı `for i` döngüsü 90 vermeli: {}", out(&o));
+    assert_eq!(o.status.code(), Some(90), "two separate `for i` loops must give 90: {}", out(&o));
 }
 
 #[test]
-fn liste_yok_e0006_ipucuyla_reddedilir() {
+fn empty_list_is_rejected_e0006_with_hint() {
     let o = run("no_list");
-    assert_eq!(o.status.code(), Some(2), "teşhis çıkış kodu 2 olmalı: {}", out(&o));
-    assert!(o.stdout.is_empty(), "stdout boş olmalı");
+    assert_eq!(o.status.code(), Some(2), "the diagnostic exit code must be 2: {}", out(&o));
+    assert!(o.stdout.is_empty(), "stdout must be empty");
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0006") && e.contains("contracts"), "E0006 ve `contracts` ipucu beklenir: {e}");
+    assert!(e.contains("E0006") && e.contains("contracts"), "E0006 and a `contracts` hint were expected: {e}");
 }
 
 #[test]
-fn genislet_sayac_bes_ve_zincir_iki_halka() {
+fn extend_counter_five_and_chain_two_links() {
     let o = run("extend");
-    assert_eq!(o.status.code(), Some(5), "5 tur sonunda sayac == 5 olmalı: {}", out(&o));
-    let c = check(&proje("extend"));
-    assert!(c.status.success(), "check geçmeli: {}", out(&c));
-    let beklenen = format!(
+    assert_eq!(o.status.code(), Some(5), "after 5 rounds counter == 5 must hold: {}", out(&o));
+    let c = check(&project_dir("extend"));
+    assert!(c.status.success(), "check must pass: {}", out(&c));
+    let expected = format!(
         "contract while → src/contracts/while.erkin ⟶ {}\n",
         contracts_dir().join("while.erkin").display()
     );
     let s = String::from_utf8_lossy(&c.stdout);
-    assert!(s.starts_with("ok: extend\n"), "ilk satır `ok`: {s}");
-    assert!(s.contains(&beklenen), "zincir iki halka olmalı: {s}");
+    assert!(s.starts_with("ok: extend\n"), "the first line must be `ok`: {s}");
+    assert!(s.contains(&expected), "the chain must have two links: {s}");
 }
 
 #[test]
-fn ustune_yaz_tek_halka_ve_sonuc_farki() {
+fn override_single_link_and_result_differs() {
     let o = run("override");
-    assert_eq!(o.status.code(), Some(7), "gölgeleyen while gövdeyi bir kez koşmalı: {}", out(&o));
-    let c = check(&proje("override"));
+    assert_eq!(o.status.code(), Some(7), "the shadowing while must run the body once: {}", out(&o));
+    let c = check(&project_dir("override"));
     let s = String::from_utf8_lossy(&c.stdout);
-    assert!(s.contains("contract while → src/contracts/while.erkin\n"), "zincir tek halka olmalı: {s}");
-    assert!(!s.contains('⟶'), "alttaki gölgelendiği için ok olmamalı: {s}");
+    assert!(s.contains("contract while → src/contracts/while.erkin\n"), "the chain must have a single link: {s}");
+    assert!(!s.contains('⟶'), "there must be no arrow because the one below is shadowed: {s}");
 }
 
 #[test]
-fn uses_ile_proje_kontrati_while_kullanir() {
+fn uses_lets_project_contract_use_while() {
     let o = run("with_uses");
-    assert_eq!(o.status.code(), Some(15), "repeat gövdeyi 3 kez açmalı: {}", out(&o));
+    assert_eq!(o.status.code(), Some(15), "repeat must open the body 3 times: {}", out(&o));
 }
 
 #[test]
-fn kullanici_while_uses_ile_gelse_de_kullanilamaz() {
-    // `while` yalnız `uses` ile geldi, config'te yok: kullanıcı kodunda E0006.
-    let dir = kopyala("with_uses");
+fn user_cannot_use_while_even_if_it_came_through_uses() {
+    // `while` came only through `uses`, it is not in config: E0006 in user code.
+    let dir = copy_project("with_uses");
     std::fs::write(
         dir.join("src/with_uses.erkin"),
         "@metal\nfn main() {\n    let n = 1\n    while n != 0 {\n        n = 0\n    }\n    return n\n}\n",
@@ -142,94 +142,94 @@ fn kullanici_while_uses_ile_gelse_de_kullanilamaz() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0006"), "{}", out(&o));
 }
 
-/// `kotu_kontrat` projesini, config'e `kontrat` konup girişi `kaynak` yaparak sınar.
-fn kotu(kontrat: &str, kaynak: &str) -> (Output, PathBuf) {
-    let dir = kopyala("bad_contract");
+/// Tests the `bad_contract` project by putting `contract` in config and making the entry `source`.
+fn bad(contract: &str, source: &str) -> (Output, PathBuf) {
+    let dir = copy_project("bad_contract");
     let cfg = std::fs::read_to_string(dir.join("src/config.erkin")).unwrap();
-    std::fs::write(dir.join("src/config.erkin"), cfg.replace("contracts = []", &format!("contracts = [{kontrat}]"))).unwrap();
-    std::fs::write(dir.join("src/bad_contract.erkin"), kaynak).unwrap();
+    std::fs::write(dir.join("src/config.erkin"), cfg.replace("contracts = []", &format!("contracts = [{contract}]"))).unwrap();
+    std::fs::write(dir.join("src/bad_contract.erkin"), source).unwrap();
     (check(&dir), dir)
 }
 
 #[test]
-fn kotu_kontrat_syscall_e0041_dosya_yoluyla() {
-    let (o, _) = kotu("bad_sys", "@metal\nfn main() {\n    return 0\n}\n");
+fn bad_contract_syscall_e0041_with_file_path() {
+    let (o, _) = bad("bad_sys", "@metal\nfn main() {\n    return 0\n}\n");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
-    assert!(o.stdout.is_empty(), "stdout boş olmalı");
+    assert!(o.stdout.is_empty(), "stdout must be empty");
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0041") && e.contains("bad_sys"), "E0041 ve kontrat adı: {e}");
-    assert!(e.contains("src/contracts/bad_sys.erkin"), "kontrat dosyasının yolu görünmeli: {e}");
+    assert!(e.contains("E0041") && e.contains("bad_sys"), "E0041 and the contract name: {e}");
+    assert!(e.contains("src/contracts/bad_sys.erkin"), "the path of the contract file must show: {e}");
 }
 
 #[test]
-fn kotu_kontrat_sonsuz_dongu_e0042() {
-    let (o, _) = kotu("bad_infinite", "@metal\nfn main() {\n    sonsuz 1 {\n        let z = 0\n    }\n    return 0\n}\n");
+fn bad_contract_infinite_loop_e0042() {
+    let (o, _) = bad("bad_infinite", "@metal\nfn main() {\n    forever 1 {\n        let z = 0\n    }\n    return 0\n}\n");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0042") && e.contains("bad_infinite"), "E0042 ve kontrat adı: {e}");
+    assert!(e.contains("E0042") && e.contains("bad_infinite"), "E0042 and the contract name: {e}");
 }
 
 #[test]
-fn kotu_kontrat_yanlis_tutamac_e0050() {
-    let (o, _) = kotu("bad_type", "@metal\nfn main() {\n    tur 1 {\n        let z = 0\n    }\n    return 0\n}\n");
+fn bad_contract_wrong_handle_e0050() {
+    let (o, _) = bad("bad_type", "@metal\nfn main() {\n    bogus 1 {\n        let z = 0\n    }\n    return 0\n}\n");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0050") && e.contains("bad_type"), "E0050 ve kontrat adı: {e}");
+    assert!(e.contains("E0050") && e.contains("bad_type"), "E0050 and the contract name: {e}");
 }
 
 #[test]
-fn bayt_ozdes_kullanilmayan_kontrat_ikiliye_girmez() {
-    let kaynak = "@metal\nfn fib(n) {\n    let a = 0\n    let b = 1\n    label top\n    if n == 0 {\n        return a\n    }\n    let t = a + b\n    a = b\n    b = t\n    n = n - 1\n    goto top\n}\nfn main() {\n    return fib(10)\n}\n";
-    let mut ikililer = Vec::new();
-    for liste in ["[]", "[while, for]"] {
+fn byte_identical_unused_contract_stays_out_of_binary() {
+    let source = "@metal\nfn fib(n) {\n    let a = 0\n    let b = 1\n    label top\n    if n == 0 {\n        return a\n    }\n    let t = a + b\n    a = b\n    b = t\n    n = n - 1\n    goto top\n}\nfn main() {\n    return fib(10)\n}\n";
+    let mut binaries = Vec::new();
+    for list in ["[]", "[while, for]"] {
         let dir = temp_dir("bayt").join("p");
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/config.erkin"), format!("layer = metal\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {liste}\n")).unwrap();
-        std::fs::write(dir.join("src/p.erkin"), kaynak).unwrap();
+        std::fs::write(dir.join("src/config.erkin"), format!("layer = metal\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {list}\n")).unwrap();
+        std::fs::write(dir.join("src/p.erkin"), source).unwrap();
         let home = temp_dir("home");
         let o = uncle(&home).arg("compile").arg(&dir).output().unwrap();
-        assert!(o.status.success(), "`{liste}` ile derlenmeli: {}", out(&o));
-        ikililer.push(std::fs::read(dir.join("target/p")).unwrap());
+        assert!(o.status.success(), "must compile with `{list}`: {}", out(&o));
+        binaries.push(std::fs::read(dir.join("target/p")).unwrap());
     }
-    assert_eq!(ikililer[0], ikililer[1], "kullanılmayan kontratlar ikiliyi değiştirmemeli");
+    assert_eq!(binaries[0], binaries[1], "unused contracts must not change the binary");
 }
 
 #[test]
-fn check_kurulum_kontratlarini_mutlak_yolla_listeler() {
-    let c = check(&proje("loop"));
+fn check_lists_installed_contracts_with_absolute_path() {
+    let c = check(&project_dir("loop"));
     assert!(c.status.success(), "{}", out(&c));
     let s = String::from_utf8_lossy(&c.stdout);
     let w = format!("contract while → {}\n", contracts_dir().join("while.erkin").display());
     let f = format!("contract for   → {}\n", contracts_dir().join("for.erkin").display());
-    assert!(s.contains(&w) && s.contains(&f), "iki kontrat da hizalı listelenmeli: {s}");
+    assert!(s.contains(&w) && s.contains(&f), "both contracts must be listed aligned: {s}");
 }
 
-/// Tek kontratlı geçici bir proje kurar ve `check` koşar.
-fn gecici_proje(kontrat: &str, kaynak: &str, katman: &str) -> Output {
-    let dir = temp_dir("gecici").join("p");
+/// Builds a temporary project with a single contract and runs `check`.
+fn temp_project(contract: &str, source: &str, layer: &str) -> Output {
+    let dir = temp_dir("temp").join("p");
     std::fs::create_dir_all(dir.join("src/contracts")).unwrap();
-    std::fs::write(dir.join("src/config.erkin"), format!("layer = {katman}\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [k]\n")).unwrap();
-    std::fs::write(dir.join("src/contracts/k.erkin"), kontrat).unwrap();
-    std::fs::write(dir.join("src/p.erkin"), kaynak).unwrap();
+    std::fs::write(dir.join("src/config.erkin"), format!("layer = {layer}\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [k]\n")).unwrap();
+    std::fs::write(dir.join("src/contracts/k.erkin"), contract).unwrap();
+    std::fs::write(dir.join("src/p.erkin"), source).unwrap();
     check(&dir)
 }
 
 #[test]
-fn acilan_kodda_hata_kontrat_notu_tasir() {
-    // Kontrat tanımsız bir ada başvuran kod üretir: hata kullanıcının `k` satırında çıkar.
-    let kontrat = "@metal\ncontract k {\n    keywords [k]\n    lower(form) {\n        let b = meta.block()\n        meta.block_push(b, meta.expr_stmt(meta.name(\"yok_ad\")))\n        return b\n    }\n}\n";
-    let o = gecici_proje(kontrat, "@metal\nfn main() {\n    k 1 {\n        let z = 0\n    }\n    return 0\n}\n", "metal");
+fn error_in_expanded_code_carries_contract_note() {
+    // The contract generates code that refers to an undefined name: the error comes out on the user's `k` line.
+    let contract = "@metal\ncontract k {\n    keywords [k]\n    lower(form) {\n        let b = meta.block()\n        meta.block_push(b, meta.expr_stmt(meta.name(\"missing_name\")))\n        return b\n    }\n}\n";
+    let o = temp_project(contract, "@metal\nfn main() {\n    k 1 {\n        let z = 0\n    }\n    return 0\n}\n", "metal");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0007") && e.contains("(`k` kontratının açtığı kodda)"), "açılan kod notu beklenir: {e}");
-    assert!(e.contains("p.erkin:3:"), "konum kullanıcının kelimesi olmalı: {e}");
+    assert!(e.contains("E0007") && e.contains("(in code opened by the `k` contract)"), "the expanded-code note was expected: {e}");
+    assert!(e.contains("p.erkin:3:"), "the position must be the user's word: {e}");
 }
 
 #[test]
-fn kontrat_katmani_config_katmanindan_yuksekse_reddedilir() {
-    let kontrat = "@sys\ncontract k {\n    keywords [k]\n    lower(form) {\n        return meta.block()\n    }\n}\n";
-    let o = gecici_proje(kontrat, "@metal\nfn main() {\n    return 0\n}\n", "metal");
+fn contract_layer_above_config_layer_is_rejected() {
+    let contract = "@sys\ncontract k {\n    keywords [k]\n    lower(form) {\n        return meta.block()\n    }\n}\n";
+    let o = temp_project(contract, "@metal\nfn main() {\n    return 0\n}\n", "metal");
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("E0011") && e.contains("src/contracts/k.erkin"), "E0011 kontrat dosyasının yoluyla: {e}");
+    assert!(e.contains("E0011") && e.contains("src/contracts/k.erkin"), "E0011 with the path of the contract file: {e}");
 }
