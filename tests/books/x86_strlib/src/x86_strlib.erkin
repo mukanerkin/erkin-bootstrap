@@ -1,78 +1,81 @@
-// Elle string kütüphanesi: Kitap 08 Kısım 6 mini-proje `strlib` (kod/kisim-6/strlib.asm) ve
-// Kitap 09 Kısım 6 `metin` (kod/kisim-6/metinisle.s, `memcpy`). Kütüphane (`lib/`) bilerek
-// kullanılmaz: dersin kendisi bu dört rutini bayt döngüleriyle kurmak.
+// A hand-written string library: Book 08 Part 6 mini-project `strlib` (code/part-6/strlib.asm) and
+// Book 09 Part 6 `metin` (code/part-6/metinisle.s, `memcpy`). The library (`lib/`) is deliberately not
+// used: the point of the lesson is to build these four routines with byte loops.
 //
-// Test sürücüsü başvurudaki gibidir: `strlen(kaynak)`, `strcpy(hedef, kaynak)`,
-// `memcmp(esit1, esit2, 3)`; çıkış kodu = strlen sonucu, stdout boş.
-// Argümanlar (başvuruda gömülü veri; port onları değiştirebilmek için argüman alır):
-// - `kaynak:<metin>` — kaynak dize (yoksa "Merhaba, dunya!"); hedef 32 bayt olduğu için en çok 31 bayt.
-// - `esit1:<metin>`, `esit2:<metin>` — memcmp'in iki dizesi (yoksa "abc", "abd"); en az 3 bayt.
-// - `goster` — kitapta gdb ile bakılan iki sonucu yazar: `hedef` (strcpy'nin kopyası) ve memcmp'in
-//   döndürdüğü işaretli fark (`r15`), satır satır.
-// - `metin` — ARM64 `metinisle`: strlen ile uzunluğu bulur, memcpy ile 64 baytlık tampona kopyalar,
-//   kopyayı yazar; çıkış 0. Kaynak (yoksa) "ARM64 metin isleme\n".
-// Tanınmayan ya da sınır dışı argüman stderr'e kullanım yazar, çıkış 1 (strlen'i 1 olan bir
-// kaynaktan stderr ile ayrılır). Hiçbir argüman sessizce yok sayılmaz.
+// The printed texts ("Merhaba, dunya!", "ARM64 metin isleme") are reference data from the (Turkish) book;
+// they are kept verbatim.
 //
-// Uyarlama: memcmp'in `sub al, bl` + `movsx rax, al` sözleşmesi aynen korunur: fark 8 bitte
-// hesaplanıp işaretle genişletilir ('A' − 0xC3 = +126, 32 bitte −130 olurdu). Sayı yazdırma ve
-// argüman okuma da kütüphanesiz, burada.
+// The test driver is as in the reference: `strlen(source)`, `strcpy(dest, source)`,
+// `memcmp(equal1, equal2, 3)`; the exit code = the strlen result, stdout is empty.
+// Arguments (in the reference the data is embedded; the port takes arguments so it can change them):
+// - `source:<text>` — the source string (default "Merhaba, dunya!"); at most 31 bytes because the destination is 32 bytes.
+// - `equal1:<text>`, `equal2:<text>` — memcmp's two strings (default "abc", "abd"); at least 3 bytes.
+// - `show` — prints the two results the book inspects with gdb: `dest` (strcpy's copy) and memcmp's
+//   returned signed difference (`r15`), line by line.
+// - `text` — ARM64 `textproc`: finds the length with strlen, copies into a 64-byte buffer with memcpy,
+//   writes the copy; exit 0. The source defaults to "ARM64 metin isleme\n".
+// An unrecognised or out-of-range argument writes the usage to stderr and exits 1 (distinguishable by stderr
+// from a source whose strlen is 1). No argument is silently ignored.
+//
+// Adaptation: memcmp's `sub al, bl` + `movsx rax, al` contract is kept exactly: the difference is
+// computed in 8 bits and sign-extended ('A' − 0xC3 = +126, it would be −130 in 32 bits). Number
+// printing and argument reading are also library-free, here.
 @sys
 
-static hedef: [u8; 32]
-static kopya: [u8; 64]
-static sayibuf: [u8; 24]
+static dest: [u8; 32]
+static copy: [u8; 64]
+static numbuf: [u8; 24]
 
 fn main() -> u64 {
-    let kaynak: *u8 = "Merhaba, dunya!"
-    let esit1: *u8 = "abc"
-    let esit2: *u8 = "abd"
-    let goster: u64 = 0
-    let metin: u64 = 0
-    let kaynak_verildi: u64 = 0
+    let source: *u8 = "Merhaba, dunya!"
+    let equal1: *u8 = "abc"
+    let equal2: *u8 = "abd"
+    let show: u64 = 0
+    let text: u64 = 0
+    let source_given: u64 = 0
     for i in 1..argc() {
         let a: *u8 = argv(i)
-        if strcmp_esit(a, "goster") {
-            goster = 1
-        } else if strcmp_esit(a, "metin") {
-            metin = 1
-        } else if onek(a, "kaynak:") {
-            kaynak = a + 7
-            kaynak_verildi = 1
-        } else if onek(a, "esit1:") {
-            esit1 = a + 6
-        } else if onek(a, "esit2:") {
-            esit2 = a + 6
+        if str_equal(a, "show") {
+            show = 1
+        } else if str_equal(a, "text") {
+            text = 1
+        } else if has_prefix(a, "source:") {
+            source = a + 7
+            source_given = 1
+        } else if has_prefix(a, "equal1:") {
+            equal1 = a + 7
+        } else if has_prefix(a, "equal2:") {
+            equal2 = a + 7
         } else {
-            return kullanim()
+            return usage()
         }
     }
-    if metin {
-        if goster {
-            return kullanim()
+    if text {
+        if show {
+            return usage()
         }
-        if kaynak_verildi == 0 {
-            kaynak = "ARM64 metin isleme\n"
+        if source_given == 0 {
+            source = "ARM64 metin isleme\n"
         }
-        return metinisle(kaynak)
+        return textproc(source)
     }
-    if strlen(kaynak) > 31 || strlen(esit1) < 3 || strlen(esit2) < 3 {
-        return kullanim()
+    if strlen(source) > 31 || strlen(equal1) < 3 || strlen(equal2) < 3 {
+        return usage()
     }
 
-    let uzunluk: u64 = strlen(kaynak)
-    strcpy(&hedef[0], kaynak)
-    let fark: i64 = memcmp(esit1, esit2, 3)
-    if goster {
-        yaz(&hedef[0], strlen(&hedef[0]))
-        yaz("\n", 1)
-        yaz_i64(fark)
-        yaz("\n", 1)
+    let length: u64 = strlen(source)
+    strcpy(&dest[0], source)
+    let diff: i64 = memcmp(equal1, equal2, 3)
+    if show {
+        emit(&dest[0], strlen(&dest[0]))
+        emit("\n", 1)
+        emit_i64(diff)
+        emit("\n", 1)
     }
-    return uzunluk
+    return length
 }
 
-// long strlen(char *s): sonlandırıcı 0'a kadar say (`cmp byte [rdi + rax], 0`).
+// long strlen(char *s): count up to the terminating 0 (`cmp byte [rdi + rax], 0`).
 fn strlen(s: *u8) -> u64 {
     let n: u64 = 0
     while s[n] != 0 {
@@ -81,7 +84,7 @@ fn strlen(s: *u8) -> u64 {
     return n
 }
 
-// void strcpy(char *dst, char *src): 0 dahil kopyala; kopyalanan bayt 0 ise dur.
+// void strcpy(char *dst, char *src): copy including the 0; stop when the copied byte is 0.
 fn strcpy(dst: *u8, src: *u8) -> u64 {
     let i: u64 = 0
     let c: u8 = src[0]
@@ -94,7 +97,7 @@ fn strcpy(dst: *u8, src: *u8) -> u64 {
     return 0
 }
 
-// long memcmp(void *a, void *b, size_t n): ilk farklı baytta `a[i] - b[i]`, 8 bitte; yoksa 0.
+// long memcmp(void *a, void *b, size_t n): `a[i] - b[i]` at the first differing byte, in 8 bits; otherwise 0.
 fn memcmp(a: *u8, b: *u8, n: u64) -> i64 {
     let i: u64 = 0
     while i < n {
@@ -107,62 +110,62 @@ fn memcmp(a: *u8, b: *u8, n: u64) -> i64 {
     return 0
 }
 
-// memcpy(hedef, kaynak, n): n == 0 ise hiçbir şey; yoksa bayt bayt, ikisini de ilerleterek.
+// memcpy(dest, source, n): nothing if n == 0; otherwise byte by byte, advancing both.
 fn memcpy(dst: *u8, src: *u8, n: u64) -> u64 {
     let d: *u8 = dst
     let s: *u8 = src
-    let kalan: u64 = n
-    while kalan != 0 {
+    let remaining: u64 = n
+    while remaining != 0 {
         d[0] = s[0]
         d = d + 1
         s = s + 1
-        kalan = kalan - 1
+        remaining = remaining - 1
     }
     return n
 }
 
-// ARM64 metinisle: uzunluk = strlen(kaynak); memcpy(kopya, kaynak, uzunluk); write(1, kopya, uzunluk).
-fn metinisle(kaynak: *u8) -> u64 {
-    let uzunluk: u64 = strlen(kaynak)
-    if uzunluk > 64 {
-        return kullanim()
+// ARM64 textproc: length = strlen(source); memcpy(copy, source, length); write(1, copy, length).
+fn textproc(source: *u8) -> u64 {
+    let length: u64 = strlen(source)
+    if length > 64 {
+        return usage()
     }
-    memcpy(&kopya[0], kaynak, uzunluk)
-    yaz(&kopya[0], uzunluk)
+    memcpy(&copy[0], source, length)
+    emit(&copy[0], length)
     return 0
 }
 
-fn yaz(s: *u8, n: u64) -> u64 {
+fn emit(s: *u8, n: u64) -> u64 {
     syscall(1, 1, s, n)
     return n
 }
 
-// İşaretli ondalık: tampona sondan başa.
-fn yaz_i64(v: i64) -> u64 {
+// Signed decimal: into the buffer from the end to the start.
+fn emit_i64(v: i64) -> u64 {
     let x: u64 = v as u64
-    let eksi: u64 = 0
+    let neg: u64 = 0
     if v < 0 {
-        eksi = 1
+        neg = 1
         x = 0 - x
     }
     let p: u64 = 24
     p = p - 1
-    sayibuf[p] = (48 + x % 10) as u8
+    numbuf[p] = (48 + x % 10) as u8
     x = x / 10
     while x != 0 {
         p = p - 1
-        sayibuf[p] = (48 + x % 10) as u8
+        numbuf[p] = (48 + x % 10) as u8
         x = x / 10
     }
-    if eksi {
+    if neg {
         p = p - 1
-        sayibuf[p] = 45
+        numbuf[p] = 45
     }
-    return yaz(&sayibuf[p], 24 - p)
+    return emit(&numbuf[p], 24 - p)
 }
 
-// İki NUL'lu dize aynıysa 1.
-fn strcmp_esit(a: *u8, b: *u8) -> u64 {
+// 1 if two NUL-terminated strings are equal.
+fn str_equal(a: *u8, b: *u8) -> u64 {
     let i: u64 = 0
     while a[i] == b[i] {
         if a[i] == 0 {
@@ -173,11 +176,11 @@ fn strcmp_esit(a: *u8, b: *u8) -> u64 {
     return 0
 }
 
-// `s` `on` ile başlıyorsa 1.
-fn onek(s: *u8, on: *u8) -> u64 {
+// 1 if `s` starts with `pre`.
+fn has_prefix(s: *u8, pre: *u8) -> u64 {
     let i: u64 = 0
-    while on[i] != 0 {
-        if s[i] != on[i] {
+    while pre[i] != 0 {
+        if s[i] != pre[i] {
             return 0
         }
         i = i + 1
@@ -185,8 +188,8 @@ fn onek(s: *u8, on: *u8) -> u64 {
     return 1
 }
 
-fn kullanim() -> u64 {
-    let m: *u8 = "kullanım: [goster | metin] [kaynak:<metin>] [esit1:<metin>] [esit2:<metin>]\n"
+fn usage() -> u64 {
+    let m: *u8 = "usage: [show | text] [source:<text>] [equal1:<text>] [equal2:<text>]\n"
     syscall(1, 2, m, strlen(m))
     return 1
 }

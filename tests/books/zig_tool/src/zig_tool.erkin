@@ -1,80 +1,83 @@
-// zig_tool — Zig kitabı Kısım 4 mini-projesi `satirisle.zig`'in Erkin sürümü.
-// stdin'i satır satır okur, her satırı sayıya çevirir; boş, negatif ve bozuk satırları atlayıp
-// raporlar, sonunda geçerli/atlanan/toplam ve tamsayı ortalamayı yazar.
+// zig_tool — the Erkin version of `satirisle.zig` (line-process), the Part 4 mini-project of the Zig book.
+// Reads stdin line by line and turns each line into a number; skips and reports empty, negative and
+// malformed lines, and at the end prints the valid/skipped/total counts and the integer average.
 //
-// Uyarlama: Zig'in hata kümesi (`error{ BosSatir, Negatif }` + `parseInt` hataları) sayı koduna
-// iner; `@errorName` yerine `hata_adi`. `std.fmt.parseInt(i64, s, 10)` burada yazıldı (`parse_i64`):
-// başta bir `+` ya da `-`, rakamlar arasında `_` serbest (başta/sonda değil), rakam dışı →
-// InvalidCharacter, i64 taşması → Overflow. `lib/text`'teki `dec_to_i64` `+` ve `_` kabul etmez
-// ve taşmayı geçersizden ayırmaz, bu yüzden kullanılmadı. Satırlar `lib/io` `line_next` ile okunur.
-// Doğrulanmayan sınır: 4095 bayttan uzun satırda Zig `StreamTooLong` ile durur; port satırın
-// ilk 4095 baytını işleyip devam eder.
+// The printed texts and the error names (`BosSatir`, `Negatif`) are reference output from the (Turkish) book; they are
+// kept verbatim.
+//
+// Adaptation: Zig's error set (`error{ BosSatir, Negatif }` + the `parseInt` errors) lowers to a number code;
+// `error_name` instead of `@errorName`. `std.fmt.parseInt(i64, s, 10)` is written here (`parse_i64`):
+// a leading `+` or `-`, `_` allowed between digits (not at the start/end), a non-digit →
+// InvalidCharacter, an i64 overflow → Overflow. `dec_to_i64` in `lib/text` does not accept `+` and `_`
+// and does not tell overflow from invalid, so it was not used. Lines are read with `lib/io`'s `line_next`.
+// An unverified limit: on a line longer than 4095 bytes Zig stops with `StreamTooLong`; the port processes
+// the first 4095 bytes of the line and goes on.
 @sys
 use io
 
-fn TAMAM() -> u64 {
+fn OK() -> u64 {
     return 0
 }
-fn BOS_SATIR() -> u64 {
+fn EMPTY_LINE() -> u64 {
     return 1
 }
-fn NEGATIF() -> u64 {
+fn NEGATIVE() -> u64 {
     return 2
 }
-fn GECERSIZ_KARAKTER() -> u64 {
+fn INVALID_CHARACTER() -> u64 {
     return 3
 }
-fn TASMA() -> u64 {
+fn OVERFLOW() -> u64 {
     return 4
 }
 
-fn hata_adi(h: u64) -> *u8 {
-    if h == BOS_SATIR() {
+fn error_name(h: u64) -> *u8 {
+    if h == EMPTY_LINE() {
         return "BosSatir"
     }
-    if h == NEGATIF() {
+    if h == NEGATIVE() {
         return "Negatif"
     }
-    if h == GECERSIZ_KARAKTER() {
+    if h == INVALID_CHARACTER() {
         return "InvalidCharacter"
     }
     return "Overflow"
 }
 
-fn kirpilir_mi(c: u8) -> u64 {
+fn is_trimmed(c: u8) -> u64 {
     return c == 32 || c == 9 || c == 13
 }
 
-// `std.fmt.parseInt(i64, s[0..n], 10)`: TAMAM ise değer `out`'a yazılır.
+// `std.fmt.parseInt(i64, s[0..n], 10)`: if OK the value is written to `out`.
 fn parse_i64(s: *u8, n: u64, out: *i64) -> u64 {
     let i: u64 = 0
-    let negatif: u64 = 0
+    let negative: u64 = 0
     if n > 0 && (s[0] == 43 || s[0] == 45) {
-        negatif = s[0] == 45
+        negative = s[0] == 45
         i = 1
     }
     if i == n {
-        return GECERSIZ_KARAKTER()
+        return INVALID_CHARACTER()
     }
     if s[i] == 95 || s[n - 1] == 95 {
-        return GECERSIZ_KARAKTER()
+        return INVALID_CHARACTER()
     }
-    // Büyüklük u64'te birikir; sınır pozitifte 2^63 - 1, negatifte 2^63.
-    let sinir: u64 = 9223372036854775807
-    if negatif {
-        sinir = sinir + 1
+    // The magnitude accumulates in u64; the limit is 2^63 - 1 for positive, 2^63 for negative.
+    let limit: u64 = 9223372036854775807
+    if negative {
+        limit = limit + 1
     }
     let v: u64 = 0
-    let durum: u64 = TAMAM()
-    while i < n && durum == TAMAM() {
+    let state: u64 = OK()
+    while i < n && state == OK() {
         let c: u8 = s[i]
         if c != 95 {
             if c < 48 || c > 57 {
-                durum = GECERSIZ_KARAKTER()
+                state = INVALID_CHARACTER()
             } else {
                 let d: u64 = (c - 48) as u64
-                if v > (sinir - d) / 10 {
-                    durum = TASMA()
+                if v > (limit - d) / 10 {
+                    state = OVERFLOW()
                 } else {
                     v = v * 10 + d
                 }
@@ -82,87 +85,87 @@ fn parse_i64(s: *u8, n: u64, out: *i64) -> u64 {
         }
         i = i + 1
     }
-    if durum != TAMAM() {
-        return durum
+    if state != OK() {
+        return state
     }
-    if negatif {
+    if negative {
         out[0] = (0 - v) as i64
     } else {
         out[0] = v as i64
     }
-    return TAMAM()
+    return OK()
 }
 
-// Bir satırı sayıya çevirir. Boş satır ve negatif sayı bizim için hatadır.
-fn satiri_isle(ham: *u8, n: u64, out: *i64) -> u64 {
-    let bas: u64 = 0
-    let son: u64 = n
-    while bas < son && kirpilir_mi(ham[bas]) {
-        bas = bas + 1
+// Turns a line into a number. An empty line and a negative number are errors for us.
+fn process_line(rawline: *u8, n: u64, out: *i64) -> u64 {
+    let start: u64 = 0
+    let end: u64 = n
+    while start < end && is_trimmed(rawline[start]) {
+        start = start + 1
     }
-    while son > bas && kirpilir_mi(ham[son - 1]) {
-        son = son - 1
+    while end > start && is_trimmed(rawline[end - 1]) {
+        end = end - 1
     }
-    if son == bas {
-        return BOS_SATIR()
+    if end == start {
+        return EMPTY_LINE()
     }
-    let deger: i64 = 0
-    let h: u64 = parse_i64(ham + bas, son - bas, &deger)
-    if h != TAMAM() {
+    let value: i64 = 0
+    let h: u64 = parse_i64(rawline + start, end - start, &value)
+    if h != OK() {
         return h
     }
-    if deger < 0 {
-        return NEGATIF()
+    if value < 0 {
+        return NEGATIVE()
     }
-    out[0] = deger
-    return TAMAM()
+    out[0] = value
+    return OK()
 }
 
 fn main() -> u64 {
     let r: LineReader
     line_init(&r, 0)
-    let satir: [u8; 4096]
+    let line: [u8; 4096]
 
-    let toplam: i64 = 0
-    let gecerli: u32 = 0
-    let atlanan: u32 = 0
-    let satir_no: u32 = 0
+    let total: i64 = 0
+    let valid: u32 = 0
+    let skipped: u32 = 0
+    let line_no: u32 = 0
 
-    let n: i64 = line_next(&r, &satir, 4096)
+    let n: i64 = line_next(&r, &line, 4096)
     while n != -1 {
         if n < 0 {
             n = 4095
         }
-        satir_no = satir_no + 1
-        let deger: i64 = 0
-        let h: u64 = satiri_isle(&satir, n as u64, &deger)
-        if h != TAMAM() {
+        line_no = line_no + 1
+        let value: i64 = 0
+        let h: u64 = process_line(&line, n as u64, &value)
+        if h != OK() {
             print("satir ")
-            print_u64(satir_no)
+            print_u64(line_no)
             print(" atlandi (")
-            print(hata_adi(h))
+            print(error_name(h))
             print("): \"")
-            print_n(&satir, n as u64)
+            print_n(&line, n as u64)
             print("\"\n")
-            atlanan = atlanan + 1
+            skipped = skipped + 1
         } else {
-            toplam = toplam + deger
-            gecerli = gecerli + 1
+            total = total + value
+            valid = valid + 1
         }
-        n = line_next(&r, &satir, 4096)
+        n = line_next(&r, &line, 4096)
     }
 
     print("---\n")
     print("gecerli: ")
-    print_u64(gecerli)
+    print_u64(valid)
     print(", atlanan: ")
-    print_u64(atlanan)
+    print_u64(skipped)
     print(", toplam: ")
-    print_i64(toplam)
+    print_i64(total)
     newline()
-    if gecerli > 0 {
+    if valid > 0 {
         print("ortalama (yaklasik): ")
-        print_i64(toplam / (gecerli as i64))
+        print_i64(total / (valid as i64))
         newline()
     }
     return 0

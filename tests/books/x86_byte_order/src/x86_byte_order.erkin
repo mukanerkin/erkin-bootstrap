@@ -1,60 +1,60 @@
-// Kitap 08 (x86-64 assembly), Kısım 1 mini-proje `bayt-duzeni` (kod/kisim-1/bayt.asm).
-// Başvuru dört değeri `.data`'ya art arda koyar ve baytlara `objdump -s -j .data` / gdb ile bakar:
-//   kucuk:   dd 0xDEADBEEF            ; 4 bayt
-//   buyuk:   dq 0x1122334455667788    ; 8 bayt
-//   negatif: dd -1                    ; 4 bayt, ikiye tümleyen
-//   metin:   db "AB", 0               ; baytlar düz sırayla + sonlandırıcı
+// Book 08 (x86-64 assembly), Part 1 mini-project `bayt-duzeni` (byte-order) (code/part-1/bayt.asm).
+// The reference puts four values one after another into `.data` and looks at the bytes with `objdump -s -j .data` / gdb:
+//   small:    dd 0xDEADBEEF            ; 4 bytes
+//   big:      dq 0x1122334455667788    ; 8 bytes
+//   negative: dd -1                    ; 4 bytes, two's complement
+//   text:     db "AB", 0               ; the bytes in plain order + the terminator
 //
-// Uyarlama: aleti programın kendisi yapar. Değerler bir tampona aynı sırayla, hizalamasız
-// yazılır (`store32`/`store64`: küçük-sonluluğu makine uygular, elle bayt dizilmez), sonra tampon
-// objdump'ın `-s` biçiminde dökülür: satır başına 16 bayt, 4'erli hex öbekleri, sağda yazdırılabilir
-// ASCII (0x20..0x7E, gerisi `.`). Adres sütunu `ld`'nin seçtiği adres yerine bölüm başından
-// 6 haneli ofsettir (adres iki hedefte farklı olurdu).
-// Argümanlar (kitabın "Kendin dene" genişletmeleri): `kucuk:<0x…|ondalık>` (32 bite sığmalı) ve
-// `metin:<dize>` (en çok 64 bayt). Geçersiz argüman stderr'e kullanım yazar, çıkış 1.
+// Adaptation: the program does the instrument's job itself. The values are written into a buffer in the same order,
+// unaligned (`store32`/`store64`: the machine applies little-endianness, no bytes are laid out by hand), then the buffer
+// is dumped in objdump's `-s` format: 16 bytes per line, hex groups of 4, printable ASCII on the right
+// (0x20..0x7E, the rest `.`). The address column is a 6-digit offset from the start of the section instead of the
+// address `ld` chose (the address would differ between the two targets).
+// Arguments (the book's "Try it yourself" extensions): `small:<0x…|decimal>` (must fit in 32 bits) and
+// `text:<string>` (at most 64 bytes). An invalid argument writes the usage to stderr and exits 1.
 @sys
 use io, args, text
 
-static veri: [u8; 96]
+static data: [u8; 96]
 static hex: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
 
 fn main() -> u64 {
-    let kucuk: u64 = 0xDEADBEEF
-    let k: *u8 = arg("kucuk")
+    let small: u64 = 0xDEADBEEF
+    let k: *u8 = arg("small")
     if k != 0 {
-        if hex_coz(k, &kucuk) == 0 || kucuk > 0xFFFFFFFF {
-            return kullanim()
+        if hex_parse(k, &small) == 0 || small > 0xFFFFFFFF {
+            return usage()
         }
     }
-    let metin: *u8 = arg("metin")
-    if metin == 0 {
-        metin = "AB"
+    let text: *u8 = arg("text")
+    if text == 0 {
+        text = "AB"
     }
-    let mn: u64 = str_len(metin)
+    let mn: u64 = str_len(text)
     if mn > 64 {
-        return kullanim()
+        return usage()
     }
 
-    let p: *u8 = &veri[0]
-    store32(p, kucuk)
+    let p: *u8 = &data[0]
+    store32(p, small)
     store64(p + 4, 0x1122334455667788)
     store32(p + 12, 0 - 1)
-    mem_copy(p + 16, metin, mn + 1)
-    dok(p, 16 + mn + 1)
+    mem_copy(p + 16, text, mn + 1)
+    dump(p, 16 + mn + 1)
     return 0
 }
 
-// objdump -s biçimi: " oooooo hhhhhhhh hhhhhhhh hhhhhhhh hhhhhhhh  aaaaaaaaaaaaaaaa"
-fn dok(p: *u8, n: u64) -> u64 {
+// objdump -s format: " oooooo hhhhhhhh hhhhhhhh hhhhhhhh hhhhhhhh  aaaaaaaaaaaaaaaa"
+fn dump(p: *u8, n: u64) -> u64 {
     print("Contents of section .data:\n")
-    let satir: u64 = 0
-    while satir < n {
+    let offset: u64 = 0
+    while offset < n {
         print(" ")
-        hex_yaz(satir, 6)
+        hex_write(offset, 6)
         print(" ")
         for j in 0..16 {
-            if satir + j < n {
-                hex_yaz(p[satir + j] as u64, 2)
+            if offset + j < n {
+                hex_write(p[offset + j] as u64, 2)
             } else {
                 print("  ")
             }
@@ -64,10 +64,10 @@ fn dok(p: *u8, n: u64) -> u64 {
         }
         print(" ")
         for j in 0..16 {
-            if satir + j < n {
-                let c: u8 = p[satir + j]
+            if offset + j < n {
+                let c: u8 = p[offset + j]
                 if c >= 32 && c <= 126 {
-                    print_n(&p[satir + j], 1)
+                    print_n(&p[offset + j], 1)
                 } else {
                     print(".")
                 }
@@ -76,26 +76,26 @@ fn dok(p: *u8, n: u64) -> u64 {
             }
         }
         newline()
-        satir = satir + 16
+        offset = offset + 16
     }
     return 0
 }
 
-// `v`'yi `haneler` haneli küçük harf hex olarak, baştaki sıfırlarla yazar.
-fn hex_yaz(v: u64, haneler: u64) -> u64 {
+// Writes `v` as lowercase hex with `digits` digits, with leading zeros.
+fn hex_write(v: u64, digits: u64) -> u64 {
     let b: [u8; 16]
-    let i: u64 = haneler
+    let i: u64 = digits
     let x: u64 = v
     while i != 0 {
         i = i - 1
         b[i] = hex[x & 0xF]
         x = x >> 4
     }
-    return print_n(&b[0], haneler)
+    return print_n(&b[0], digits)
 }
 
-// "0x…" (hex) ya da ondalık → `out`; 1 geçerli, 0 geçersiz/taşma.
-fn hex_coz(s: *u8, out: *u64) -> u64 {
+// "0x…" (hex) or decimal → `out`; 1 valid, 0 invalid/overflow.
+fn hex_parse(s: *u8, out: *u64) -> u64 {
     let n: u64 = str_len(s)
     if n > 2 && s[0] == 48 && (s[1] == 120 || s[1] == 88) {
         if n > 18 {
@@ -122,7 +122,7 @@ fn hex_coz(s: *u8, out: *u64) -> u64 {
     return dec_to_u64(s, n, out)
 }
 
-fn kullanim() -> u64 {
-    eprint("kullanım: [kucuk:<0x…|ondalık, 32 bit>] [metin:<dize, en çok 64 bayt>]\n")
+fn usage() -> u64 {
+    eprint("usage: [small:<0x…|decimal, 32 bit>] [text:<string, at most 64 bytes>]\n")
     return 1
 }

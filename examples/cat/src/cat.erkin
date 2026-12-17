@@ -1,25 +1,25 @@
 @sys
 
-// cat: argv(1) varsa o dosyayı, yoksa stdin'i stdout'a kopyalar.
-// Açılamayan dosya için çıkış kodu 1.
+// cat: copies the file argv(1) to stdout if it is given, otherwise stdin.
+// Exit code 1 for a file that cannot be opened.
 static buf[4096]
 
 fn main() {
     let fd = 0
     if argc() > 1 {
-        fd = syscall(2, argv(1), 0, 0)      // open(yol, O_RDONLY)
+        fd = syscall(2, argv(1), 0, 0)      // open(path, O_RDONLY)
         if slt(fd, 0) {
             return 1
         }
     }
-    label oku
+    label read_more
     let n = syscall(0, fd, buf, 4096)       // read
-    if slt(n, 1) {                          // 0 = dosya sonu, negatif = hata
-        goto bitti
+    if slt(n, 1) {                          // 0 = end of file, negative = error
+        goto done
     }
     syscall(1, 1, buf, n)                   // write
-    goto oku
-    label bitti
+    goto read_more
+    label done
     if fd != 0 {
         syscall(3, fd)                      // close
     }
