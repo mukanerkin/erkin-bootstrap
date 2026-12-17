@@ -1,9 +1,9 @@
-# go_inventory — örneklerin kaynağı
+# go_inventory — source of the examples
 
-Go makinede kurulu değil (tasarım §4); çıktı kitap metninden alındı.
-Başvuru: `/projects/books/programlama-dilleri/kitap-02-go/kod/envanter/main.go` (Kısım 2).
+Go is not installed on the machine (design §4); the output was taken from the book text.
+Reference: `/projects/books/programlama-dilleri/kitap-02-go/kod/envanter/main.go` (Part 2).
 
-- `report.out`: `kitap-02-go/kisim-2-veri-modelleme/mini-proje-envanter.md` satır 196–211 ("Çalıştırınca:" altındaki
-  blok, satır 198–211), olduğu gibi.
-  Çapraz denetim: kitap klasöründe hazır derlenmiş `kod/envanter/envanter` ikilisi de var; çıktısı bu dosyayla
-  `cmp` ile bayt bayt aynı.
+- `report.out`: lines 196–211 of `kitap-02-go/kisim-2-veri-modelleme/mini-proje-envanter.md` (the block under the heading
+  "Çalıştırınca:" ("When run:"), lines 198–211), as it is. The text is reference data from the (Turkish) book.
+  Cross-check: the book folder also holds a ready-built `kod/envanter/envanter` binary; its output is byte for byte
+  identical to this file with `cmp`.

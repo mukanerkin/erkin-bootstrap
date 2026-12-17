@@ -1,6 +1,6 @@
-# c_reverse — örneklerin kaynağı
+# c_reverse — source of the examples
 
-Başvuru: `/projects/books/programlama-dilleri/kitap-05-c/kod/tersle/tersle.c` (Kısım 2). Derleme:
+Reference: `/projects/books/programlama-dilleri/kitap-05-c/kod/tersle/tersle.c` (Part 2). Build:
 `gcc -std=c2x -Wall -Wextra -Werror tersle.c -o tersle`.
 
-- `reverse.out`: `./tersle` (girdi yok, dizi kodda).
+- `reverse.out`: `./tersle` (no input, the array is in the code).

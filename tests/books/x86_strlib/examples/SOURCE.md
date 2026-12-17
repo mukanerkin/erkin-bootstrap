@@ -1,25 +1,27 @@
-# x86_strlib — örneklerin kaynağı
+# x86_strlib — source of the examples
 
-Başvuru: Kitap 08, Kısım 6 mini-proje `strlib`:
-`/projects/books/programlama-dilleri/kitap-08-assembly-x86-64/kod/kisim-6/strlib.asm` (elle `strlen`, `strcpy`,
-`memcmp`; test sürücüsü `strlen(kaynak)`'ı çıkış kodu yapar). Kitaptaki `memcpy` Kitap 09'un `metinisle.s`'inden gelir.
+Reference: Book 08, Part 6 mini-project `strlib`:
+`/projects/books/programlama-dilleri/kitap-08-assembly-x86-64/kod/kisim-6/strlib.asm` (a hand-written `strlen`, `strcpy`,
+`memcmp`; the test driver makes `strlen(source)` the exit code). The book's `memcpy` comes from Book 09's `metinisle.s`.
+(`kaynak`, `hedef`, `esit1`, `esit2` below are the data labels of the Turkish reference; in the port they are the arguments
+`source`, `dest`, `equal1`, `equal2`. The strings "Merhaba, dunya!" and "ARM64 metin isleme" are reference data.)
 
-- `basic.out` (15): `nasm -f elf64 -g -F dwarf strlib.asm -o sl.o && ld sl.o -o strlib && ./strlib; echo $?` → stdout boş, 15.
-- `empty.out` (0, `kaynak:`) ve `single.out` (1, `kaynak:X`): kitabın 🟢 genişletmesi. Scratchpad kopyasında yalnız
-  `kaynak:` satırı değişti: `sed 's/kaynak: db "Merhaba, dunya!", 0/kaynak: db 0/'` (ve `db "X", 0`); çıkış kodu 0 ve 1.
-- `goster` örnekleri: kitabın "diğer ikisini gdb'de doğrula" adımı. Port `goster` argümanıyla `hedef`'i (strcpy
-  sonucu) ve `memcmp` sonucunu (`r15`) satır satır yazar. Beklenen çıktı başvurunun gdb'sinden, son
-  `mov rax, 60` satırında (strlib.asm:26) durularak alındı:
+- `basic.out` (15): `nasm -f elf64 -g -F dwarf strlib.asm -o sl.o && ld sl.o -o strlib && ./strlib; echo $?` → stdout empty, 15.
+- `empty.out` (0, `source:`) and `single.out` (1, `source:X`): the book's 🟢 extension. In the scratchpad copy only the
+  `kaynak:` line changed: `sed 's/kaynak: db "Merhaba, dunya!", 0/kaynak: db 0/'` (and `db "X", 0`); exit codes 0 and 1.
+- the `show` examples: the book's "verify the other two in gdb" step. With the `show` argument the port writes `dest` (the strcpy
+  result) and the `memcmp` result (`r15`) line by line. The expected output was taken from the reference's gdb, stopping at the last
+  `mov rax, 60` line (strlib.asm:26):
   ```bash
   gdb -q -batch -ex 'break strlib.asm:26' -ex run -ex 'printf "%s\n", (char*)&hedef' -ex 'printf "%d\n", $r15' ./strlib | tail -2
   ```
-  - `show.out` (15): kitaptaki program → `Merhaba, dunya!`, `-1`.
-  - `show_single.out` (1, `goster, kaynak:X`): `kaynak: db "X", 0` kopyası → `X`, `-1`.
-  - `show_equal.out` (15, `goster, esit2:abc`): `sed 's/esit2:  db "abd", 0/esit2:  db "abc", 0/'` → `0`.
-  - `show_sign.out` (15, `goster, esit1:abA, esit2:abç`): `esit1: db "abA", 0`, `esit2: db "abç", 0` kopyası →
-    `126`. `'A'` (0x41) − 0xC3 baytı 8 bitte `sub al, bl` ile 0x7E olur, `movsx` +126 yapar (32 bitlik fark −130 olurdu).
-- `arm64_text.out` (0, `metin`): Kitap 09, Kısım 6 —
-  `/projects/books/programlama-dilleri/kitap-09-assembly-arm64/kod/kisim-6/metinisle.s` (strlen + memcpy, kopyayı yazar)
+  - `show.out` (15): the book's program → `Merhaba, dunya!`, `-1`.
+  - `show_single.out` (1, `show, source:X`): a copy with `kaynak: db "X", 0` → `X`, `-1`.
+  - `show_equal.out` (15, `show, equal2:abc`): `sed 's/esit2:  db "abd", 0/esit2:  db "abc", 0/'` → `0`.
+  - `show_sign.out` (15, `show, equal1:abA, equal2:abç`): a copy with `esit1: db "abA", 0`, `esit2: db "abç", 0` →
+    `126`. `'A'` (0x41) − the byte 0xC3 becomes 0x7E with `sub al, bl` in 8 bits, and `movsx` makes it +126 (a 32-bit difference would be −130).
+- `arm64_text.out` (0, `text`): Book 09, Part 6 —
+  `/projects/books/programlama-dilleri/kitap-09-assembly-arm64/kod/kisim-6/metinisle.s` (strlen + memcpy, writes the copy)
   ```bash
-  aarch64-linux-gnu-as metinisle.s -o m.o && aarch64-linux-gnu-ld m.o -o metin && qemu-aarch64 ./metin > arm64_text.out   # çıkış 0
+  aarch64-linux-gnu-as metinisle.s -o m.o && aarch64-linux-gnu-ld m.o -o metin && qemu-aarch64 ./metin > arm64_text.out   # exit 0
   ```

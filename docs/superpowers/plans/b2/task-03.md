@@ -1,28 +1,28 @@
-### Görev 3: Kaplar — `buf`, `list`, `map`
+### Task 3: Containers — `buf`, `list`, `map`
 
-**Tasarım:** §6 · **Sözleşme:** 00-ortak (kap imzaları sabit)
+**Design:** §6 · **Contract:** 00-shared (the container signatures are fixed)
 
-**Dosyalar:** erkin-contracts dalında `lib/{buf,list,map}.erkin` (+ `lib/README.md` bölümü); erkin-lang'de `crates/uncle/tests/b2_kaplar.rs`. erkin-contracts'ta **kendi dalında çalış, push etme** (`paketler/erkin-contracts` alt modülünde bir dal aç; erkin-lang dalın alt modül işaretçisini o commit'e ilerletsin).
+**Files:** on the erkin-contracts branch `lib/{buf,list,map}.erkin` (+ a section in `lib/README.md`); in erkin-lang `crates/uncle/tests/b2_containers.rs`. In erkin-contracts **work on your own branch, do not push** (open a branch in the `packages/erkin-contracts` submodule; erkin-lang advances the submodule pointer to that commit).
 
-**Kurallar:**
-- Kaplar bellekle yalnız `mem_alloc` ve büyümede `mem_grow` (00-ortak) üzerinden konuşur; `mem_free` çağırmaz (ana oturum kararı: büyümede eskiyi bırakmak bellek modelinin işi).
-- **Test yolu:** Görev 2 (gerçek `mem`) paralel. Testler, test projesinin `src/mem.erkin`'inde basit sahte `mem_alloc` ve `mem_grow` (büyük bir `static` tampondan ileri giden ayırıcı; `mem_grow` yeni yer + kopya) ile koşar; kaplar `use mem` yapar (proje dosyası lib'i ezer — dizinli `use` kuralı).
-- Sözlük: SipHash-1-3 (anahtar `getrandom`, ilk kullanımda); test için anahtarı sabitleyen `map_seed_for_test(k0, k1)` (yalnız testler için, belgede öyle yazılı). SipHash doğruluğu belirtimdeki test vektörleriyle (SipHash-2-4 vektörleri değil; 1-3 için başvuru: hesaplamayı Python ile bir kez üret, `KAYNAK` yorumunda yaz).
-- Her test iki hedefte.
+**Rules:**
+- The containers talk to memory only through `mem_alloc` and, on growth, `mem_grow` (00-shared); they do not call `mem_free` (main-session decision: leaving the old block behind on growth is the memory model's business).
+- **Test route:** Task 2 (the real `mem`) runs in parallel. The tests run with a simple fake `mem_alloc` and `mem_grow` in the test project's `src/mem.erkin` (an allocator that advances through a large `static` buffer; `mem_grow` is new space + a copy); the containers do `use mem` (the project file overrides the lib — the indexed `use` rule).
+- The map: SipHash-1-3 (the key from `getrandom`, on first use); for tests a `map_seed_for_test(k0, k1)` that fixes the key (for tests only, documented as such). SipHash correctness is checked with the test vectors in the specification (not the SipHash-2-4 vectors; for 1-3 the reference: generate the computation once with Python and write it in the `SOURCE` comment).
+- Every test on both targets.
 
-- [ ] **Adım 1: Başarısız testleri yaz**
+- [ ] **Step 1: Write the failing tests**
 
 ```rust
-#[test] fn buf_temel()               // append/push/len/text; 10 000 bayt büyüme; clear
-#[test] fn list_temel()              // push/get/set/pop/len; 100 000 öğe
-#[test] fn list_sinir_disi_durur()   // list_get(l, len) → stderr adıyla, çıkış 134, iki hedefte
-#[test] fn map_temel()               // set/get/has/del/len; üzerine yazma
-#[test] fn map_buyume_sira()         // 10 000 anahtar; map_key_at ekleme sırasını korur; silinenler atlanır
-#[test] fn map_sil_sonra_ara()       // açık adreslemede silme mezar taşları doğru
-#[test] fn map_u64_anahtar()
-#[test] fn siphash_vektorleri()      // sabit anahtarla bilinen girdiler → bilinen özetler
-#[test] fn kaplar_bellek_modelsiz()  // gerçek projede bellek kontratı yokken kap kullanımı → teşhis ipucu (Görev 1+2 birleşince; şimdilik #[ignore] değil, Görev 4'e not)
+#[test] fn buf_basic()                // append/push/len/text; growth to 10 000 bytes; clear
+#[test] fn list_basic()               // push/get/set/pop/len; 100 000 items
+#[test] fn list_out_of_bounds_halts() // list_get(l, len) → stderr by name, exit 134, on both targets
+#[test] fn map_basic()                // set/get/has/del/len; overwriting
+#[test] fn map_growth_order()         // 10 000 keys; map_key_at keeps the insertion order; deleted ones are skipped
+#[test] fn map_delete_then_lookup()   // with open addressing the deletion tombstones are right
+#[test] fn map_u64_key()
+#[test] fn siphash_vectors()          // with a fixed key, known inputs → known digests
+#[test] fn containers_without_memory_model()  // in a real project with no memory contract, using a container → a diagnostic hint (once Task 1+2 merge; not #[ignore] for now, a note for Task 4)
 ```
 
-- [ ] **Adım 2:** Kırmızıyı gör. **Adım 3:** Uygula. **Adım 4:** `cargo test` yeşil, sıfır uyarı, 5 stres turu.
-- [ ] **Adım 5: Commit** (iki depoda: erkin-contracts dalı "B2 Görev 3: buf, list, map"; erkin-lang dalı testler + alt modül işaretçisi).
+- [ ] **Step 2:** See it red. **Step 3:** Implement. **Step 4:** `cargo test` green, zero warnings, 5 stress rounds.
+- [ ] **Step 5: Commit** (in both repositories: the erkin-contracts branch "B2 Task 3: buf, list, map"; the erkin-lang branch the tests + the submodule pointer).

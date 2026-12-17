@@ -1,12 +1,12 @@
-# c_counter — örneklerin kaynağı
+# c_counter — source of the examples
 
-Başvuru: `/projects/books/programlama-dilleri/kitap-05-c/kod/sayac/sayac.c` (Kısım 5). Derleme:
-`gcc -std=c2x -Wall -Wextra -Werror sayac.c -o sayac`. Her örnek `./sayac < <ad>.in` ile üretildi.
+Reference: `/projects/books/programlama-dilleri/kitap-05-c/kod/sayac/sayac.c` (Part 5). Build:
+`gcc -std=c2x -Wall -Wextra -Werror sayac.c -o sayac`. Every example was produced with `./sayac < <name>.in`.
 
-- `text.out`: Türkçe harfli, boş satırlı, sekmeli metin (karakter = bayt, `ü` iki bayt).
-- `empty.out`: boş girdi.
-- `no_newline.out`: satır sonu olmayan tek satır (`fgets` onu da satır sayar).
-- `long.out`: 355 baytlık bir satır + kısa satır. `fgets(satir, 256, …)` uzun satırı 255'lik parçalara böler:
-  her parça ayrı "satır" sayılır, sınırdaki kelime iki kez sayılır (3 satır, 53 kelime). Port bu davranışı taşır.
-- `nul.out`: ilk satırda NUL baytı; `satiri_isle` NUL'da durduğu için satırın kalanı sayılmaz.
-- `spaces.out`: `isspace`'in altı karakteri (`\t \n \v \f \r` ve boşluk).
+- `text.out`: text with Turkish letters, an empty line and tabs (character = byte, `ü` is two bytes).
+- `empty.out`: empty input.
+- `no_newline.out`: a single line with no line end (`fgets` counts that as a line too).
+- `long.out`: a 355-byte line + a short line. `fgets(line, 256, …)` splits a long line into pieces of 255:
+  every piece is counted as a separate "line", and the word on the boundary is counted twice (3 lines, 53 words). The port carries this behavior.
+- `nul.out`: a NUL byte in the first line; `process_line` stops at the NUL, so the rest of the line is not counted.
+- `spaces.out`: the six characters of `isspace` (`\t \n \v \f \r` and space).

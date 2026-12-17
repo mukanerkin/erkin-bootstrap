@@ -1,10 +1,10 @@
-### Görev 4: Kitap heap projeleri ve dil tanımı — Basamak 2 tamam
+### Task 4: Book heap projects and the language definition — Stage 2 complete
 
-**Tasarım:** §7 · **Sözleşme:** 00-ortak
+**Design:** §7 · **Contract:** 00-shared
 
-**Projeler:** C `vektor`, kelime sayacı (Python `kelime-sayaci` ya da Zig `kelimeler`), Rust `log-analiz` (envanterde başvuru yolları). `tests/kitap/<kitap>_<proje>/`, `profile = web`, iki hedefte başvuru çıktısıyla bayt bayt aynı (B1 düzeni, `KAYNAK.md`).
+**Projects:** C `vektor` (vector), a word counter (Python `kelime-sayaci` or Zig `kelimeler`), Rust `log-analiz` (log-analysis) (the reference paths are in the inventory). `tests/books/<book>_<project>/`, `profile = web`, byte for byte identical to the reference output on both targets (the B1 layout, `SOURCE.md`).
 
-**Ek:** Görev 3'ün kapları gerçek `mem` ile (sahte değil) sınanır; `kaplar_bellek_modelsiz` testi; `docs/spec.md`: profiller (dosya, arama, birleşme, `forbid`/`provides`, E0074–E0075), `libs`, `before_returns`, bellek modelleri ve kaplar (erkin-contracts'a işaretle), görev dizini durumu. erkin-contracts README güncel.
+**Extra:** Task 3's containers are tested with the real `mem` (not the fake); the `containers_without_memory_model` test; `docs/spec.md`: profiles (file, search, merging, `forbid`/`provides`, E0074–E0075), `libs`, `before_returns`, memory models and containers (point to erkin-contracts), the task index status. The erkin-contracts README is up to date.
 
-- [ ] Başvuru çıktılarını dondur → kırmızı → portlar → yeşil; `cargo test` yeşil, sıfır uyarı, 5 stres turu; `profile = none` ikilileri aynı.
-- [ ] **Commit** ("Basamak 2 tamam: bellek ve veri yapıları, profiller"), iki depoda gerekiyorsa.
+- [ ] Freeze the reference outputs → red → ports → green; `cargo test` green, zero warnings, 5 stress rounds; `profile = none` binaries identical.
+- [ ] **Commit** ("Stage 2 complete: memory and data structures, profiles"), in both repositories if needed.
