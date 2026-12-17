@@ -1,589 +1,588 @@
-# Envanter: kitap serisi projelerinin Erkin yetenek tablosu
+# Inventory: Erkin capability table for the book series projects
 
-Durum: girdi belgesi (karar değil). Tarih: 2026-12-12.
-Kaynak: `/projects/books/programlama-dilleri` (10 kitap, 117 mini proje, 10 capstone). Kaynağa
-dokunulmadı; yalnız okundu.
+Status: input document (not a decision). Date: 2026-12-12.
+Source: `/projects/books/programlama-dilleri` (10 books, 117 mini projects, 10 capstones). The source was not
+touched; it was only read.
 
-Bu belge, "kitap projelerini Erkin'de yazarak dili büyütme" kararının girdisidir. Her mini projenin
-Erkin'den ne istediğini, bugünkü Erkin'le (M5 sonu, `docs/spec.md`) karşılaştırarak listeler.
-Basamak sırası ve dil kararları **taslaktır**; karar ana oturumundur.
+This document is the input to the decision to "grow the language by writing the book projects in Erkin". For each
+mini project it lists what the project asks of Erkin, compared with today's Erkin (end of M5, `docs/spec.md`). The
+order of steps and the language decisions are a **draft**; the decision belongs to the main session.
 
-## Okuma yöntemi ve güven
+The books are in Turkish. Project names (`mini-proje-…`) and reference code paths (`kod/…`) are file names in that
+external source and are kept verbatim so they can be found; their meaning is in the "What it does" column.
 
-- 117 mini proje dosyasının her birinin başlığı, giriş paragrafı ve "Hedef/Amaç" bölümü okundu; kod
-  bloklarında kullanılan kütüphane ve kavramlar (`rand`, `HashMap`, `f64`, `thread`, `printf`, `svc`
-  vb.) dosya içinde arandı. Belirsiz olanlarda başvuru kodu açıldı (ör. Go `envanter` fiyatları
-  kuruş tamsayısıyla tutuyor, `float64` yalnız yazdırmada; Rust `minicw` sayıları `f64`).
-- 10 capstone'un bütün alt bölüm dosyalarının girişi okundu; başvuru kodlarının dosya listesi ve
-  kritik yerleri (CHIP-8 rastgele opcode'u, RISC-V çekirdeğin komut listesi, güdüm `math.h` kullanımı)
-  kontrol edildi.
-- Dosyaların tamamı satır satır okunmadı. Gövdeden çıkarılan ama doğrulanmayan yargılar
-  **(tahmin)** diye işaretli.
+## Reading method and confidence
 
-## Bugünkü Erkin (özet, ölçüt olarak)
+- For each of the 117 mini project files the title, the introductory paragraph and the "Goal/Purpose" section were
+  read; libraries and concepts used in the code blocks (`rand`, `HashMap`, `f64`, `thread`, `printf`, `svc` etc.)
+  were searched for in the file. Where unclear, the reference code was opened (e.g. Go `envanter` keeps prices as
+  integer cents, `float64` only for printing; Rust `minicw` numbers are `f64`).
+- The introductions of all sub-section files of the 10 capstones were read; the file lists of the reference code and
+  critical places (the CHIP-8 random opcode, the RISC-V kernel's instruction list, the guidance `math.h` usage) were
+  checked.
+- Not every file was read line by line. Judgements drawn from the body but not verified are marked **(guess)**.
 
-Var: x86-64 Linux ELF, libc yok; `syscall` ile her sistem çağrısı (`read`, `write`, `open`, `mmap`,
-`getrandom`, `clock_gettime`, `clone` … hepsi ham olarak çağrılabilir); `argc()`/`argv(i)`;
-tamsayılar (`types`: u8…u64, i8…i64, `word`), işaretçi `*T`, `struct`, sabit dizi `[T; N]`, yığında
-tampon `let ad[N]`, `static` (ilk değerli dahil), çok dosyalı proje (`use`/`pub`), `while`/`for`
-kontratları, katmanlar, `raw` bayt gömme (ör. `rdtsc`, `rdrand`), `uncle test` (çıkış kodu + stdout).
+## Today's Erkin (summary, as the yardstick)
 
-Yok: heap/ayırıcı, dinamik dize, büyüyen liste, sözlük, ondalıklı sayı, iş parçacığı soyutlaması, ağ
-soyutlaması, biçimli yazdırma kütüphanesi, fonksiyon işaretçisi / dolaylı çağrı (tahmin: spec'te
-geçmiyor), generic, C ABI'si (Erkin çağrı biçimi yığına push'lu, System V değil), arm64/riscv/16 bit
-hedef, SIMD, düz ikili (flat binary) çıktı.
+Present: x86-64 Linux ELF, no libc; every system call through `syscall` (`read`, `write`, `open`, `mmap`,
+`getrandom`, `clock_gettime`, `clone` … all can be called raw); `argc()`/`argv(i)`; integers (`types`: u8…u64,
+i8…i64, `word`), pointer `*T`, `struct`, fixed array `[T; N]`, stack buffer `let name[N]`, `static` (initialised
+included), multi-file projects (`use`/`pub`), the `while`/`for` contracts, layers, `raw` byte embedding (e.g.
+`rdtsc`, `rdrand`), `uncle test` (exit code + stdout).
 
-## Etiketler
+Absent: heap/allocator, dynamic strings, growable lists, dictionaries, floating-point numbers, a thread abstraction,
+a network abstraction, a formatted printing library, function pointers / indirect calls (guess: not in the spec),
+generics, a C ABI (Erkin's calling convention pushes onto the stack, not System V), arm64/riscv/16-bit targets, SIMD,
+flat binary output.
 
-Görev brifingindeki sabit etiketler ve bu belgenin eklediği beş etiket (**yeni** diye işaretli).
+## Tags
 
-| Etiket | Anlamı (bu belgedeki ölçüt) |
+The fixed tags from the task brief and five tags this document adds (marked **new**).
+
+| Tag | Meaning (the yardstick in this document) |
 |---|---|
-| `BUGUN` | Bugünkü Erkin yeter. Tamsayıyı metne/metinden çevirmek (itoa/atoi), stdin/dosyayı ham `read` ile okumak, `rdtsc`/`getrandom` gibi tek bir ham çağrı **BUGUN** sayılır: kullanıcı elle yazar (`tests/m43/sha256`'daki gibi). |
-| `HEAP` | Çalışma anında boyutu bilinmeyen bellek (ayırıcı, `malloc`/`Box`/`Vec`). Ham `mmap` ile elle yazılabilir ama dil desteği/kütüphane yok. |
-| `DIZE` | Dinamik dize: birleştirme, bölme, büyük/küçük harf, UTF-8 karakter işleme, dize anahtarlı arama. |
-| `SOZLUK` | Hash tablo / küme (`HashMap`, `map`, `dict`, `set`, `mapping`). |
-| `ONDALIK` | Kayan noktalı sayı (`f32/f64/float/double`) ya da `sqrt/atan2/tanh` gibi matematik. |
-| `BICIM` | Basit itoa'nın ötesinde biçimleme: hizalı tablo, sabit genişlik, ondalık nokta, JSON üretme/ayrıştırma. |
-| `RASTGELE` | Rastgele sayı (PRNG ya da işletim sistemi kaynağı). |
-| `ZAMAN` | Saat, süre ölçümü, zaman aşımı, tarih. |
-| `DOSYA-DIZIN` | Dosya/dizin soyutlaması: yol işleme, dizin gezme, satır satır okuyan tamponlu girdi kütüphanesi. Ham `open/read/write/close` **BUGUN** sayılır. |
-| `SUREC` | Süreç başlatma/bekleme, sinyal. |
-| `ISPARCACIGI` | İş parçacığı, kanal, mutex, async, görev (task), korunan nesne. |
-| `AG` | Soket, HTTP sunucu/istemci. |
-| `SIMD` | Vektör komutları (SSE/AVX, NEON). |
-| `FFI` | C ile birlikte çalışma (C'den çağrılmak ya da C çağırmak, System V/AAPCS ABI). |
-| `CIPLAK` | İşletim sistemsiz çalışma: önyükleme, linker script, MMIO/UART, düz ikili. |
-| `HEDEF-ARM64` | arm64 komut kümesi ya da qemu-aarch64 gerekir. |
-| `HEDEF-RISCV` | RISC-V komut kümesi ya da qemu-riscv gerekir. |
-| `HEDEF-16BIT` | x86 gerçek kip (16 bit) ve 32 bit korumalı kip kodu. |
-| `DILE-OZGU` | O dilin kendine has özelliği ya da aracı (sahiplik, `unsafe`, makro, Makefile, sanitizer, cargo/pip paketleme, gdb gözlemi, EVM gas'ı). Erkin'de karşılığı yok ya da anlamsız. |
-| `GENERIC` (**yeni**) | Parametrik tip (`Stack<T>`, `Stack(T)`, Ada generic, Python `[T]`). Erkin'de tek tür (`u64`/`word`) ile uyarlanabilir ama özelliğin kendisi büyük bir dil kararıdır. |
-| `DOLAYLI-CAGRI` (**yeni**) | Fonksiyon işaretçisi, closure, trait nesnesi, dinamik dağıtım. Bugünkü Erkin'de yok (tahmin: spec'te dolaylı `call` biçimi tanımlı değil). |
-| `TEST-ARACI` (**yeni**) | Projenin asıl konusu test altyapısı: kapsam ölçümü, tablo testi, fuzz/özellik testi, benchmark. `uncle test` yalnız çıkış kodu + stdout karşılaştırır. |
-| `KANIT` (**yeni**) | Ön/son koşul, döngü değişmezi, biçimsel kanıt (SPARK, Ada `Pre/Post`). Erkin'in kontrat fikriyle doğrudan ilgili. |
-| `EVM` (**yeni**) | Ethereum sanal makinesi hedefi ve zincir ortamı (`msg.value`, `payable`, depolama, gas). L1 blockchain yol haritasıyla ilgili. |
+| `TODAY` | Today's Erkin is enough. Converting an integer to/from text (itoa/atoi), reading stdin/a file with a raw `read`, a single raw call such as `rdtsc`/`getrandom` counts as **TODAY**: the user writes it by hand (as in `tests/m43/sha256`). |
+| `HEAP` | Memory whose size is unknown at run time (allocator, `malloc`/`Box`/`Vec`). Can be written by hand with a raw `mmap`, but there is no language support/library. |
+| `STRING` | Dynamic strings: concatenation, splitting, upper/lower case, UTF-8 character handling, string-keyed lookup. |
+| `DICT` | Hash table / set (`HashMap`, `map`, `dict`, `set`, `mapping`). |
+| `FLOAT` | Floating-point numbers (`f32/f64/float/double`) or maths such as `sqrt/atan2/tanh`. |
+| `FORMAT` | Formatting beyond simple itoa: aligned tables, fixed width, decimal point, producing/parsing JSON. |
+| `RANDOM` | Random numbers (a PRNG or an operating-system source). |
+| `TIME` | Clocks, measuring durations, timeouts, dates. |
+| `FILE-DIR` | A file/directory abstraction: path handling, walking directories, a buffered input library that reads line by line. Raw `open/read/write/close` counts as **TODAY**. |
+| `PROCESS` | Starting/waiting for processes, signals. |
+| `THREAD` | Threads, channels, mutexes, async, tasks, protected objects. |
+| `NET` | Sockets, HTTP server/client. |
+| `SIMD` | Vector instructions (SSE/AVX, NEON). |
+| `FFI` | Interoperating with C (being called from C or calling C, the System V/AAPCS ABI). |
+| `BARE` | Running without an operating system: booting, linker scripts, MMIO/UART, flat binaries. |
+| `TARGET-ARM64` | Needs the arm64 instruction set or qemu-aarch64. |
+| `TARGET-RISCV` | Needs the RISC-V instruction set or qemu-riscv. |
+| `TARGET-16BIT` | x86 real mode (16-bit) and 32-bit protected mode code. |
+| `LANG-SPECIFIC` | A feature or tool peculiar to that language (ownership, `unsafe`, macros, Makefile, sanitizers, cargo/pip packaging, observing with gdb, EVM gas). It has no counterpart in Erkin, or none that makes sense. |
+| `GENERIC` (**new**) | Parametric types (`Stack<T>`, `Stack(T)`, Ada generics, Python `[T]`). Can be adapted in Erkin with a single type (`u64`/`word`), but the feature itself is a big language decision. |
+| `INDIRECT-CALL` (**new**) | Function pointers, closures, trait objects, dynamic dispatch. Absent in today's Erkin (guess: no indirect `call` form is defined in the spec). |
+| `TEST-TOOL` (**new**) | The project's real subject is test infrastructure: coverage measurement, table tests, fuzz/property tests, benchmarks. `uncle test` only compares exit code + stdout. |
+| `PROOF` (**new**) | Pre/postconditions, loop invariants, formal proof (SPARK, Ada `Pre/Post`). Directly related to Erkin's contract idea. |
+| `EVM` (**new**) | The Ethereum virtual machine target and the chain environment (`msg.value`, `payable`, storage, gas). Related to the L1 blockchain roadmap. |
 
-## Benzer proje aileleri
+## Families of similar projects
 
-"Benzerleri" sütununda aile harfi kullanılır.
+The "Similar" column uses the family letter.
 
-| Aile | İçerik |
+| Family | Content |
 |---|---|
-| A | Selamlama / argüman alan ilk CLI |
-| B | Sayı tahmin oyunu |
-| C | Kelime / metin sayacı (`wc` benzeri, en sık kelime) |
-| D | Sayı listesi istatistiği (dosya/stdin/argv'den sayı oku, bozuk satırı atla) |
-| E | Yığın / kuyruk / halka tampon ADT |
-| F | Durum makinesi |
-| G | Tam test edilmiş küçük kütüphane |
-| H | İşçi havuzu / üretici-tüketici / eşzamanlı denetleyici |
-| I | Ölç-hızlandır-tekrar ölç (performans) |
-| J | Asm ilk program (iki satır + çıkış kodu) |
-| K | Diziyi gez ve topla / kopyala |
-| L | Bit işlemleri: popcount, taban çevirme, bayrak maskesi |
+| A | Greeting / a first CLI that takes arguments |
+| B | Number-guessing game |
+| C | Word / text counter (`wc`-like, most frequent word) |
+| D | Statistics over a list of numbers (read numbers from a file/stdin/argv, skip bad lines) |
+| E | Stack / queue / ring buffer ADT |
+| F | State machine |
+| G | A fully tested small library |
+| H | Worker pool / producer-consumer / concurrent checker |
+| I | Measure-speed-up-measure-again (performance) |
+| J | First asm program (two lines + exit code) |
+| K | Walk an array and sum / copy |
+| L | Bit operations: popcount, base conversion, flag masks |
 | M | FizzBuzz |
-| N | C'den çağrılan asm kütüphanesi |
-| O | Elle `strlen` / `memcpy` / `strcpy` / `memcmp` |
-| P | Sıcak fonksiyonu elle yeniden yaz ve ölç |
-| Q | Nokta çarpımı, skaler ve SIMD |
-| R | libc'siz `cat` |
-| S | Çıplak donanımda UART'a yazan program |
-| T | Çok dosyalı modül / paket / kütüphane |
-| U | Generic koleksiyon |
-| V | Boru hattı / eklenti zinciri |
-| W | Register↔bellek "yolculuğu", bayt düzeni gözlemi |
-| X | Solidity kasa / token / sahiplik ailesi |
+| N | An asm library called from C |
+| O | Hand-written `strlen` / `memcpy` / `strcpy` / `memcmp` |
+| P | Rewrite a hot function by hand and measure |
+| Q | Dot product, scalar and SIMD |
+| R | `cat` without libc |
+| S | A program on bare hardware that writes to a UART |
+| T | Multi-file module / package / library |
+| U | Generic collection |
+| V | Pipeline / plug-in chain |
+| W | The register↔memory "journey", observing byte order |
+| X | The Solidity vault / token / ownership family |
 
-## Mini projeler
+## Mini projects
 
-Sütun kısaltmaları: **Uygunluk** = Erkin'e uygunluk; **Ölçüm** = başvuru kodu (yol `kitap-*/` köküne
-göreli) + çıktının belirlenimci olup olmadığı + Erkin sürümüyle aynı çıktının karşılaştırılıp
-karşılaştırılamayacağı. "md içi" = kod yalnız bölüm dosyasında, ayrı `kod/` dizini yok.
+Column abbreviations: **Fit** = fit for Erkin; **Measurement** = reference code (path relative to the `kitap-*/`
+root) + whether the output is deterministic + whether the same output from the Erkin version can be compared. "in
+md" = the code is only in the chapter file, there is no separate `kod/` directory.
 
-### Kitap 01 — Rust
+### Book 01 — Rust
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-selamlama | Rastgele bir "günün sözü" ile selamlar. | `RASTGELE` `DILE-OZGU` | uyarlanır: sözler `static`'te, rastgelelik `getrandom`/`rdrand` ile; cargo bağımlılığı dersi anlamsız | md içi; belirlenimci değil; tohum sabitlenirse karşılaştırılır | A |
-| mini-proje-sayi-tahmin | 1–100 arası sayıyı tahmin ettirir. | `RASTGELE` | uyarlanır: stdin `read` + atoi BUGUN, rastgelelik ham çağrı | md içi; belirlenimci değil; sabit tohum ve hazır girdiyle karşılaştırılır | B |
-| mini-proje-kelime-sayaci | Metnin karakter, kelime, satır sayısını ve en uzun kelimesini verir. | `BUGUN` `DILE-OZGU` | uygun: sabit metin/stdin üzerinde bayt taraması; UTF-8 karakter sayımı elle (devam baytlarını atla); sahiplik dersi Erkin'de yok | md içi; belirlenimci; evet | C |
-| mini-proje-durum-makinesi | Turnike durum makinesi; jeton/geçiş istatistiği tutar. | `BUGUN` | uygun: durumlar sabit, `struct` ve `if` zinciri yeter | md içi; belirlenimci; evet | F |
-| mini-proje-dosya-araci | Dosyadaki sayıların adet/toplam/ortalama/min/maks'ını verir, hataları adıyla bildirir. | `ONDALIK` `DILE-OZGU` | uyarlanır: ortalama tamsayı + kalan ya da sabit noktalı; `thiserror` yok | md içi; belirlenimci; ortalama biçimi değişirse kısmen | D |
-| mini-proje-log-analiz | Log dosyasında seviye başına satır sayar, en sık hata mesajını bulur. | `SOZLUK` `DIZE` `HEAP` | uyarlanır: sabit boyutlu hash tablo `static`'te elle; asıl istediği sözlük | md içi; belirlenimci (eşitlikte sıra tahmin); evet | C |
-| mini-proje-generic-kutuphane | Generic `Yigin<T>` (push/pop/peek, trait sınırı, lifetime). | `GENERIC` `HEAP` `DILE-OZGU` | uyarlanır: `u64` yığını sabit dizide; generic ve lifetime dersi kaybolur | md içi; belirlenimci; evet | E, U |
-| mini-proje-kutuphane | Kelime sayacını `sayim`/`donusum` modüllü kütüphaneye çevirir. | `BUGUN` `DIZE` | uyarlanır: M5 çok dosya + `pub` yeter; büyük harf dönüşümü ASCII'de BUGUN, Türkçe harflerde UTF-8 gerekir (tahmin) | md içi; belirlenimci; evet | T, C |
-| mini-proje-plugin | Trait nesneleri ve closure'larla metin dönüştürücü hattı. | `DOLAYLI-CAGRI` `HEAP` `DIZE` | uygun değil (bugün): dönüştürücü kimliği + `if` zinciriyle taklit edilir ama projenin konusu dinamik dağıtım | md içi; belirlenimci; evet | V |
-| mini-proje-test-kapsamli | Ortalama/medyan/standart sapma kütüphanesi; birim+entegrasyon+doc test, benchmark. | `ONDALIK` `TEST-ARACI` `DILE-OZGU` | uyarlanır: sabit noktalı + tamsayı karekök; testler `uncle test` ile, benchmark yok | md içi; belirlenimci; ondalık gösterim farkıyla kısmen | G, D |
-| mini-proje-is-kuyrugu | İşleri işçi thread'lere dağıtır, kanal ve `Arc<Mutex>` ile toplar. | `ISPARCACIGI` | uygun değil: ham `clone`+`futex` ile mümkün ama dil/kütüphane desteği yok | md içi; sonuç toplamı belirlenimci, sıra değil; toplam karşılaştırılır | H |
-| mini-proje-performans | Sınır kontrollü ve `unsafe` toplamı kendi ölçüm makrosuyla karşılaştırır. | `ZAMAN` `DILE-OZGU` | uyarlanır: `rdtsc` `raw` ile BUGUN; "denetimli vs denetimsiz döngü" Erkin'de iki fonksiyon | md içi; zaman belirlenimci değil; toplam karşılaştırılır | I |
+| mini-proje-selamlama | Greets with a random "quote of the day". | `RANDOM` `LANG-SPECIFIC` | adaptable: quotes in a `static`, randomness with `getrandom`/`rdrand`; the cargo dependency lesson is meaningless | in md; not deterministic; comparable if the seed is fixed | A |
+| mini-proje-sayi-tahmin | Has the user guess a number between 1 and 100. | `RANDOM` | adaptable: stdin `read` + atoi is TODAY, randomness is a raw call | in md; not deterministic; comparable with a fixed seed and canned input | B |
+| mini-proje-kelime-sayaci | Gives the character, word and line counts of a text and its longest word. | `TODAY` `LANG-SPECIFIC` | fits: a byte scan over fixed text/stdin; UTF-8 character counting by hand (skip continuation bytes); the ownership lesson does not exist in Erkin | in md; deterministic; yes | C |
+| mini-proje-durum-makinesi | A turnstile state machine; keeps coin/pass statistics. | `TODAY` | fits: states are constants, `struct` and an `if` chain are enough | in md; deterministic; yes | F |
+| mini-proje-dosya-araci | Gives count/sum/mean/min/max of the numbers in a file, reports errors by name. | `FLOAT` `LANG-SPECIFIC` | adaptable: the mean as integer + remainder or fixed point; no `thiserror` | in md; deterministic; partly, if the mean's format changes | D |
+| mini-proje-log-analiz | Counts lines per level in a log file, finds the most frequent error message. | `DICT` `STRING` `HEAP` | adaptable: a fixed-size hash table in a `static`, by hand; what it really wants is a dictionary | in md; deterministic (order on ties is a guess); yes | C |
+| mini-proje-generic-kutuphane | A generic `Yigin<T>` (stack: push/pop/peek, trait bounds, lifetimes). | `GENERIC` `HEAP` `LANG-SPECIFIC` | adaptable: a `u64` stack in a fixed array; the generics and lifetime lesson is lost | in md; deterministic; yes | E, U |
+| mini-proje-kutuphane | Turns the word counter into a library with `sayim`/`donusum` (counting/conversion) modules. | `TODAY` `STRING` | adaptable: M5 multi-file + `pub` is enough; upper-casing is TODAY in ASCII, needs UTF-8 for Turkish letters (guess) | in md; deterministic; yes | T, C |
+| mini-proje-plugin | A pipeline of text transformers with trait objects and closures. | `INDIRECT-CALL` `HEAP` `STRING` | does not fit (today): can be imitated with a transformer id + an `if` chain, but the project's subject is dynamic dispatch | in md; deterministic; yes | V |
+| mini-proje-test-kapsamli | A mean/median/standard deviation library; unit + integration + doc tests, benchmarks. | `FLOAT` `TEST-TOOL` `LANG-SPECIFIC` | adaptable: fixed point + integer square root; tests with `uncle test`, no benchmarks | in md; deterministic; partly, given the decimal display difference | G, D |
+| mini-proje-is-kuyrugu | Distributes jobs to worker threads, collects with a channel and `Arc<Mutex>`. | `THREAD` | does not fit: possible with raw `clone`+`futex`, but no language/library support | in md; the sum of results is deterministic, the order is not; the sum is compared | H |
+| mini-proje-performans | Compares a bounds-checked and an `unsafe` sum with its own measuring macro. | `TIME` `LANG-SPECIFIC` | adaptable: `rdtsc` with `raw` is TODAY; "checked vs unchecked loop" is two functions in Erkin | in md; time is not deterministic; the sum is compared | I |
 
-### Kitap 02 — Go
+### Book 02 — Go
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-selamlama | `-isim` bayrağıyla ayarlanan selamlama aracı. | `BUGUN` | uygun: `argv` tarama ve dize karşılaştırma elle | `kod/selamla/`; belirlenimci; evet | A |
-| mini-proje-sayi-tahmin | 1–100 sayı tahmin oyunu. | `RASTGELE` | uyarlanır | `kod/tahmin/`; belirlenimci değil; sabit tohumla | B |
-| mini-proje-envanter | Ürün ekler/çıkarır, toplam değeri hizalı tabloyla raporlar. | `BICIM` `BUGUN` | uygun: fiyatlar kodda kuruş tamsayısı (`float64` yalnız yazdırmada, kod okundu); hizalı tablo + "450.00" biçimi elle | `kod/envanter/`; belirlenimci; evet | — |
-| mini-proje-generic | Generic `Filtrele/Donustur/Indirge` ve generic `Kume`. | `GENERIC` `DOLAYLI-CAGRI` `SOZLUK` `HEAP` | uygun değil (bugün): üç eksik dil özelliğinin toplamı | `kod/koleksiyon/`; belirlenimci; evet | U |
-| mini-proje-arac | Dosya/stdin'den sayı okur, bozuk satırı atlayıp türüne göre hata bildirir. | `ONDALIK` `DILE-OZGU` | uyarlanır: tamsayıya indirgenirse BUGUN; `errors.Is/As` Go'ya özgü | `kod/sayisal/`; belirlenimci; evet (tamsayı girdiyle) | D |
-| mini-proje-worker-pool | Sabit işçi goroutine'li havuz, `context` ile süre sınırı. | `ISPARCACIGI` `ZAMAN` | uygun değil | `kod/havuz/`; sıra belirlenimci değil | H |
-| mini-proje-json-cli | JSON görev listesini okuyup tarihe göre sıralı rapor üretir. | `BICIM` `DIZE` `HEAP` `ZAMAN` | uygun değil (yakın vadede): JSON ayrıştırıcı + tarih + sıralama kütüphanesi ister | `kod/gorev/`; belirlenimci (bugüne göre "gecikti" hesabı varsa değil, tahmin) | — |
-| mini-proje-test-paketi | Cüzdan kütüphanesi; tablo testi, hata testi, örnek test, benchmark, %100 kapsam. | `TEST-ARACI` `BUGUN` | uyarlanır: cüzdan çekirdeği BUGUN, testler `uncle test` ile; kapsam ve benchmark yok | `kod/cuzdan/`; belirlenimci; evet | G, X |
-| mini-proje-rest | JSON REST not servisi (HTTP, middleware, temiz kapanış). | `AG` `ISPARCACIGI` `BICIM` `DIZE` `HEAP` | uygun değil | `kod/notservis/`; istek/yanıt belirlenimci; ağ testi gerekir | — |
-| mini-proje-profil | Yavaş kelime sayacını pprof ile bulup hızlandırır. | `SOZLUK` `DIZE` `ZAMAN` `DILE-OZGU` | uyarlanır: sözlük gelince; pprof yerine `rdtsc` | `kod/hizlandir/`; sayım belirlenimci, süre değil | I, C |
+| mini-proje-selamlama | A greeting tool configured with an `-isim` (name) flag. | `TODAY` | fits: scanning `argv` and string comparison by hand | `kod/selamla/`; deterministic; yes | A |
+| mini-proje-sayi-tahmin | A 1–100 number-guessing game. | `RANDOM` | adaptable | `kod/tahmin/`; not deterministic; with a fixed seed | B |
+| mini-proje-envanter | Adds/removes products, reports the total value as an aligned table. | `FORMAT` `TODAY` | fits: prices in the code are integer cents (`float64` only for printing, the code was read); the aligned table + the "450.00" format by hand | `kod/envanter/`; deterministic; yes | — |
+| mini-proje-generic | Generic `Filtrele/Donustur/Indirge` (filter/map/reduce) and a generic `Kume` (set). | `GENERIC` `INDIRECT-CALL` `DICT` `HEAP` | does not fit (today): the sum of three missing language features | `kod/koleksiyon/`; deterministic; yes | U |
+| mini-proje-arac | Reads numbers from a file/stdin, skips bad lines and reports errors by kind. | `FLOAT` `LANG-SPECIFIC` | adaptable: TODAY if reduced to integers; `errors.Is/As` is Go-specific | `kod/sayisal/`; deterministic; yes (with integer input) | D |
+| mini-proje-worker-pool | A pool with a fixed number of worker goroutines, a time limit with `context`. | `THREAD` `TIME` | does not fit | `kod/havuz/`; order not deterministic | H |
+| mini-proje-json-cli | Reads a JSON task list and produces a report sorted by date. | `FORMAT` `STRING` `HEAP` `TIME` | does not fit (in the near term): needs a JSON parser + dates + a sorting library | `kod/gorev/`; deterministic (not if there is an "overdue" computation relative to today, guess) | — |
+| mini-proje-test-paketi | A wallet library; table tests, error tests, example tests, benchmarks, 100% coverage. | `TEST-TOOL` `TODAY` | adaptable: the wallet core is TODAY, tests with `uncle test`; no coverage or benchmarks | `kod/cuzdan/`; deterministic; yes | G, X |
+| mini-proje-rest | A JSON REST note service (HTTP, middleware, clean shutdown). | `NET` `THREAD` `FORMAT` `STRING` `HEAP` | does not fit | `kod/notservis/`; request/response deterministic; needs a network test | — |
+| mini-proje-profil | Finds a slow word counter with pprof and speeds it up. | `DICT` `STRING` `TIME` `LANG-SPECIFIC` | adaptable: once dictionaries arrive; `rdtsc` instead of pprof | `kod/hizlandir/`; counts deterministic, time not | I, C |
 
-### Kitap 03 — Python
+### Book 03 — Python
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-cli | İsim ve yaş sorar, kişisel yanıt verir (`datetime`). | `ZAMAN` | uyarlanır: `clock_gettime` + yıl hesabı elle ya da yılı sor | `kod/selamla/selamla.py`; yıla bağlı, belirlenimci değil | A |
-| mini-proje-sayi-tahmin | Sayı tahmin, deneme sayısını söyler. | `RASTGELE` | uyarlanır | `kod/tahmin/tahmin.py`; sabit tohumla | B |
-| mini-proje-kelime-sayaci | Kelimeleri sayar, en sık üçünü verir. | `SOZLUK` `DIZE` `HEAP` | uyarlanır: sözlük gelince | `kod/kelimeler/kelime_say.py`; belirlenimci (eşitlik sırası tahmin); evet | C |
-| mini-proje-kesir | Sadeleşen, toplanan/çarpılan/karşılaştırılan `Kesir` tipi. | `BUGUN` `DILE-OZGU` | uygun: `struct {pay, payda}` + gcd fonksiyonları; işleç aşırı yükleme ve `__float__` yok | `kod/kesir/`; belirlenimci; evet | — |
-| mini-proje-pipeline | Generator'larla tembel veri işleme hattı. | `DILE-OZGU` `DOLAYLI-CAGRI` | uyarlanır: tek döngüde adım adım işleme; tembellik dersi kaybolur | `kod/pipeline/pipeline.py`; belirlenimci; evet | V |
-| mini-proje-arac | Kirli CSV'yi okur, bozuk satırları atlayıp raporlar, doğru çıkış kodu verir. | `DIZE` `ONDALIK` | uyarlanır: CSV bölme elle; tutarlar ondalıksa sabit noktalı (tahmin) | `kod/satirisle/satirisle.py` + `satislar.csv`; belirlenimci; evet | D |
-| mini-proje-paket | Kelime sayacını kurulabilir, çok modüllü pakete çevirir. | `DILE-OZGU` `SOZLUK` | uyarlanır: M5 çok dosya yeter; `pyproject`/`uv` anlamsız | `kod/arac/`; belirlenimci; evet | T, C |
-| mini-proje-tipli-modul | Protocol kısıtlı generic depo, `mypy --strict` temiz. | `GENERIC` `SOZLUK` `DILE-OZGU` | uygun değil (bugün) | `kod/tipli/depo.py`; belirlenimci | U |
-| mini-proje-async | Kaynakları asyncio ile eşzamanlı denetler, zaman aşımı ve semafor. | `ISPARCACIGI` `ZAMAN` | uygun değil | `kod/eszamanli/denetle.py`; süreler belirlenimci değil | H |
-| mini-proje-test | Tipli çekirdek, %100 kapsam, özellik tabanlı test (hypothesis). | `TEST-ARACI` `DIZE` `DILE-OZGU` | uyarlanır: çekirdek (metin kısaltma, tahmin) + `uncle test` | `kod/dogrula/`; belirlenimci | G |
-| mini-proje-hizlandir | Büyük listede tekrar edenleri bulur; naif vs küme, ölçer. | `SOZLUK` `RASTGELE` `ZAMAN` | uyarlanır: küme elle ya da sıralayarak | `kod/hizlandir/hizlandir.py`; veri rastgele, süre değişken | I |
+| mini-proje-cli | Asks for name and age, gives a personal reply (`datetime`). | `TIME` | adaptable: `clock_gettime` + computing the year by hand, or ask for the year | `kod/selamla/selamla.py`; depends on the year, not deterministic | A |
+| mini-proje-sayi-tahmin | Number guessing, tells the number of tries. | `RANDOM` | adaptable | `kod/tahmin/tahmin.py`; with a fixed seed | B |
+| mini-proje-kelime-sayaci | Counts words, gives the three most frequent. | `DICT` `STRING` `HEAP` | adaptable: once dictionaries arrive | `kod/kelimeler/kelime_say.py`; deterministic (tie order a guess); yes | C |
+| mini-proje-kesir | A `Kesir` (fraction) type that reduces, adds/multiplies and compares. | `TODAY` `LANG-SPECIFIC` | fits: `struct {num, den}` + gcd functions; no operator overloading and no `__float__` | `kod/kesir/`; deterministic; yes | — |
+| mini-proje-pipeline | A lazy data-processing pipeline with generators. | `LANG-SPECIFIC` `INDIRECT-CALL` | adaptable: step-by-step processing in a single loop; the laziness lesson is lost | `kod/pipeline/pipeline.py`; deterministic; yes | V |
+| mini-proje-arac | Reads a dirty CSV, skips and reports bad lines, gives the right exit code. | `STRING` `FLOAT` | adaptable: CSV splitting by hand; fixed point if amounts are decimal (guess) | `kod/satirisle/satirisle.py` + `satislar.csv`; deterministic; yes | D |
+| mini-proje-paket | Turns the word counter into an installable, multi-module package. | `LANG-SPECIFIC` `DICT` | adaptable: M5 multi-file is enough; `pyproject`/`uv` are meaningless | `kod/arac/`; deterministic; yes | T, C |
+| mini-proje-tipli-modul | A Protocol-constrained generic repository, clean under `mypy --strict`. | `GENERIC` `DICT` `LANG-SPECIFIC` | does not fit (today) | `kod/tipli/depo.py`; deterministic | U |
+| mini-proje-async | Checks resources concurrently with asyncio, timeouts and a semaphore. | `THREAD` `TIME` | does not fit | `kod/eszamanli/denetle.py`; durations not deterministic | H |
+| mini-proje-test | A typed core, 100% coverage, property-based tests (hypothesis). | `TEST-TOOL` `STRING` `LANG-SPECIFIC` | adaptable: the core (text shortening, estimation) + `uncle test` | `kod/dogrula/`; deterministic | G |
+| mini-proje-hizlandir | Finds duplicates in a large list; naive vs set, measured. | `DICT` `RANDOM` `TIME` | adaptable: a set by hand or by sorting | `kod/hizlandir/hizlandir.py`; data random, time variable | I |
 
-### Kitap 04 — Zig
+### Book 04 — Zig
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-cli | Argümanla gelen her ismi selamlar, yoksa "Merhaba, dünya!". | `BUGUN` | uygun | `kod/selamla/selamla.zig`; belirlenimci; evet | A |
-| mini-proje-sayi-tahmin | Sayı tahmin oyunu. | `RASTGELE` | uyarlanır | `kod/tahmin/tahmin.zig`; sabit tohumla | B |
-| mini-proje-eval | `(3 + 4) * 2` ifade ağacını yazdırır ve hesaplar. | `ONDALIK` `BUGUN` | uyarlanır: düğümler `struct` + işaretçi, yığında; değer `f64` yerine tamsayı | `kod/eval/eval.zig`; belirlenimci; tamsayı örneklerde evet | — (minicw provası) |
-| mini-proje-kelime-sayaci | stdin'de kelime sıklığı, en sık 10'u sıralı yazar (arena, HashMap). | `HEAP` `SOZLUK` `DIZE` | uyarlanır: sözlük + ayırıcı gelince | `kod/kelimeler/kelimeler.zig`; belirlenimci; evet | C |
-| mini-proje-arac | stdin'den satır satır sayı toplar, bozukları atlayıp raporlar. | `BUGUN` | uygun: tamsayı, `read` + atoi | `kod/satirisle/satirisle.zig`; belirlenimci; evet | D |
-| mini-proje-generic-stack | comptime ile generic `Stack(T)`. | `GENERIC` `HEAP` | uyarlanır: `u64` yığını | `kod/genericstack/stack.zig`; belirlenimci | E, U |
-| mini-proje-proje | `build.zig`'li çok dosyalı istatistik aracı (argv'den sayılar). | `ONDALIK` `BUGUN` `DILE-OZGU` | uyarlanır: M5 çok dosya + `uncle test`; `parseFloat` yerine tamsayı | `kod/arac/`; belirlenimci; evet | T, D |
-| mini-proje-c-cagir | Kendi C kodunu `@cImport` ile Zig'den çağırır. | `FFI` | uygun değil (bağlayıcı ve C ABI yok) | `kod/cinterop/`; belirlenimci | N |
-| mini-proje-test | Büyüyen metin tamponu `Metin`, sızıntı denetimli testler. | `HEAP` `DIZE` `TEST-ARACI` | uygun değil (bugün); HEAP ile birlikte ilk dinamik dize provası | `kod/dogrula/metin.zig`; belirlenimci | G |
-| mini-proje-hizlandir | Büyük `f32` dizisi toplamını skaler ve SIMD ile ölçer. | `SIMD` `ONDALIK` `ZAMAN` | uygun değil | `kod/hizlandir/hizlandir.zig`; süre değişken | I, Q |
-| mini-proje-kutuphane | Sabit kapasiteli generic halka tampon `Halka(T)`. | `GENERIC` | uyarlanır: `u64` halka `static`'te | `kod/idiomatik/halka.zig`; belirlenimci | E |
+| mini-proje-cli | Greets every name given as an argument, otherwise "Merhaba, dünya!" (Hello, world!). | `TODAY` | fits | `kod/selamla/selamla.zig`; deterministic; yes | A |
+| mini-proje-sayi-tahmin | A number-guessing game. | `RANDOM` | adaptable | `kod/tahmin/tahmin.zig`; with a fixed seed | B |
+| mini-proje-eval | Prints and evaluates the expression tree of `(3 + 4) * 2`. | `FLOAT` `TODAY` | adaptable: nodes as `struct` + pointers, on the stack; integer values instead of `f64` | `kod/eval/eval.zig`; deterministic; yes for integer examples | — (rehearsal for minicw) |
+| mini-proje-kelime-sayaci | Word frequency on stdin, prints the top 10 sorted (arena, HashMap). | `HEAP` `DICT` `STRING` | adaptable: once a dictionary + allocator arrive | `kod/kelimeler/kelimeler.zig`; deterministic; yes | C |
+| mini-proje-arac | Sums numbers from stdin line by line, skips and reports bad ones. | `TODAY` | fits: integers, `read` + atoi | `kod/satirisle/satirisle.zig`; deterministic; yes | D |
+| mini-proje-generic-stack | A generic `Stack(T)` with comptime. | `GENERIC` `HEAP` | adaptable: a `u64` stack | `kod/genericstack/stack.zig`; deterministic | E, U |
+| mini-proje-proje | A multi-file statistics tool with `build.zig` (numbers from argv). | `FLOAT` `TODAY` `LANG-SPECIFIC` | adaptable: M5 multi-file + `uncle test`; integers instead of `parseFloat` | `kod/arac/`; deterministic; yes | T, D |
+| mini-proje-c-cagir | Calls its own C code from Zig with `@cImport`. | `FFI` | does not fit (no linker and no C ABI) | `kod/cinterop/`; deterministic | N |
+| mini-proje-test | A growable text buffer `Metin` (text), tests with leak checking. | `HEAP` `STRING` `TEST-TOOL` | does not fit (today); together with HEAP, the first rehearsal for dynamic strings | `kod/dogrula/metin.zig`; deterministic | G |
+| mini-proje-hizlandir | Measures the sum of a large `f32` array with scalar code and SIMD. | `SIMD` `FLOAT` `TIME` | does not fit | `kod/hizlandir/hizlandir.zig`; time variable | I, Q |
+| mini-proje-kutuphane | A fixed-capacity generic ring buffer `Halka(T)` (ring). | `GENERIC` | adaptable: a `u64` ring in a `static` | `kod/idiomatik/halka.zig`; deterministic | E |
 
-### Kitap 05 — C
+### Book 05 — C
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-cli | Argümanla gelen isimleri selamlar. | `BUGUN` | uygun | `kod/selamla/selamla.c`; belirlenimci; evet | A |
-| mini-proje-sayi-tahmin | Sayı tahmin, eksik/hatalı girdiye savunma. | `RASTGELE` | uyarlanır (`rand`+`time` tohumu yerine ham kaynak) | `kod/tahmin/tahmin.c`; sabit tohumla | B |
-| mini-proje-ters-cevir | Tamsayı dizisini yerinde ters çevirir; işaretsiz taşma tuzağı. | `BUGUN` | uygun (Erkin'de karşılaştırma zaten işaretsiz: aynı tuzak öğretilebilir) | `kod/tersle/tersle.c`; belirlenimci; evet | K |
-| mini-proje-vektor | `malloc/realloc` ile iki katına büyüyen tamsayı vektörü. | `HEAP` | uyarlanır: `mmap`'la elle ayırıcı; asıl istediği heap | `kod/vektor/vektor.c`; belirlenimci; evet | — |
-| mini-proje-bayraklar | Bir bayttaki cihaz durum bayraklarını maskelerle yönetir. | `BUGUN` | uygun | `kod/bayraklar/bayraklar.c`; belirlenimci; evet | L |
-| mini-proje-sayac | stdin'de satır/kelime/karakter sayar (`wc` kardeşi). | `BUGUN` | uygun: gerçek `wc` ile karşılaştırma hazır | `kod/sayac/sayac.c`; belirlenimci; evet, `wc` ile de | C |
-| mini-proje-ub-avi | 5 kasıtlı tanımsız davranışı sanitizer'la bulup düzeltir. | `DILE-OZGU` | uygun değil: Erkin'de UB yok (her işlemin anlamı tanımlı, taşma sarar); ders "Erkin neden UB'siz" belgesine dönüşebilir | `kod/ubavi/`; düzeltilmiş sürüm belirlenimci | — |
-| mini-proje-adt | Opaque işaretçili, çok dosyalı yığın ADT kütüphanesi. | `BUGUN` `HEAP` | uyarlanır: M5 `pub` ile gizleme var; kapasite sabitlenirse BUGUN | `kod/yigin/`; belirlenimci; evet | E, T |
-| mini-proje-make | Makefile'lı, sanitizer hedefli çok dosyalı proje iskeleti. | `DILE-OZGU` `BUGUN` | uyarlanır: Erkin'de iskeleti `uncle new` + çok dosya verir; Makefile anlamsız | `kod/arac/`; belirlenimci | T |
-| mini-proje-test | Taşma güvenli `aralik` modülü (kenetleme, güvenli ortalama), %100 kapsam. | `BUGUN` `TEST-ARACI` | uygun: çekirdek + `uncle test`; kapsam ölçümü yok | `kod/dogrula/`; belirlenimci; evet | G |
-| mini-proje-hizlandir | Parçacık sisteminde AoS ve SoA yerleşimini ölçer. | `ONDALIK` `ZAMAN` | uyarlanır: tamsayı parçacık + `rdtsc`; yerleşim dersi Erkin `struct`'ıyla geçerli | `kod/hizlandir/hizlandir.c`; süre değişken | I |
-| mini-proje-ring-buffer | Dinamik belleksiz, sabit kapasiteli FIFO halka tampon. | `BUGUN` | uygun | `kod/ringbuffer/`; belirlenimci; evet | E |
+| mini-proje-cli | Greets the names given as arguments. | `TODAY` | fits | `kod/selamla/selamla.c`; deterministic; yes | A |
+| mini-proje-sayi-tahmin | Number guessing, defending against missing/bad input. | `RANDOM` | adaptable (a raw source instead of a `rand`+`time` seed) | `kod/tahmin/tahmin.c`; with a fixed seed | B |
+| mini-proje-ters-cevir | Reverses an integer array in place; the unsigned overflow trap. | `TODAY` | fits (in Erkin comparison is already unsigned: the same trap can be taught) | `kod/tersle/tersle.c`; deterministic; yes | K |
+| mini-proje-vektor | An integer vector that doubles in size with `malloc/realloc`. | `HEAP` | adaptable: a hand-written allocator over `mmap`; what it really wants is a heap | `kod/vektor/vektor.c`; deterministic; yes | — |
+| mini-proje-bayraklar | Manages the device status flags in a byte with masks. | `TODAY` | fits | `kod/bayraklar/bayraklar.c`; deterministic; yes | L |
+| mini-proje-sayac | Counts lines/words/characters on stdin (a sibling of `wc`). | `TODAY` | fits: comparison with the real `wc` is ready | `kod/sayac/sayac.c`; deterministic; yes, against `wc` too | C |
+| mini-proje-ub-avi | Finds and fixes 5 deliberate pieces of undefined behaviour with sanitizers. | `LANG-SPECIFIC` | does not fit: Erkin has no UB (every operation's meaning is defined, overflow wraps); the lesson could become a "why Erkin has no UB" document | `kod/ubavi/`; the fixed version is deterministic | — |
+| mini-proje-adt | A multi-file stack ADT library with opaque pointers. | `TODAY` `HEAP` | adaptable: M5 `pub` gives hiding; TODAY if the capacity is fixed | `kod/yigin/`; deterministic; yes | E, T |
+| mini-proje-make | A multi-file project skeleton with a Makefile and sanitizer targets. | `LANG-SPECIFIC` `TODAY` | adaptable: in Erkin `uncle new` + multi-file give the skeleton; a Makefile is meaningless | `kod/arac/`; deterministic | T |
+| mini-proje-test | An overflow-safe `aralik` (range) module (clamping, safe mean), 100% coverage. | `TODAY` `TEST-TOOL` | fits: the core + `uncle test`; no coverage measurement | `kod/dogrula/`; deterministic; yes | G |
+| mini-proje-hizlandir | Measures AoS and SoA layouts in a particle system. | `FLOAT` `TIME` | adaptable: integer particles + `rdtsc`; the layout lesson holds with Erkin `struct`s | `kod/hizlandir/hizlandir.c`; time variable | I |
+| mini-proje-ring-buffer | A fixed-capacity FIFO ring buffer without dynamic memory. | `TODAY` | fits | `kod/ringbuffer/`; deterministic; yes | E |
 
-### Kitap 06 — Ada
+### Book 06 — Ada
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-cli | İsim alıp selamlar, yoksa kullanım talimatı. | `BUGUN` | uygun | `kod/selamla/`; belirlenimci; evet | A |
-| mini-proje-sayi-tahmin | Sayı tahmin, deneme sayısı. | `RASTGELE` | uyarlanır | `kod/tahmin/`; sabit tohumla | B |
-| mini-proje-birim-donusum | km↔mil, °C↔°F dönüştürücü, birim güvenli tiplerle. | `ONDALIK` `DILE-OZGU` | uyarlanır: sabit noktalı; "ayrık birim tipi" fikri `types` kontratıyla ilginç bir genişleme olur (tahmin) | `kod/birimler/`; belirlenimci; ondalık biçimiyle kısmen | — |
-| mini-proje-adt | Private tipli, 10 elemanlı tamsayı yığını. | `BUGUN` | uygun | `kod/yigin/`; belirlenimci; evet | E |
-| mini-proje-sekiller | Daire/dikdörtgen/üçgen alan ve çevresi. | `ONDALIK` `BICIM` | uyarlanır: π ve bilimsel gösterim (`2.82743E+01`) gerekir | `kod/sekiller/`; belirlenimci; bayt bayt değil | — |
-| mini-proje-hesap | `hesap 10 + 5` CLI hesap makinesi, sıfıra bölme istisnası. | `BUGUN` `DILE-OZGU` | uygun: istisna yerine hata kodu/mesaj; sıfır denetimi elle | `kod/hesap/`; belirlenimci; evet | — |
-| mini-proje-kuyruk | Generic sınırlı FIFO kuyruk, doluluk/boşlukta istisna. | `GENERIC` `DILE-OZGU` | uyarlanır: `u64` kuyruk | `kod/kuyruk/`; belirlenimci | E, U |
-| mini-proje-uretici-tuketici | Görev + protected nesneyle üretici-tüketici, toplam 210 doğrulanır. | `ISPARCACIGI` | uygun değil | `kod/ureticituketici/`; toplam belirlenimci | H |
-| mini-proje-siralama | `Pre/Post` sözleşmeli sıralama ve ikili arama. | `BUGUN` `KANIT` | uygun: algoritma BUGUN; sözleşmeler çalışma anı denetimi olarak elle | `kod/siralama/`; belirlenimci; evet | — |
-| mini-proje-aorte | SPARK ile çalışma anı hatası yokluğu kanıtlanmış tamsayı hesap kütüphanesi. | `KANIT` `DILE-OZGU` | uyarlanır: hesaplar BUGUN; kanıt yok | `kod/aorte/`; çıktı belirlenimci; kanıt sonucu karşılaştırılamaz | — |
-| mini-proje-ikili-arama | Döngü değişmeziyle kanıtlanmış ikili arama. | `KANIT` `BUGUN` | uyarlanır: arama BUGUN, kanıt yok | `kod/ikiliarama/`; belirlenimci; çıktı evet | — |
-| mini-proje-cift-dogrulama | Aynı modülü gnattest ve gnatprove ile çift doğrular. | `KANIT` `TEST-ARACI` `DILE-OZGU` | uyarlanır: test yarısı `uncle test`'le | `kod/ciftdogrulama/`; belirlenimci | G |
-| mini-proje-durum-makinesi | Önkoşullu trafik sinyali durum makinesi, geçersiz geçişi reddeder. | `BUGUN` `KANIT` | uygun | `kod/durummakinesi/`; belirlenimci; evet | F |
+| mini-proje-cli | Takes a name and greets, otherwise usage instructions. | `TODAY` | fits | `kod/selamla/`; deterministic; yes | A |
+| mini-proje-sayi-tahmin | Number guessing, number of tries. | `RANDOM` | adaptable | `kod/tahmin/`; with a fixed seed | B |
+| mini-proje-birim-donusum | km↔mile, °C↔°F converter with unit-safe types. | `FLOAT` `LANG-SPECIFIC` | adaptable: fixed point; the "distinct unit type" idea would be an interesting extension with the `types` contract (guess) | `kod/birimler/`; deterministic; partly, given the decimal format | — |
+| mini-proje-adt | A 10-element integer stack with a private type. | `TODAY` | fits | `kod/yigin/`; deterministic; yes | E |
+| mini-proje-sekiller | Area and perimeter of circle/rectangle/triangle. | `FLOAT` `FORMAT` | adaptable: needs π and scientific notation (`2.82743E+01`) | `kod/sekiller/`; deterministic; not byte for byte | — |
+| mini-proje-hesap | A CLI calculator `hesap 10 + 5`, a division-by-zero exception. | `TODAY` `LANG-SPECIFIC` | fits: an error code/message instead of an exception; the zero check by hand | `kod/hesap/`; deterministic; yes | — |
+| mini-proje-kuyruk | A generic bounded FIFO queue, exceptions when full/empty. | `GENERIC` `LANG-SPECIFIC` | adaptable: a `u64` queue | `kod/kuyruk/`; deterministic | E, U |
+| mini-proje-uretici-tuketici | Producer-consumer with a task + a protected object, the total 210 is verified. | `THREAD` | does not fit | `kod/ureticituketici/`; the total is deterministic | H |
+| mini-proje-siralama | Sorting and binary search with `Pre/Post` contracts. | `TODAY` `PROOF` | fits: the algorithm is TODAY; contracts by hand as run-time checks | `kod/siralama/`; deterministic; yes | — |
+| mini-proje-aorte | An integer arithmetic library proven free of run-time errors with SPARK. | `PROOF` `LANG-SPECIFIC` | adaptable: the computations are TODAY; no proof | `kod/aorte/`; output deterministic; the proof result cannot be compared | — |
+| mini-proje-ikili-arama | Binary search proven with a loop invariant. | `PROOF` `TODAY` | adaptable: the search is TODAY, no proof | `kod/ikiliarama/`; deterministic; output yes | — |
+| mini-proje-cift-dogrulama | Verifies the same module twice with gnattest and gnatprove. | `PROOF` `TEST-TOOL` `LANG-SPECIFIC` | adaptable: the test half with `uncle test` | `kod/ciftdogrulama/`; deterministic | G |
+| mini-proje-durum-makinesi | A traffic-signal state machine with preconditions, rejects invalid transitions. | `TODAY` `PROOF` | fits | `kod/durummakinesi/`; deterministic; yes | F |
 
-### Kitap 07 — Solidity
+### Book 07 — Solidity
 
-Bütün Solidity projeleri EVM'de çalışır ve Foundry/Hardhat ile test edilir. Bugünkü Erkin'de anlamları
-yok; "mantık simülasyonu" (bakiye defteri, oylama kuralları) x86'da tamsayı + sözlükle yazılabilir ama
-gerçek ders (gas, `payable`, reentrancy, proxy) EVM hedefi ister.
+All Solidity projects run on the EVM and are tested with Foundry/Hardhat. They have no meaning in today's Erkin; a
+"logic simulation" (a balance ledger, voting rules) can be written on x86 with integers + a dictionary, but the real
+lesson (gas, `payable`, reentrancy, proxies) needs an EVM target.
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-sayac | Sıfırda azaltmayı reddeden zincir üstü sayaç, Foundry testleri. | `EVM` `BUGUN` | uyarlanır: mantık BUGUN, zincir yok | `kod/sayac/`; belirlenimci | X |
-| mini-proje-cuzdan | ETH yatırıp çekilen basit cüzdan (`mapping`, `payable`). | `EVM` `SOZLUK` | uygun değil (EVM yok) | `kod/mini-cuzdan/`; belirlenimci | X |
-| mini-proje-gas-optimizasyon | Kayıt defterinin paketsiz ve paketli sürümlerinin gas farkını ölçer. | `EVM` `DILE-OZGU` | uygun değil (gas EVM'ye özgü; bit paketleme kısmı BUGUN) | `kod/gas-optimizasyon/`; gas sayıları belirlenimci | — |
-| mini-proje-oylama | `struct` dizisi, `mapping`, aşama `enum`'lu oylama. | `EVM` `SOZLUK` | uyarlanır (simülasyon olarak) | `kod/oylama/`; belirlenimci | X |
-| mini-proje-token-transfer | Toplu token dağıtımı; custom error, event, `try/catch`. | `EVM` `SOZLUK` `DILE-OZGU` | uygun değil | `kod/token-transfer/`; belirlenimci | X |
-| mini-proje-ownable-pausable | Sahiplik + duraklatma desenlerini kalıtımla kasaya uygular. | `EVM` `SOZLUK` `DILE-OZGU` | uygun değil | `kod/ownable-pausable/`; belirlenimci | X |
-| mini-proje-kendi-token | ERC-20 token'ı anvil'e deploy edip `cast` ile transfer eder. | `EVM` `SOZLUK` | uygun değil | `kod/kendi-token/`; belirlenimci | X |
-| mini-proje-bul-duzelt | `SavunmasizStaking`'te iki güvenlik açığını bulup düzeltir. | `EVM` `DILE-OZGU` | uygun değil | `kod/bul-duzelt/`; belirlenimci | X |
-| mini-proje-kasa-taslak | Arz/çekim kasası, fuzz ve invariant testleri. | `EVM` `SOZLUK` `TEST-ARACI` | uygun değil | `kod/kasa-taslak/`; fuzz rastgele | X |
-| mini-proje-uups | UUPS proxy ile kasayı v1'den v2'ye yükseltir. | `EVM` `DILE-OZGU` | uygun değil | `kod/uups-proxy/`; belirlenimci | X |
-| mini-proje-hardhat-deploy | Foundry döngüsünü Hardhat ile tekrarlar. | `EVM` `DILE-OZGU` | uygun değil (araç dersi) | `kod/hardhat-ornek/`; belirlenimci | — |
-| mini-proje-mini-audit | Verilen kontrata denetim listesini uygular. | `EVM` `DILE-OZGU` | uygun değil (okuma/denetim alıştırması) | **ayrı kod yok** (kontrat md içinde) | X |
+| mini-proje-sayac | An on-chain counter that refuses to decrement at zero, Foundry tests. | `EVM` `TODAY` | adaptable: the logic is TODAY, no chain | `kod/sayac/`; deterministic | X |
+| mini-proje-cuzdan | A simple wallet for depositing and withdrawing ETH (`mapping`, `payable`). | `EVM` `DICT` | does not fit (no EVM) | `kod/mini-cuzdan/`; deterministic | X |
+| mini-proje-gas-optimizasyon | Measures the gas difference between unpacked and packed versions of a registry. | `EVM` `LANG-SPECIFIC` | does not fit (gas is EVM-specific; the bit-packing part is TODAY) | `kod/gas-optimizasyon/`; gas numbers deterministic | — |
+| mini-proje-oylama | Voting with an array of `struct`s, a `mapping` and a phase `enum`. | `EVM` `DICT` | adaptable (as a simulation) | `kod/oylama/`; deterministic | X |
+| mini-proje-token-transfer | Bulk token distribution; custom errors, events, `try/catch`. | `EVM` `DICT` `LANG-SPECIFIC` | does not fit | `kod/token-transfer/`; deterministic | X |
+| mini-proje-ownable-pausable | Applies the ownership + pausing patterns to a vault through inheritance. | `EVM` `DICT` `LANG-SPECIFIC` | does not fit | `kod/ownable-pausable/`; deterministic | X |
+| mini-proje-kendi-token | Deploys an ERC-20 token to anvil and transfers it with `cast`. | `EVM` `DICT` | does not fit | `kod/kendi-token/`; deterministic | X |
+| mini-proje-bul-duzelt | Finds and fixes two security holes in `SavunmasizStaking` (vulnerable staking). | `EVM` `LANG-SPECIFIC` | does not fit | `kod/bul-duzelt/`; deterministic | X |
+| mini-proje-kasa-taslak | A deposit/withdrawal vault, fuzz and invariant tests. | `EVM` `DICT` `TEST-TOOL` | does not fit | `kod/kasa-taslak/`; fuzz is random | X |
+| mini-proje-uups | Upgrades the vault from v1 to v2 with a UUPS proxy. | `EVM` `LANG-SPECIFIC` | does not fit | `kod/uups-proxy/`; deterministic | X |
+| mini-proje-hardhat-deploy | Repeats the Foundry cycle with Hardhat. | `EVM` `LANG-SPECIFIC` | does not fit (a tooling lesson) | `kod/hardhat-ornek/`; deterministic | — |
+| mini-proje-mini-audit | Applies an audit checklist to a given contract. | `EVM` `LANG-SPECIFIC` | does not fit (a reading/auditing exercise) | **no separate code** (the contract is in the md) | X |
 
-### Kitap 08 — x86-64 assembly
+### Book 08 — x86-64 assembly
 
-Başvuru kodları kısım dizinlerinde; proje↔dosya eşleşmesi dosya adından çıkarıldı **(tahmin)**.
+The reference code is in per-part directories; the project↔file mapping was derived from the file names **(guess)**.
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-selam | İki satır yazıp seçilen çıkış koduyla biter (NASM ve AT&T). | `BUGUN` | uygun: stdout + çıkış kodu aynı; iki sözdizimi dersi yok | `kod/kisim-0/selam_intel.asm`, `selam_att.s`; belirlenimci; evet | J |
-| mini-proje-bayt-duzeni | Farklı boyutlu değerlerin bellekteki baytlarını objdump/gdb ile gözler. | `BUGUN` `DILE-OZGU` | uyarlanır: ilk değerli `static` + `load8` ile baytları programın kendisi döker | `kod/kisim-1/bayt.asm` vb.; belirlenimci; evet (döküm biçimi seçilirse) | W |
-| mini-proje-dizi-topla | Tamsayı dizisini `taban+indeks×ölçek` ile toplar. | `BUGUN` | uygun | `kod/kisim-2/topla.asm`; belirlenimci; evet (çıkış kodu) | K |
-| mini-proje-bit-taban | popcount ve sayıyı hex metne çevirme. | `BUGUN` | uygun | `kod/kisim-3/popcount.asm`, `tohex.asm`; belirlenimci; evet | L |
-| mini-proje-fizzbuzz | 1–15 FizzBuzz, `div` ile kalan, ondalık yazdırma. | `BUGUN` | uygun | `kod/kisim-4/fizzbuzz.asm`; belirlenimci; evet | M |
-| mini-proje-c-kutuphane | System V ABI'ye uyan asm kütüphanesini C'den çağırır. | `FFI` | uygun değil (Erkin çağrı biçimi System V değil, bağlayıcı yok) | `kod/kisim-5/mathlib.asm`, `main.c`; belirlenimci | N |
-| mini-proje-strlib | Elle `strlen`, `strcpy`, `memcmp`. | `BUGUN` `FFI` | uygun: Erkin fonksiyonu olarak BUGUN; C'den test sürücüsü kısmı FFI | `kod/kisim-6/strlib.asm`; belirlenimci; evet | O |
-| mini-proje-optimize-et | Sıcak C fonksiyonunu asm'de yeniden yazıp ölçer. | `FFI` `ZAMAN` | uyarlanır: Erkin sürümüyle `raw` sürümü karşılaştırılır | `kod/kisim-7/topla_c.c`, `topla_asm.asm`, `surucu.c`; sonuç belirlenimci, süre değil | P, I |
-| mini-proje-nokta-carpimi | `float` nokta çarpımı, skaler vs SSE. | `SIMD` `ONDALIK` `FFI` | uygun değil | `kod/kisim-8/dot_scalar.asm`, `dot_simd.asm`, `dotdrv.c`; sonuç belirlenimci (yuvarlama sırası farkıyla) | Q |
-| mini-proje-cat | libc'siz `cat`: argv'den dosya adı, `open/read/write/close`. | `BUGUN` | uygun: Erkin'in bugünkü en doğal projesi | `kod/kisim-9/mycat.asm`; belirlenimci; evet (`cat` ile de) | R |
-| mini-proje-sicak-dongu | Dallanma sınırlı döngüyü dalsız yapıp `rdtsc` ile ölçer. | `ZAMAN` `FFI` | uyarlanır: Erkin karşılaştırmaları zaten `setcc` ile dalsız; `rdtsc` `raw` ile | `kod/kisim-10/branch.c`, `branchless.c`, `rdtsc.asm`; süre değişken | I |
-| mini-proje-crackme | Kendi yazdığı crackme'yi gdb ile çözer (beyaz şapka). | `BUGUN` `DILE-OZGU` | uyarlanır: crackme Erkin'de yazılabilir; analiz gdb ile | `kod/kisim-11/crackme.c`; belirlenimci | — |
+| mini-proje-selam | Writes two lines and ends with a chosen exit code (NASM and AT&T). | `TODAY` | fits: stdout + exit code identical; no two-syntax lesson | `kod/kisim-0/selam_intel.asm`, `selam_att.s`; deterministic; yes | J |
+| mini-proje-bayt-duzeni | Observes the in-memory bytes of values of different sizes with objdump/gdb. | `TODAY` `LANG-SPECIFIC` | adaptable: the program dumps the bytes itself with an initialised `static` + `load8` | `kod/kisim-1/bayt.asm` etc.; deterministic; yes (if a dump format is chosen) | W |
+| mini-proje-dizi-topla | Sums an integer array with `base+index×scale`. | `TODAY` | fits | `kod/kisim-2/topla.asm`; deterministic; yes (exit code) | K |
+| mini-proje-bit-taban | popcount and converting a number to hex text. | `TODAY` | fits | `kod/kisim-3/popcount.asm`, `tohex.asm`; deterministic; yes | L |
+| mini-proje-fizzbuzz | FizzBuzz 1–15, remainder with `div`, decimal printing. | `TODAY` | fits | `kod/kisim-4/fizzbuzz.asm`; deterministic; yes | M |
+| mini-proje-c-kutuphane | Calls an asm library that follows the System V ABI from C. | `FFI` | does not fit (Erkin's calling convention is not System V, no linker) | `kod/kisim-5/mathlib.asm`, `main.c`; deterministic | N |
+| mini-proje-strlib | Hand-written `strlen`, `strcpy`, `memcmp`. | `TODAY` `FFI` | fits: TODAY as Erkin functions; the test driver from C is the FFI part | `kod/kisim-6/strlib.asm`; deterministic; yes | O |
+| mini-proje-optimize-et | Rewrites a hot C function in asm and measures it. | `FFI` `TIME` | adaptable: the Erkin version is compared with a `raw` version | `kod/kisim-7/topla_c.c`, `topla_asm.asm`, `surucu.c`; result deterministic, time not | P, I |
+| mini-proje-nokta-carpimi | `float` dot product, scalar vs SSE. | `SIMD` `FLOAT` `FFI` | does not fit | `kod/kisim-8/dot_scalar.asm`, `dot_simd.asm`, `dotdrv.c`; result deterministic (up to rounding-order differences) | Q |
+| mini-proje-cat | `cat` without libc: file name from argv, `open/read/write/close`. | `TODAY` | fits: the most natural project for today's Erkin | `kod/kisim-9/mycat.asm`; deterministic; yes (against `cat` too) | R |
+| mini-proje-sicak-dongu | Makes a branch-bound loop branchless and measures it with `rdtsc`. | `TIME` `FFI` | adaptable: Erkin comparisons are already branchless with `setcc`; `rdtsc` with `raw` | `kod/kisim-10/branch.c`, `branchless.c`, `rdtsc.asm`; time variable | I |
+| mini-proje-crackme | Solves its own crackme with gdb (white hat). | `TODAY` `LANG-SPECIFIC` | adaptable: the crackme can be written in Erkin; the analysis with gdb | `kod/kisim-11/crackme.c`; deterministic | — |
 
-### Kitap 09 — ARM64 assembly
+### Book 09 — ARM64 assembly
 
-Kullanıcı kipindeki projelerin hepsi Erkin x86-64'te "aynı çıktı" olarak yazılabilir (**uyarlanır**);
-arm64'e özgü ders (barrel shifter, `ldp/stp`, `madd`) M7 arm64 hedefini bekler.
+All the user-mode projects can be written in Erkin on x86-64 as "the same output" (**adaptable**); the
+arm64-specific lesson (barrel shifter, `ldp/stp`, `madd`) waits for the M7 arm64 target.
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-selam | İki satır yazıp temiz çıkan ilk ARM64 programı. | `HEDEF-ARM64` | uyarlanır (x86'da BUGUN) | `kod/kisim-0/selam.s`; belirlenimci; evet | J |
-| mini-proje-yolculuk | Değeri register→bellek→register taşıyıp qemu'da adım adım izler. | `HEDEF-ARM64` `DILE-OZGU` | uyarlanır | `kod/kisim-1/yolculuk.s`; belirlenimci | W |
-| mini-proje-dizi | Diziyi `ldp/stp` ile ikişer ikişer kopyalar. | `HEDEF-ARM64` `DILE-OZGU` | uyarlanır (kopya BUGUN) | `kod/kisim-2/kopya.s`; belirlenimci | K |
-| mini-proje-barrel | Kaydırmayı komut içine katarak indeksleme ve çarpma. | `HEDEF-ARM64` `DILE-OZGU` | uyarlanır (anlam BUGUN, ders arm64'e özgü) | `kod/kisim-3/barrel.s`; belirlenimci | L |
-| mini-proje-fizzbuzz | 1–20 FizzBuzz, `write` ile. | `HEDEF-ARM64` | uyarlanır (x86'da BUGUN) | `kod/kisim-4/fizzbuzz.s`; belirlenimci; evet | M |
-| mini-proje-c-kutuphane | AAPCS64'e uyan `kare` ve `ebob`'u C'den çağırır. | `HEDEF-ARM64` `FFI` | uygun değil (ebob çekirdeği BUGUN) | `kod/kisim-5/matematik.s`, `main.c`; belirlenimci | N |
-| mini-proje-metin | Elle `strlen` ve `memcpy`, metni kopyalayıp basar. | `HEDEF-ARM64` | uyarlanır (x86'da BUGUN) | `kod/kisim-6/strlen.s`, `metinisle.s`; belirlenimci; evet | O |
-| mini-proje-sicak-fonksiyon | Kareler toplamını `madd` ile asm'de yazar, C'ye diker. | `HEDEF-ARM64` `FFI` | uyarlanır (kareler toplamı BUGUN) | `kod/kisim-7/hizli.s`, `anamain.c`; belirlenimci | P |
-| mini-proje-nokta-carpim | Nokta çarpımı skaler vs NEON, qemu ölçüm sınırı açık. | `HEDEF-ARM64` `SIMD` `ONDALIK` `FFI` | uygun değil | `kod/kisim-8/nokta.s`, `noktamain.c`; sonuç belirlenimci | Q |
-| mini-proje-cat | libc'siz `cat`. | `HEDEF-ARM64` | uyarlanır (x86'da BUGUN) | `kod/kisim-9/cat.s`; belirlenimci; evet | R |
-| mini-proje-olcum | Dizi toplamını tek ve dört biriktiriciyle ölçer. | `HEDEF-ARM64` `ZAMAN` `FFI` | uyarlanır | `kod/kisim-10/dongu.s`, `main.c`; toplam belirlenimci, süre değil | I |
-| mini-proje-baremetal | Linker script + yığın kurup UART'a tek satır basan çıplak program. | `HEDEF-ARM64` `CIPLAK` | uygun değil | `kod/kisim-11/boot.s`, `link.ld`; belirlenimci (qemu çıktısı) | S |
+| mini-proje-selam | A first ARM64 program that writes two lines and exits cleanly. | `TARGET-ARM64` | adaptable (TODAY on x86) | `kod/kisim-0/selam.s`; deterministic; yes | J |
+| mini-proje-yolculuk | Moves a value register→memory→register and traces it step by step in qemu. | `TARGET-ARM64` `LANG-SPECIFIC` | adaptable | `kod/kisim-1/yolculuk.s`; deterministic | W |
+| mini-proje-dizi | Copies an array two elements at a time with `ldp/stp`. | `TARGET-ARM64` `LANG-SPECIFIC` | adaptable (the copy is TODAY) | `kod/kisim-2/kopya.s`; deterministic | K |
+| mini-proje-barrel | Indexing and multiplication by folding the shift into the instruction. | `TARGET-ARM64` `LANG-SPECIFIC` | adaptable (the meaning is TODAY, the lesson is arm64-specific) | `kod/kisim-3/barrel.s`; deterministic | L |
+| mini-proje-fizzbuzz | FizzBuzz 1–20, with `write`. | `TARGET-ARM64` | adaptable (TODAY on x86) | `kod/kisim-4/fizzbuzz.s`; deterministic; yes | M |
+| mini-proje-c-kutuphane | Calls AAPCS64-conforming `kare` (square) and `ebob` (gcd) from C. | `TARGET-ARM64` `FFI` | does not fit (the gcd core is TODAY) | `kod/kisim-5/matematik.s`, `main.c`; deterministic | N |
+| mini-proje-metin | Hand-written `strlen` and `memcpy`, copies a text and prints it. | `TARGET-ARM64` | adaptable (TODAY on x86) | `kod/kisim-6/strlen.s`, `metinisle.s`; deterministic; yes | O |
+| mini-proje-sicak-fonksiyon | Writes a sum of squares in asm with `madd` and stitches it into C. | `TARGET-ARM64` `FFI` | adaptable (the sum of squares is TODAY) | `kod/kisim-7/hizli.s`, `anamain.c`; deterministic | P |
+| mini-proje-nokta-carpim | Dot product scalar vs NEON, with the qemu measurement limit stated. | `TARGET-ARM64` `SIMD` `FLOAT` `FFI` | does not fit | `kod/kisim-8/nokta.s`, `noktamain.c`; result deterministic | Q |
+| mini-proje-cat | `cat` without libc. | `TARGET-ARM64` | adaptable (TODAY on x86) | `kod/kisim-9/cat.s`; deterministic; yes | R |
+| mini-proje-olcum | Measures an array sum with one and with four accumulators. | `TARGET-ARM64` `TIME` `FFI` | adaptable | `kod/kisim-10/dongu.s`, `main.c`; sum deterministic, time not | I |
+| mini-proje-baremetal | A bare program that sets up a linker script + stack and prints one line to the UART. | `TARGET-ARM64` `BARE` | does not fit | `kod/kisim-11/boot.s`, `link.ld`; deterministic (qemu output) | S |
 
-### Kitap 10 — RISC-V assembly
+### Book 10 — RISC-V assembly
 
-| Proje | Ne yapar | Etiketler | Uygunluk | Ölçüm | Benzer |
+| Project | What it does | Tags | Fit | Measurement | Similar |
 |---|---|---|---|---|---|
-| mini-proje-merhaba | İki satır yazıp temiz çıkan ilk RISC-V programı. | `HEDEF-RISCV` | uyarlanır (x86'da BUGUN) | `kod/kisim-0/merhaba.s`; belirlenimci; evet | J |
-| mini-proje-yolculuk | Bellekteki diziyi register'a taşıyıp toplar (işaretçi ilerleterek). | `HEDEF-RISCV` | uyarlanır (x86'da BUGUN) | `kod/kisim-1/yolculuk.s`; belirlenimci; evet | K, W |
-| mini-proje-indeksleme | Aynı diziyi sabit taban + indeksle gezip toplar. | `HEDEF-RISCV` | uyarlanır (x86'da BUGUN) | `kod/kisim-2/indeksleme.s`; belirlenimci; evet | K |
-| mini-proje-bitler | popcount + sayının ikilik gösterimi. | `HEDEF-RISCV` | uyarlanır (x86'da BUGUN) | `kod/kisim-3/bitler.s`; belirlenimci; evet | L |
-| mini-proje-fizzbuzz | 1–20 FizzBuzz, M genişletmesi (donanım bölme) olmadan. | `HEDEF-RISCV` | uyarlanır: bölmesiz kalan hesabı Erkin'de de ilginç alıştırma | `kod/kisim-4/fizzbuzz.s`; belirlenimci; evet | M |
-| mini-proje-kutuphane | Çağrı sözleşmesine uyan üç asm fonksiyonunu C'den çağırır. | `HEDEF-RISCV` `FFI` | uygun değil | `kod/kisim-5/kutuphane.s`, `ana.c`; belirlenimci | N |
-| mini-proje-strlen-memcpy | Elle `strlen`/`memcpy` ve struct ofsetli kayıt işleme. | `HEDEF-RISCV` | uyarlanır (x86'da BUGUN: `struct` + `load/store`) | `kod/kisim-6/` (`mini_kayit.s`, `blok_kopya.s` tahmin); belirlenimci | O |
-| mini-proje-sicak-fonksiyon | Tamsayı nokta çarpımını C'de ve asm'de yazıp karşılaştırır. | `HEDEF-RISCV` `FFI` | uyarlanır (tamsayı nokta çarpımı BUGUN) | `kod/kisim-7/nokta.c`, `nokta_asm.s`; belirlenimci; evet | P, Q |
-| mini-proje-rv64i-vs-rv64gc | Çarpmayı RV64I (kaydır-topla) ve M (`mul`) ile yazıp kodu karşılaştırır. | `HEDEF-RISCV` `DILE-OZGU` | uyarlanır: kaydır-topla çarpma Erkin'de BUGUN; genişletme karşılaştırması RISC-V'ye özgü | `kod/kisim-8/carpim_i.s`, `carpim_gc.s`; belirlenimci | — |
-| mini-proje-cat | libc'siz `cat` (`openat`). | `HEDEF-RISCV` | uyarlanır (x86'da BUGUN) | `kod/kisim-9/cat.s`; belirlenimci; evet | R |
-| mini-proje-olcum | İndeksli vs işaretçi yürüyüşlü toplamı komut sayısı ve süreyle ölçer. | `HEDEF-RISCV` `ZAMAN` | uyarlanır | `kod/kisim-10/topla_v1.s`, `topla_v2.s`; toplam belirlenimci | I |
-| mini-proje-uart-satir | Sıfırlama vektörü, hart seçimi, yığın, UART'a banner basan çıplak program. | `HEDEF-RISCV` `CIPLAK` | uygun değil | `kod/kisim-11/banner.s`, `boot.s`, `link.ld`; belirlenimci | S |
+| mini-proje-merhaba | A first RISC-V program that writes two lines and exits cleanly. | `TARGET-RISCV` | adaptable (TODAY on x86) | `kod/kisim-0/merhaba.s`; deterministic; yes | J |
+| mini-proje-yolculuk | Moves an array in memory into registers and sums it (advancing a pointer). | `TARGET-RISCV` | adaptable (TODAY on x86) | `kod/kisim-1/yolculuk.s`; deterministic; yes | K, W |
+| mini-proje-indeksleme | Walks and sums the same array with a fixed base + index. | `TARGET-RISCV` | adaptable (TODAY on x86) | `kod/kisim-2/indeksleme.s`; deterministic; yes | K |
+| mini-proje-bitler | popcount + a number's binary representation. | `TARGET-RISCV` | adaptable (TODAY on x86) | `kod/kisim-3/bitler.s`; deterministic; yes | L |
+| mini-proje-fizzbuzz | FizzBuzz 1–20, without the M extension (hardware division). | `TARGET-RISCV` | adaptable: computing the remainder without division is an interesting exercise in Erkin too | `kod/kisim-4/fizzbuzz.s`; deterministic; yes | M |
+| mini-proje-kutuphane | Calls three asm functions that follow the calling convention from C. | `TARGET-RISCV` `FFI` | does not fit | `kod/kisim-5/kutuphane.s`, `ana.c`; deterministic | N |
+| mini-proje-strlen-memcpy | Hand-written `strlen`/`memcpy` and record processing with struct offsets. | `TARGET-RISCV` | adaptable (TODAY on x86: `struct` + `load/store`) | `kod/kisim-6/` (`mini_kayit.s`, `blok_kopya.s` a guess); deterministic | O |
+| mini-proje-sicak-fonksiyon | Writes an integer dot product in C and in asm and compares them. | `TARGET-RISCV` `FFI` | adaptable (the integer dot product is TODAY) | `kod/kisim-7/nokta.c`, `nokta_asm.s`; deterministic; yes | P, Q |
+| mini-proje-rv64i-vs-rv64gc | Writes multiplication with RV64I (shift-and-add) and with M (`mul`) and compares the code. | `TARGET-RISCV` `LANG-SPECIFIC` | adaptable: shift-and-add multiplication is TODAY in Erkin; the extension comparison is RISC-V-specific | `kod/kisim-8/carpim_i.s`, `carpim_gc.s`; deterministic | — |
+| mini-proje-cat | `cat` without libc (`openat`). | `TARGET-RISCV` | adaptable (TODAY on x86) | `kod/kisim-9/cat.s`; deterministic; yes | R |
+| mini-proje-olcum | Measures an indexed vs a pointer-walking sum by instruction count and time. | `TARGET-RISCV` `TIME` | adaptable | `kod/kisim-10/topla_v1.s`, `topla_v2.s`; sum deterministic | I |
+| mini-proje-uart-satir | A bare program with a reset vector, hart selection, a stack, that prints a banner to the UART. | `TARGET-RISCV` `BARE` | does not fit | `kod/kisim-11/banner.s`, `boot.s`, `link.ld`; deterministic | S |
 
-## Capstone'lar
+## Capstones
 
-### Kitap 01 Rust — `minicw`: kendi dilimizin yorumlayıcısı
+### Book 01 Rust — `minicw`: an interpreter for our own language
 
-Değişken, aritmetik, `if`/`while`, özyinelemeli fonksiyon ve `print` olan küçük bir dilin ağaç
-yürüten yorumlayıcısı; REPL ve dosyadan çalıştırma. Kod: `kod/minicw/` (`src/main.rs` 492 satır,
-`ornek.cw`). Değer türü `Number(f64) | Str | Bool | Null`.
+A tree-walking interpreter for a small language with variables, arithmetic, `if`/`while`, recursive functions and
+`print`; a REPL and running from a file. Code: `kod/minicw/` (`src/main.rs` 492 lines, `ornek.cw`). Value type
+`Number(f64) | Str | Bool | Null`.
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
-| 01-proje-secimi | — | tasarım |
-| 02-lexer-parser | `DIZE` `HEAP` `DILE-OZGU` | özyinelemeli AST (`Box`, `enum`); Erkin'de düğüm havuzu `static` dizide uyarlanır |
-| 03-evaluator | `SOZLUK` `HEAP` `ONDALIK` `DIZE` | değişken ve fonksiyon tablosu `HashMap<String,_>`; sayılar `f64` (tamsayıya indirgenebilir) |
-| 04-test-paketleme | `TEST-ARACI` `DILE-OZGU` | REPL (stdin satır okuma BUGUN), dosyadan çalıştırma BUGUN |
+| 01-proje-secimi | — | design |
+| 02-lexer-parser | `STRING` `HEAP` `LANG-SPECIFIC` | a recursive AST (`Box`, `enum`); adaptable in Erkin with a node pool in a `static` array |
+| 03-evaluator | `DICT` `HEAP` `FLOAT` `STRING` | the variable and function table is a `HashMap<String,_>`; numbers are `f64` (can be reduced to integers) |
+| 04-test-paketleme | `TEST-TOOL` `LANG-SPECIFIC` | the REPL (reading stdin lines is TODAY), running from a file is TODAY |
 
-Yol haritası: **self-host** provasının en doğrudan karşılığı (lexer/parser/değerlendirici Erkin'de);
-Erkin'in kendi meta-VM'iyle karşılaştırmalı. Thomas için dolaylı (komut ayrıştırma). Belirlenimci,
-`ornek.cw` çıktısı ölçüt olur.
+Roadmap: the most direct counterpart of the **self-hosting** rehearsal (lexer/parser/evaluator in Erkin);
+comparable with Erkin's own meta-VM. Indirect for Thomas (command parsing). Deterministic; the output of `ornek.cw`
+becomes the yardstick.
 
-### Kitap 02 Go — `goping`: eşzamanlı URL denetleyici
+### Book 02 Go — `goping`: a concurrent URL checker
 
-Yüzlerce URL'i işçi havuzuyla eşzamanlı yoklayan, CLI ve HTTP servisi olarak çalışan araç. Kod:
-`kod/goping/` (`checker/`, `main.go`, testler `httptest` ile).
+A tool that polls hundreds of URLs concurrently with a worker pool, running as a CLI and as an HTTP service. Code:
+`kod/goping/` (`checker/`, `main.go`, tests with `httptest`).
 
-| Parça | Etiketler | Not |
-|---|---|---|
-| 01-tasarim | — | |
-| 02-cekirdek-motor | `ISPARCACIGI` `AG` `ZAMAN` | işçi havuzu + zaman aşımı + HTTP GET |
-| 03-cli-http | `AG` `BICIM` `DIZE` `DOSYA-DIZIN` | URL'leri argüman/dosya/stdin'den toplar, JSON API |
-| 04-test-paketleme | `TEST-ARACI` `AG` `DILE-OZGU` | sahte sunucularla test, çapraz derleme |
-
-Yol haritası: ERP/IRP'nin servis katmanı ve Thomas'ın uzak depo (push/pull) tarafı için ağ +
-eşzamanlılık provası. Bugün uygun değil; en uzak basamaklardan.
-
-### Kitap 03 Python — `mikrograd`: otomatik türev motoru ve sinir ağı
-
-Skaler `Value` üzerinde hesap grafiği ve geri yayılım; `Neuron → Layer → MLP`; 4 örnekli küçük
-veriyle gradyan inişi. Kod: `kod/mikrograd/`.
-
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
 | 01-tasarim | — | |
-| 02-value-autograd | `ONDALIK` `HEAP` `DOLAYLI-CAGRI` `DILE-OZGU` | `math.tanh/exp`, düğüm başına geri yayılım closure'ı, işleç aşırı yükleme |
-| 03-sinir-agi | `ONDALIK` `RASTGELE` `HEAP` | ağırlıklar rastgele başlar |
-| 04-egitim | `ONDALIK` `RASTGELE` `BICIM` | kayıp değerleri ondalık yazdırılır |
-| 05-test-paketleme | `TEST-ARACI` `DILE-OZGU` | türev testleri |
+| 02-cekirdek-motor | `THREAD` `NET` `TIME` | worker pool + timeouts + HTTP GET |
+| 03-cli-http | `NET` `FORMAT` `STRING` `FILE-DIR` | collects URLs from arguments/a file/stdin, a JSON API |
+| 04-test-paketleme | `TEST-TOOL` `NET` `LANG-SPECIFIC` | tests with fake servers, cross compilation |
 
-Yol haritası: **ANN/SLM** basamağının çekirdeği (otomatik türev + MLP). En büyük ön koşul ondalık
-sayı; sabit noktalı (Q16.16 vb.) sürüm mümkün ama `tanh`/`exp` için yaklaşık fonksiyon gerekir
-(tahmin). Sabit tohumla belirlenimci, ama kayan nokta çıktısı bayt bayt karşılaştırılamaz; tolerans
-gerekir.
+Roadmap: a networking + concurrency rehearsal for the service layer of the ERP/IRP and for Thomas's remote
+repository (push/pull) side. Does not fit today; one of the furthest steps.
 
-### Kitap 04 Zig — CHIP-8 emülatörü
+### Book 03 Python — `mikrograd`: an automatic differentiation engine and neural network
 
-Sabit bellekli, 16 bitlik opcode'ları bit bit çözen CHIP-8 yorumlayıcısı; 64×32 ekranı terminale
-ANSI kaçışlarıyla çizer, kendi yazdığı demo ROM'u (0–4 rakamları) çalıştırır. Kod: `kod/chip8/src/`
-(`cpu.zig`, `ekran.zig`, `rom.zig`, `main.zig`); kodda ondalık yok.
+A computation graph and backpropagation over a scalar `Value`; `Neuron → Layer → MLP`; gradient descent on a small
+dataset of 4 examples. Code: `kod/mikrograd/`.
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
 | 01-tasarim | — | |
-| 02-cpu-cekirdek | `BUGUN` | `struct Cpu { bellek[4096], v[16], i, pc, yığın }`: tam Erkin biçimi |
-| 03-opcodelar | `BUGUN` `RASTGELE` | bit ayıklama + dağıtım; `CXNN` rastgele bayt ister |
-| 04-ekran-giris | `BUGUN` `BICIM` | XOR çizim BUGUN; terminal çizimi ANSI dizeleriyle; klavye girişi (tahmin: bloklamasız okuma için `termios`/`ioctl` ham çağrı) |
-| 05-zamanlama-test | `ZAMAN` `TEST-ARACI` | 60 Hz zamanlayıcılar (tahmin), ROM çalıştırma testi |
+| 02-value-autograd | `FLOAT` `HEAP` `INDIRECT-CALL` `LANG-SPECIFIC` | `math.tanh/exp`, a backpropagation closure per node, operator overloading |
+| 03-sinir-agi | `FLOAT` `RANDOM` `HEAP` | weights start random |
+| 04-egitim | `FLOAT` `RANDOM` `FORMAT` | loss values are printed as decimals |
+| 05-test-paketleme | `TEST-TOOL` `LANG-SPECIFIC` | derivative tests |
 
-Yol haritası: Erkin'e **en uygun capstone**; neredeyse tamamı bugün yazılabilir. Meta-VM/yorumlayıcı
-deneyimi self-host'a, opcode dağıtımı M6 optimizasyon ölçümüne iyi bir kıyas yükü olur. Demo ROM'un
-ekran çıktısı belirlenimci (rastgele opcode kullanılmıyorsa) ve karşılaştırılabilir.
+Roadmap: the core of the **ANN/SLM** step (automatic differentiation + MLP). The biggest prerequisite is
+floating-point numbers; a fixed-point version (Q16.16 etc.) is possible but needs approximate functions for
+`tanh`/`exp` (guess). Deterministic with a fixed seed, but floating-point output cannot be compared byte for byte; a
+tolerance is needed.
 
-### Kitap 05 C — güdüm bilgisayarı
+### Book 04 Zig — a CHIP-8 emulator
 
-Hareketli hedefi oransal seyrüsefer + PID otopilotla kesen 2B önleyici simülasyonu; dinamik belleksiz,
-100 Hz sabit adımlı, terminal görselleştirmeli, testli. Kod: `kod/gudum/` (`vec2`, `gudum`, `gorsel`,
+A CHIP-8 interpreter with fixed memory that decodes 16-bit opcodes bit by bit; draws the 64×32 screen to the
+terminal with ANSI escapes and runs its own demo ROM (the digits 0–4). Code: `kod/chip8/src/` (`cpu.zig`,
+`ekran.zig`, `rom.zig`, `main.zig`); no decimals in the code.
+
+| Part | Tags | Note |
+|---|---|---|
+| 01-tasarim | — | |
+| 02-cpu-cekirdek | `TODAY` | `struct Cpu { memory[4096], v[16], i, pc, stack }`: exactly Erkin's form |
+| 03-opcodelar | `TODAY` `RANDOM` | bit extraction + dispatch; `CXNN` needs a random byte |
+| 04-ekran-giris | `TODAY` `FORMAT` | XOR drawing is TODAY; terminal drawing with ANSI strings; keyboard input (guess: a raw `termios`/`ioctl` call for non-blocking reads) |
+| 05-zamanlama-test | `TIME` `TEST-TOOL` | 60 Hz timers (guess), a ROM-running test |
+
+Roadmap: the **best-fitting capstone** for Erkin; almost all of it can be written today. The meta-VM/interpreter
+experience feeds self-hosting, and the opcode dispatch is a good benchmark load for measuring M6 optimisation. The
+demo ROM's screen output is deterministic (if the random opcode is not used) and comparable.
+
+### Book 05 C — a guidance computer
+
+A 2D interceptor simulation that intercepts a moving target with proportional navigation + a PID autopilot; no
+dynamic memory, 100 Hz fixed step, terminal visualisation, tested. Code: `kod/gudum/` (`vec2`, `gudum`, `gorsel`,
 `test_gudum.c`, Makefile).
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
 | 01-tasarim | — | |
-| 02-sim-cekirdek | `ONDALIK` | 2B vektör, `sqrt` |
-| 03-oransal-seyrusefer | `ONDALIK` | `atan2`, görüş hattı açısı türevi |
-| 04-pid-otopilot | `ONDALIK` | PID, `fabs`, doyum sınırı |
-| 05-dongu-gorsel-test | `ONDALIK` `BICIM` `TEST-ARACI` | sınırlı döngü, ASCII çizim, testler |
+| 02-sim-cekirdek | `FLOAT` | 2D vectors, `sqrt` |
+| 03-oransal-seyrusefer | `FLOAT` | `atan2`, the derivative of the line-of-sight angle |
+| 04-pid-otopilot | `FLOAT` | PID, `fabs`, saturation limit |
+| 05-dongu-gorsel-test | `FLOAT` `FORMAT` `TEST-TOOL` | bounded loop, ASCII drawing, tests |
 
-Yol haritası: doğrudan bir yol haritası maddesine bağlanmıyor; **ondalık sayı** kararının en temiz
-sınav yükü (`sqrt`/`atan2`/`sin`/`cos`). "Dinamik belleksiz, belirlenimci" ruhu Erkin'e çok uygun.
-Belirlenimci (sabit adım), ama kayan nokta çıktısı toleransla karşılaştırılır.
+Roadmap: not tied directly to a roadmap item; the cleanest test load for the **floating-point** decision
+(`sqrt`/`atan2`/`sin`/`cos`). Its "no dynamic memory, deterministic" spirit suits Erkin very well. Deterministic
+(fixed step), but floating-point output is compared with a tolerance.
 
-### Kitap 06 Ada — `raykilit`: ray kilitleme
+### Book 06 Ada — `raykilit`: railway interlocking
 
-Dört rotalı bir istasyonda çakışan rotaların aynı anda kurulmasını reddeden kilitleme mantığı; emniyet
-özelliği SPARK/GNATprove ile kanıtlanır. Kod: `kod/raykilit/` (ondalık yok).
+Interlocking logic that refuses to set conflicting routes at the same time in a four-route station; the safety
+property is proven with SPARK/GNATprove. Code: `kod/raykilit/` (no decimals).
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
 | 01-tasarim | — | |
-| 02-veri-modeli | `BUGUN` `DILE-OZGU` | enum rotalar, çakışma tablosu (sabit dizi), kayıtlar |
-| 03-kilitleme-mantigi | `BUGUN` | `Rota_Kur/Birak`: döngü + tablo denetimi |
-| 04-spark-kaniti | `KANIT` `DILE-OZGU` | önkoşul, sonkoşul, değişmez; gnatprove |
-| 05-bitirme-rapor | `BUGUN` | tam senaryo çıktısı |
+| 02-veri-modeli | `TODAY` `LANG-SPECIFIC` | enum routes, a conflict table (a fixed array), records |
+| 03-kilitleme-mantigi | `TODAY` | `Rota_Kur/Birak` (set/release route): a loop + table check |
+| 04-spark-kaniti | `PROOF` `LANG-SPECIFIC` | preconditions, postconditions, invariants; gnatprove |
+| 05-bitirme-rapor | `TODAY` | full scenario output |
 
-Yol haritası: çalışan kısmı **bugün yazılabilir**; kanıt kısmı Erkin'in kontrat vizyonunun (ön/son
-koşul kontratı, belki statik denetim) somut hedefi olur. Senaryo çıktısı belirlenimci,
-karşılaştırılabilir.
+Roadmap: the working part **can be written today**; the proof part becomes a concrete target for Erkin's contract
+vision (a pre/postcondition contract, perhaps static checking). The scenario output is deterministic and comparable.
 
-### Kitap 07 Solidity — `kasa`: arz/borç protokolü
+### Book 07 Solidity — `kasa`: a lending/borrowing protocol
 
-Basitleştirilmiş DeFi kasası (yatır, çek, borç al, öde); v1'de bilinçli reentrancy açığı, saldırı
-PoC'si, v2'de checks-effects-interactions + ReentrancyGuard, 128 000 çağrılı invariant testi. Kod:
-`kod/kasa/`.
+A simplified DeFi vault (deposit, withdraw, borrow, repay); a deliberate reentrancy hole in v1, an attack PoC,
+checks-effects-interactions + ReentrancyGuard in v2, an invariant test with 128 000 calls. Code: `kod/kasa/`.
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
 | 01-tasarim | `EVM` | |
-| 02-v1-fonksiyonel | `EVM` `SOZLUK` | `mapping` bakiyeler, `payable` |
-| 03-poc-saldiri | `EVM` `DOLAYLI-CAGRI` `DILE-OZGU` | saldırgan kontratın geri çağrısı |
-| 04-v2-duzeltme | `EVM` `SOZLUK` | |
-| 05-invariant-bitirme | `EVM` `TEST-ARACI` `RASTGELE` | invariant/fuzz |
+| 02-v1-fonksiyonel | `EVM` `DICT` | balances in a `mapping`, `payable` |
+| 03-poc-saldiri | `EVM` `INDIRECT-CALL` `LANG-SPECIFIC` | the attacker contract's callback |
+| 04-v2-duzeltme | `EVM` `DICT` | |
+| 05-invariant-bitirme | `EVM` `TEST-TOOL` `RANDOM` | invariant/fuzz |
 
-Yol haritası: **L1 blockchain** basamağının ilgili parçası (akıllı sözleşme semantiği, reentrancy
-dersi). Erkin bir EVM hedefi mi yoksa kendi zincir VM'i mi üretecek, büyük karar. Bugün uygun değil.
+Roadmap: the relevant piece of the **L1 blockchain** step (smart contract semantics, the reentrancy lesson). Whether
+Erkin will produce an EVM target or its own chain VM is a big decision. Does not fit today.
+### Book 08 x86-64 — a bootloader and a tiny kernel
 
-### Kitap 08 x86-64 — önyükleyici ve minik çekirdek
-
-BIOS MBR'den gerçek kipte boot eden, `int 0x10` ve VGA belleğiyle yazan, A20/GDT/`cr0` ile korumalı
-kipe geçen, ikinci aşama çekirdeği diskten yükleyen program. Kod: `kod/cekirdek/` (`boot1.asm`,
+A program that boots from the BIOS MBR in real mode, writes with `int 0x10` and VGA memory, switches to protected
+mode with A20/GDT/`cr0`, and loads a second-stage kernel from disk. Code: `kod/cekirdek/` (`boot1.asm`,
 `boot_pm.asm`, `boot_serial.asm`, `stage1.asm`, `kernel.asm`, `disk.img`, Makefile).
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
-| 01-boot-sureci | `CIPLAK` `HEDEF-16BIT` | 512 baytlık MBR, `0x55AA` imzası, düz ikili |
-| 02-ekrana-yazmak | `CIPLAK` `HEDEF-16BIT` | BIOS kesmesi, VGA `0xB8000` |
-| 03-korumali-mod | `CIPLAK` `HEDEF-16BIT` | GDT, A20, uzak atlama; 32 bit kod |
-| 04-cekirdek-yukleme | `CIPLAK` `HEDEF-16BIT` | `int 0x13` disk okuma |
-| 05-butunlestirme | `CIPLAK` | qemu ile boot doğrulama, seri port çıktısı |
+| 01-boot-sureci | `BARE` `TARGET-16BIT` | a 512-byte MBR, the `0x55AA` signature, a flat binary |
+| 02-ekrana-yazmak | `BARE` `TARGET-16BIT` | BIOS interrupt, VGA `0xB8000` |
+| 03-korumali-mod | `BARE` `TARGET-16BIT` | GDT, A20, far jump; 32-bit code |
+| 04-cekirdek-yukleme | `BARE` `TARGET-16BIT` | disk reads with `int 0x13` |
+| 05-butunlestirme | `BARE` | boot verification with qemu, serial port output |
 
-Yol haritası: doğrudan bir maddeye bağlı değil; Erkin'in `@metal` katmanının gerçek "metal" anlamını
-kazanması (düz ikili çıktı, 16/32 bit kodlayıcı). `raw` ile bayt bayt yazılabilir ama derleyici
-yardımı olmadan anlamsız. Seri çıktı belirlenimci, karşılaştırılabilir.
+Roadmap: not tied directly to an item; it would let Erkin's `@metal` layer earn its real "metal" meaning (flat
+binary output, a 16/32-bit encoder). It can be written byte by byte with `raw`, but without help from the compiler
+that is pointless. The serial output is deterministic and comparable.
 
-### Kitap 09 ARM64 — minik ARM64 çekirdeği
+### Book 09 ARM64 — a tiny ARM64 kernel
 
-QEMU virt kartında boot eden, PL011 UART sürücülü, satır okuyup komutlara yanıt veren kabuk. Kod:
+A shell that boots on the QEMU virt board, has a PL011 UART driver, reads lines and responds to commands. Code:
 `kod/cekirdek-arm/` (`cekirdek.s`, `echo.s`, `link.ld`, Makefile).
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
-| 01-tasarim | `HEDEF-ARM64` `CIPLAK` | |
-| 02-uart-surucu | `HEDEF-ARM64` `CIPLAK` | MMIO `0x09000000`, bayrak register'ı |
-| 03-komut-dongusu | `HEDEF-ARM64` | `str_esit`, dallanma: mantık BUGUN |
-| 04-butunlestirme | `HEDEF-ARM64` `CIPLAK` | qemu-system-aarch64 |
+| 01-tasarim | `TARGET-ARM64` `BARE` | |
+| 02-uart-surucu | `TARGET-ARM64` `BARE` | MMIO `0x09000000`, the flag register |
+| 03-komut-dongusu | `TARGET-ARM64` | `str_esit` (string equality), branching: the logic is TODAY |
+| 04-butunlestirme | `TARGET-ARM64` `BARE` | qemu-system-aarch64 |
 
-Yol haritası: **M7 arm64** hedefinin doğal kabul testi (önce kullanıcı kipi mini projeleri, sonra bu).
+Roadmap: the natural acceptance test of the **M7 arm64** target (first the user-mode mini projects, then this).
 
-### Kitap 10 RISC-V — `CW-Çekirdek`
+### Book 10 RISC-V — `CW-Çekirdek` (CW kernel)
 
-QEMU virt'te makine kipinde boot eden, NS16550A UART'tan `selam/yardim/misa/hart/cik` komutlarını
-yanıtlayan kabuk. Kod: `kod/cekirdek-riscv/` (`cekirdek.s`, `link.ld`, Makefile).
+A shell that boots in machine mode on QEMU virt and answers the commands `selam/yardim/misa/hart/cik`
+(hello/help/misa/hart/quit) over an NS16550A UART. Code: `kod/cekirdek-riscv/` (`cekirdek.s`, `link.ld`, Makefile).
 
-| Parça | Etiketler | Not |
+| Part | Tags | Note |
 |---|---|---|
-| 01-tasarim | `HEDEF-RISCV` `CIPLAK` | |
-| 02-uart-surucusu | `HEDEF-RISCV` `CIPLAK` | MMIO `0x10000000` |
-| 03-komut-dongusu | `HEDEF-RISCV` | `readline`, `strcmp`: mantık BUGUN |
-| 04-butunlestirme | `HEDEF-RISCV` `CIPLAK` | CSR okuma (`misa`) |
+| 01-tasarim | `TARGET-RISCV` `BARE` | |
+| 02-uart-surucusu | `TARGET-RISCV` `BARE` | MMIO `0x10000000` |
+| 03-komut-dongusu | `TARGET-RISCV` | `readline`, `strcmp`: the logic is TODAY |
+| 04-butunlestirme | `TARGET-RISCV` `BARE` | reading a CSR (`misa`) |
 
-Yol haritası: yol haritasında RISC-V hedefi yok; M7 arm64'ten sonra aynı kalıpla gelebilir (tahmin).
-ARM64 çekirdeğiyle neredeyse aynı tasarım: biri yapılınca öteki ucuzlar.
+Roadmap: there is no RISC-V target in the roadmap; it could come after M7 arm64 with the same pattern (guess).
+Almost the same design as the ARM64 kernel: once one is done, the other becomes cheap.
 
-## Özet
+## Summary
 
-### Etiket başına proje sayısı (117 mini proje)
+### Projects per tag (117 mini projects)
 
-Bir proje birden çok etiket taşıyabilir. Sayılar bu belgedeki mini proje satırlarının (117) etiket sütunundan betikle sayıldı.
+A project can carry several tags. The numbers were counted by a script from the tag column of the mini project rows
+(117) in this document.
 
-| Etiket | Proje |
+| Tag | Projects |
 |---|---|
-| `BUGUN` | 34 (16'sı yalnız `BUGUN`; ötekiler `BUGUN` + küçük ek) |
-| `DILE-OZGU` | 34 |
-| `SOZLUK` | 14 |
-| `ZAMAN` | 13 |
-| `ONDALIK` | 12 |
+| `TODAY` | 34 (16 only `TODAY`; the others `TODAY` + a small addition) |
+| `LANG-SPECIFIC` | 34 |
+| `DICT` | 14 |
+| `TIME` | 13 |
+| `FLOAT` | 12 |
 | `HEAP` | 12 |
 | `FFI` | 12 |
-| `HEDEF-ARM64` | 12 |
-| `HEDEF-RISCV` | 12 |
+| `TARGET-ARM64` | 12 |
+| `TARGET-RISCV` | 12 |
 | `EVM` | 12 |
-| `DIZE` | 11 |
-| `RASTGELE` | 8 |
-| `TEST-ARACI` | 7 |
+| `STRING` | 11 |
+| `RANDOM` | 8 |
+| `TEST-TOOL` | 7 |
 | `GENERIC` | 6 |
-| `KANIT` | 5 |
-| `ISPARCACIGI` | 5 |
-| `BICIM` | 4 |
+| `PROOF` | 5 |
+| `THREAD` | 5 |
+| `FORMAT` | 4 |
 | `SIMD` | 3 |
-| `DOLAYLI-CAGRI` | 3 |
-| `CIPLAK` | 2 |
-| `AG` | 1 |
-| `DOSYA-DIZIN` | 0 |
-| `SUREC` | 0 |
-| `HEDEF-16BIT` | 0 (yalnız x86 capstone'unda) |
+| `INDIRECT-CALL` | 3 |
+| `BARE` | 2 |
+| `NET` | 1 |
+| `FILE-DIR` | 0 |
+| `PROCESS` | 0 |
+| `TARGET-16BIT` | 0 (only in the x86 capstone) |
 
-Uygunluk dağılımı: **uygun 24**, **uyarlanır 63**, **uygun değil 30**. HEAP, DIZE ya da SOZLUK'tan en az birini isteyen proje: 25.
+Fit distribution: **fits 24**, **adaptable 63**, **does not fit 30**. Projects that need at least one of HEAP,
+STRING or DICT: 25.
 
-Not: `DOSYA-DIZIN` ve `SUREC` hiçbir mini projede çıkmadı: dosya işleyen projelerin hepsi ham
-`open/read/write` ile yetiniyor; dizin gezme ve süreç başlatma seride yok. Thomas (VCS) ikisini de
-isteyecek (dizin ağacını gezmek, belki `$EDITOR` açmak), ama bu kitaplardan gelmeyecek.
+Note: `FILE-DIR` and `PROCESS` came up in no mini project: every project that handles files makes do with raw
+`open/read/write`; walking directories and starting processes are not in the series. Thomas (the VCS) will want both
+(walking the directory tree, perhaps opening `$EDITOR`), but that will not come from these books.
 
-### `BUGUN` ile yapılabilecekler (tekrarlar ayıklanmış)
+### What can be done with `TODAY` (duplicates removed)
 
-Tamamen bugünkü Erkin'le yazılabilir ve çıktısı başvuru koduyla karşılaştırılabilir. Aynı ailenin
-tekrarları tek satırda; seçilen temsilci ilk sırada.
+Can be written entirely in today's Erkin, and its output can be compared with the reference code. Duplicates of the
+same family are on one line; the chosen representative comes first.
 
-1. **Selamlama CLI** (argv): C `mini-proje-cli`; aynısı Go `selamlama`, Zig `cli`, Ada `cli`.
-2. **İki satır + çıkış kodu**: x86 `mini-proje-selam` (ARM `selam`, RISC-V `merhaba` aynı çıktıyla).
-3. **libc'siz `cat`**: x86 `mini-proje-cat` (ARM/RISC-V `cat` aynı).
-4. **FizzBuzz**: x86 `fizzbuzz` (1–15); ARM/RISC-V 1–20 sürümleri; RISC-V'nin "bölmesiz" çeşidi ayrı bir alıştırma.
-5. **Dizi toplama/kopyalama**: x86 `dizi-topla` (RISC-V `yolculuk`, `indeksleme`, ARM `dizi` aynı iş).
-6. **Diziyi yerinde ters çevirme**: C `ters-cevir`.
-7. **popcount + taban çevirme**: x86 `bit-taban` (RISC-V `bitler` ikilik sürümü).
-8. **Bayrak maskesi**: C `bayraklar`.
-9. **Elle `strlen`/`strcpy`/`memcmp`/`memcpy`**: x86 `strlib` (ARM `metin`, RISC-V `strlen-memcpy` + struct kayıt).
-10. **`wc` benzeri sayaç**: C `sayac` (Rust `kelime-sayaci` aynı ailede, + en uzun kelime).
-11. **Durum makinesi**: Rust `durum-makinesi` (turnike); Ada `durum-makinesi` (sinyal, önkoşullu).
-12. **Sayı satırı toplayıcı (tamsayı)**: Zig `arac` (Rust `dosya-araci`, Go `arac`, Py `arac` ondalıksız sürümleriyle).
-13. **Sabit kapasiteli yığın / halka tampon**: C `ring-buffer`, Ada `adt` (yığın); C `adt` sabit kapasiteyle.
-14. **Kesir tipi**: Python `kesir` (işleç aşırı yükleme yerine fonksiyonlar).
-15. **Hesap makinesi CLI**: Ada `hesap`.
-16. **Sözleşmeli sıralama + ikili arama**: Ada `siralama` (sözleşme elle denetim; `ikili-arama` aynı çekirdek).
-17. **Taşma güvenli `aralik` modülü + testler**: C `test` (`uncle test` ile).
-18. **Envanter raporu (kuruş tamsayı)**: Go `envanter` (hizalı tablo ve "450.00" biçimi elle).
-19. **Bayt düzeni dökümü**: x86 `bayt-duzeni` (gdb yerine programın kendisi döker).
-20. **Çok dosyalı metin kütüphanesi (ASCII)**: Rust `kutuphane`.
-21. **Crackme**: x86 `crackme` (yazma kısmı).
+1. **Greeting CLI** (argv): C `mini-proje-cli`; the same in Go `selamlama`, Zig `cli`, Ada `cli`.
+2. **Two lines + exit code**: x86 `mini-proje-selam` (ARM `selam`, RISC-V `merhaba` with the same output).
+3. **`cat` without libc**: x86 `mini-proje-cat` (ARM/RISC-V `cat` the same).
+4. **FizzBuzz**: x86 `fizzbuzz` (1–15); the ARM/RISC-V 1–20 versions; RISC-V's "division-free" variant is a separate exercise.
+5. **Array sum/copy**: x86 `dizi-topla` (RISC-V `yolculuk`, `indeksleme`, ARM `dizi` do the same job).
+6. **Reversing an array in place**: C `ters-cevir`.
+7. **popcount + base conversion**: x86 `bit-taban` (RISC-V `bitler`, the binary version).
+8. **Flag masks**: C `bayraklar`.
+9. **Hand-written `strlen`/`strcpy`/`memcmp`/`memcpy`**: x86 `strlib` (ARM `metin`, RISC-V `strlen-memcpy` + struct records).
+10. **A `wc`-like counter**: C `sayac` (Rust `kelime-sayaci` is in the same family, + the longest word).
+11. **State machine**: Rust `durum-makinesi` (turnstile); Ada `durum-makinesi` (signal, with preconditions).
+12. **Number-line summer (integer)**: Zig `arac` (with the decimal-free versions of Rust `dosya-araci`, Go `arac`, Py `arac`).
+13. **Fixed-capacity stack / ring buffer**: C `ring-buffer`, Ada `adt` (stack); C `adt` with a fixed capacity.
+14. **Fraction type**: Python `kesir` (functions instead of operator overloading).
+15. **Calculator CLI**: Ada `hesap`.
+16. **Sorting + binary search with contracts**: Ada `siralama` (contracts as manual checks; `ikili-arama` has the same core).
+17. **Overflow-safe `aralik` (range) module + tests**: C `test` (with `uncle test`).
+18. **Inventory report (integer cents)**: Go `envanter` (the aligned table and the "450.00" format by hand).
+19. **Byte-order dump**: x86 `bayt-duzeni` (the program dumps itself instead of gdb).
+20. **Multi-file text library (ASCII)**: Rust `kutuphane`.
+21. **Crackme**: x86 `crackme` (the writing part).
 
-Capstone tarafında **CHIP-8** (Zig) ve **raykilit**'in çalışan kısmı (Ada) bugün büyük ölçüde
-yazılabilir; ikisinin de tek eksiği küçüktür (CHIP-8'de rastgele/zaman ham çağrıyla, raykilit'te
-kanıt yok).
+On the capstone side, **CHIP-8** (Zig) and the working part of **raykilit** (Ada) can largely be written today; each
+has only a small gap (in CHIP-8 randomness/time through a raw call, in raykilit no proof).
 
-### Önerilen kaba basamak sırası (taslak; karar ana oturumun)
+### Proposed rough order of steps (a draft; the decision is the main session's)
 
-Her basamak bir önceki üzerinde durur; parantez içinde o basamağın açtığı proje sayısı tahmindir.
+Each step stands on the previous one; the number in parentheses is an estimate of the projects that step opens up.
 
-0. **Basamak 0 — bugün:** yukarıdaki 21 madde. Ortak ihtiyaç olarak küçük bir **standart yardımcı
-   kütüphane** (itoa/atoi, `puts`, satır okuma, dize karşılaştırma) çıkar; dil değişikliği değil,
-   Erkin ile yazılmış `use`'lanabilir dosyalar. Kabul: her projenin çıktısı başvuru koduyla aynı.
-1. **Basamak 1 — rastgele + zaman (kütüphane):** `getrandom`/`clock_gettime`/`rdtsc` sarmalayıcıları.
-   Açtıkları: bütün sayı tahminleri (6), selamlama-sözü, ölçüm projelerinin x86 sürümleri (sicak-dongu,
-   olcum ×2, performans), CHIP-8'in tamamı. Dil kararı gerektirmez.
-2. **Basamak 2 — heap + dinamik dize + büyüyen liste:** `mmap` üstünde ayırıcı. Açtıkları: C `vektor`,
-   Zig `test` (Metin), C `adt` tam sürüm, minicw'nin AST'si. **Dil kararı:** ayırıcı dilde mi
-   kütüphanede mi, serbest bırakma kuralı.
-3. **Basamak 3 — sözlük:** Açtıkları: bütün kelime sayaçları (Py, Zig, Go profil), Rust `log-analiz`,
-   Py `hizlandir`, minicw evaluator, Solidity mantık simülasyonları. Thomas'ın nesne deposu da buna
-   dayanır.
-4. **Basamak 4 — dolaylı çağrı (fonksiyon işaretçisi):** Açtıkları: Rust `plugin`, Py `pipeline`,
-   CHIP-8'de tablo dağıtımı (isteğe bağlı), mikrograd geri yayılımı. **Dil kararı.**
-5. **Basamak 5 — ondalık sayı:** Açtıkları: güdüm capstone'u, mikrograd, Ada `birim-donusum`/`sekiller`,
-   istatistik projelerinin tam sürümleri, C/Zig `hizlandir`. **Büyük dil kararı** (aşağıda).
-6. **Basamak 6 — generic:** Açtıkları: 6 generic proje. **Büyük dil kararı;** kontrat sistemiyle
-   (kod üreten kontrat) çözülebilir mi sorusu (tahmin).
-7. **Basamak 7 — kontrat olarak `Pre/Post`/değişmez:** Ada `siralama`, `aorte`, `ikili-arama`,
-   `cift-dogrulama`, raykilit kanıtı. Erkin'in kimliğine en yakın basamak; erken de alınabilir.
-8. **Basamak 8 — iş parçacığı + ağ:** 5 eşzamanlılık projesi, Go `rest`, `goping`. En pahalı basamak.
-9. **Basamak 9 — hedefler:** M7 arm64 (ARM kullanıcı kipi 11 proje + çekirdek), sonra RISC-V (11 +
-   çekirdek), `CIPLAK`/düz ikili çıktı, en son `HEDEF-16BIT` (x86 önyükleyici). SIMD bu basamağa ya da
-   M6'ya bağlanır.
-10. **Ayrı yol — FFI ve EVM:** C ABI'si (12 proje) ve EVM (12 Solidity projesi) diğer basamaklardan
-    bağımsız; yol haritasındaki yerleri (FFI: ekosistem; EVM: L1 blockchain) ana oturumun kararı.
+0. **Step 0 — today:** the 21 items above. As a shared need, a small **standard helper library** emerges (itoa/atoi,
+   `puts`, line reading, string comparison); not a language change, but `use`-able files written in Erkin.
+   Acceptance: every project's output is identical to the reference code's.
+1. **Step 1 — random + time (library):** wrappers for `getrandom`/`clock_gettime`/`rdtsc`. They open up: every
+   number-guessing game (6), the greeting-quote, the x86 versions of the measurement projects (sicak-dongu,
+   olcum ×2, performans), all of CHIP-8. Needs no language decision.
+2. **Step 2 — heap + dynamic strings + growable lists:** an allocator on top of `mmap`. They open up: C `vektor`,
+   Zig `test` (Metin), the full version of C `adt`, minicw's AST. **Language decision:** whether the allocator is in
+   the language or in a library, and the freeing rule.
+3. **Step 3 — dictionaries:** they open up: every word counter (Py, Zig, Go profil), Rust `log-analiz`, Py
+   `hizlandir`, the minicw evaluator, the Solidity logic simulations. Thomas's object store rests on this too.
+4. **Step 4 — indirect calls (function pointers):** they open up: Rust `plugin`, Py `pipeline`, table dispatch in
+   CHIP-8 (optional), mikrograd's backpropagation. **A language decision.**
+5. **Step 5 — floating-point numbers:** they open up: the guidance capstone, mikrograd, Ada
+   `birim-donusum`/`sekiller`, the full versions of the statistics projects, C/Zig `hizlandir`. **A big language
+   decision** (below).
+6. **Step 6 — generics:** they open up: the 6 generic projects. **A big language decision;** the question of whether
+   it can be solved with the contract system (a code-generating contract) (guess).
+7. **Step 7 — `Pre/Post`/invariants as contracts:** Ada `siralama`, `aorte`, `ikili-arama`, `cift-dogrulama`, the
+   raykilit proof. The step closest to Erkin's identity; it could also be taken early.
+8. **Step 8 — threads + networking:** 5 concurrency projects, Go `rest`, `goping`. The most expensive step.
+9. **Step 9 — targets:** M7 arm64 (11 ARM user-mode projects + the kernel), then RISC-V (11 + the kernel),
+   `BARE`/flat binary output, `TARGET-16BIT` (the x86 bootloader) last. SIMD is tied to this step or to M6.
+10. **Separate track — FFI and EVM:** the C ABI (12 projects) and the EVM (12 Solidity projects) are independent of
+    the other steps; their place in the roadmap (FFI: the ecosystem; EVM: L1 blockchain) is the main session's
+    decision.
 
-### Dikkat çeken büyük dil kararları
+### Notable big language decisions
 
-- **Ondalık sayı.** 12 mini proje + 2 capstone (güdüm, mikrograd) ister; ANN/SLM ve SNN bunsuz
-  yürümez. Seçenekler: (a) IEEE `f64` (SSE2 kodlayıcısı, yeni değer türü; "tek değer türü 64 bit
-  tamsayı" ilkesini bozar), (b) kontratla sabit noktalı tür (dil çekirdeği değişmez, `sqrt/atan2/tanh`
-  kütüphane), (c) ikisi birden. Kayan noktada çıktı karşılaştırması tolerans ister; "ölçmeden çalışıyor
-  denmez" ritüeli için test biçimi gerekir.
-- **Heap ve sahiplik modeli.** HEAP, DIZE ya da SOZLUK 25 projenin önünde. Serbest bırakmanın
-  kuralı (elle, arena, bölge) bir kez seçilir ve her şeyi etkiler. Seri, C (elle), Zig (ayırıcı
-  parametresi), Rust (sahiplik) olarak üç modeli de gösteriyor: karşılaştırma için hazır malzeme.
-- **Dolaylı çağrı.** Küçük görünüyor ama çekirdek dile yeni bir ifade biçimi (adres alınan fonksiyon,
-  dolaylı `call`) ekler; W^X ve teşhis kurallarıyla etkileşir.
-- **Generic.** Erkin'de `types` kontratı zaten Erkin'le yazılmış bir kod dönüştürücüsü: generic'in
-  kontratla (şablon açma) yapılıp yapılamayacağı ayrı bir tasarım sorusu.
-- **İş parçacığı.** `clone` + `futex` ham çağrıyla mümkün, ama bellek modeli, atomikler (`lock` önekli
-  komutlar) ve yığın ayırma (HEAP'e bağlı) birlikte gelir. En pahalısı; yol haritasında ERP/IRP'den önce
-  gerekmeyebilir (tahmin).
-- **16 bit ve düz ikili.** Yalnız x86 capstone'u ister. `@metal` katmanının adını hak etmesi için
-  çekici ama tek projelik; ELF'siz çıktı biçimi ve 16/32 bit kodlayıcı demek.
-- **C ABI'si (FFI).** Erkin'in çağrı biçimi (push tabanlı) System V değil. FFI istenirse ya ikinci bir
-  çağrı biçimi (öznitelikle) ya da çağrı biçiminin değişmesi gerekir; M6 optimizasyonla (register'da
-  argüman) birlikte düşünülmeli (tahmin).
-- **EVM hedefi.** 12 proje + 1 capstone. L1 blockchain için Erkin EVM bayt kodu mu üretecek, yoksa kendi
-  zincir VM'ini mi tanımlayacak, ayrı bir yol haritası kararı.
-- **Sözleşme/kanıt.** Ada'nın `Pre/Post` ve SPARK projeleri Erkin'in "kontratlarla genişleyen dil"
-  adına en çok benzeyen malzeme. Ad çakışmasına dikkat: Erkin'de "kontrat" bugün sözdizimi/anlam
-  genişletmesi demek, Ada'da ön/son koşul.
+- **Floating-point numbers.** 12 mini projects + 2 capstones (guidance, mikrograd) want them; ANN/SLM and SNN cannot
+  proceed without them. Options: (a) IEEE `f64` (an SSE2 encoder, a new value type; breaks the principle "the single
+  value type is a 64-bit integer"), (b) a fixed-point type by contract (the language core does not change,
+  `sqrt/atan2/tanh` in a library), (c) both. With floating point, comparing outputs needs a tolerance; a test format
+  is needed for the "never claim it works without measuring" ritual.
+- **Heap and the ownership model.** HEAP, STRING or DICT stand in front of 25 projects. The rule for freeing (manual,
+  arena, region) is chosen once and affects everything. The series shows all three models, as C (manual), Zig (an
+  allocator parameter), Rust (ownership): ready-made material for a comparison.
+- **Indirect calls.** It looks small, but it adds a new expression form to the core language (a function whose address
+  is taken, an indirect `call`); it interacts with W^X and the diagnostic rules.
+- **Generics.** In Erkin the `types` contract is already a code transformer written in Erkin: whether generics can be
+  done with a contract (template instantiation) is a separate design question.
+- **Threads.** Possible with raw `clone` + `futex` calls, but the memory model, atomics (`lock`-prefixed
+  instructions) and stack allocation (dependent on HEAP) come together. The most expensive; in the roadmap it may not
+  be needed before the ERP/IRP (guess).
+- **16-bit and flat binaries.** Only the x86 capstone wants them. Attractive for letting the `@metal` layer deserve its
+  name, but a single project; it means an ELF-less output format and a 16/32-bit encoder.
+- **The C ABI (FFI).** Erkin's calling convention (push-based) is not System V. If FFI is wanted, either a second
+  calling convention (with an attribute) or a change of the calling convention is needed; it should be thought about
+  together with M6 optimisation (arguments in registers) (guess).
+- **An EVM target.** 12 projects + 1 capstone. For L1 blockchain, whether Erkin will produce EVM bytecode or define its
+  own chain VM is a separate roadmap decision.
+- **Contracts/proof.** Ada's `Pre/Post` and SPARK projects are the material that most resembles Erkin's "a language
+  that grows through contracts". Beware the name clash: in Erkin "contract" today means a syntax/meaning extension, in
+  Ada a pre/postcondition.
 
-## Okunamayan ya da kodu olmayan projeler
+## Projects that could not be read or have no code
 
-- **Ayrı başvuru kodu yok (kod md içinde):** Rust'ın 12 mini projesinin hepsi (`kitap-01-rust/kod/`
-  altında yalnız `minicw` var); Solidity `mini-proje-mini-audit` (kontrat bölüm dosyasında, `kod/`
-  karşılığı yok).
-- **Kod var ama proje↔dosya eşleşmesi tahmin:** x86-64, ARM64, RISC-V mini projeleri. Kodlar
-  `kod/kisim-N/` altında, bölüm dosyaları yolu açıkça yazmıyor; eşleşme dosya adından çıkarıldı.
-  Özellikle RISC-V `strlen-memcpy` (`kod/kisim-6/` içindeki hangi dosya) belirsiz.
-- **Gövdesi tam okunmayan yargılar:** Go `json-cli`'nin "bugüne göre gecikti" hesabı, Py `arac`'taki
-  tutarların ondalık olup olmadığı, Py `test`'teki `kisalt` fonksiyonunun işi, CHIP-8'in klavye girişi
-  ve zamanlayıcıları; tabloda "tahmin" diye işaretli.
-- Okunamayan dosya yok.
+- **No separate reference code (the code is in the md):** all 12 of Rust's mini projects (only `minicw` exists under
+  `kitap-01-rust/kod/`); Solidity `mini-proje-mini-audit` (the contract is in the chapter file, no `kod/` counterpart).
+- **Code exists but the project↔file mapping is a guess:** the x86-64, ARM64, RISC-V mini projects. The code is under
+  `kod/kisim-N/`, the chapter files do not state the path explicitly; the mapping was derived from the file names. In
+  particular RISC-V `strlen-memcpy` (which file inside `kod/kisim-6/`) is unclear.
+- **Judgements whose body was not fully read:** Go `json-cli`'s "overdue relative to today" computation, whether the
+  amounts in Py `arac` are decimals, the job of the `kisalt` function in Py `test`, CHIP-8's keyboard input and
+  timers; marked "guess" in the table.
+- No file was unreadable.

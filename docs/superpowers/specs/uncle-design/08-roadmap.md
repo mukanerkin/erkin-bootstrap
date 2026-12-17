@@ -48,7 +48,7 @@ Each stage's completion criterion is verified **by running it**.
 | **1.5 — Syntax conveniences** ✅ ([b15-syntax-conveniences.md](../b15-syntax-conveniences.md), `33957cc`) | Core: character literal, multi-line list, `const`; contracts: `break`/`continue`, `match`, `enum` | CHIP-8 + `ada_calc` + `c_counter` rewritten, outputs identical | User decision: basic spellings in the core | — |
 | **2 — Memory and data structures** ([b2-memory-and-data-structures.md](../b2-memory-and-data-structures.md); the memory model is chosen by profile, default `region`) | Allocator, dynamic string, growable list, dictionary | Word counters, vector, log analysis, ADTs | **Big:** the freeing model | Thomas (the Rust version as yardstick) |
 | **3 — Identity** | Function pointers / indirect calls; pre/postconditions and invariants by contract | Ada design-by-contract projects + **raykilit** | Medium | — |
-| **4 — Decimals** | `f64`, or fixed point by contract | **Güdüm** + **micrograd** | **Big** | The SLM track |
+| **4 — Decimals** | `f64`, or fixed point by contract | the **guidance computer** + **mikrograd** | **Big** | The SLM track |
 | **5 — Writing a language** | Generics (template instantiation by contract), rich text processing | **minicw** | Big | Self-hosting rehearsal |
 | **6 — Concurrency and networking** | Threads, sockets, HTTP | Worker pool + **goping** | Big | Ekmekçi |
 | **7 — Targets** | arm64 (the old M7), RISC-V, bare metal, 16-bit last | ARM/RISC-V projects + kernel capstones | Medium | — |
