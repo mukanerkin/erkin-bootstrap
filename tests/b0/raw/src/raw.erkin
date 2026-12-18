@@ -1,4 +1,4 @@
-@sys
+@metal
 
 // A program that uses `raw` (B0): runs in machine code, rejected by the vm at load time with E0065.
 // 0x90 = nop.

@@ -1,0 +1,23 @@
+@metal
+
+// `while <cond> { <body> }` — the default form (no parse is written): form = [cond, body].
+contract loopx {
+    keywords [loopx]
+
+    // top: evaluate the condition; if zero, jump to the end; body; back to the top. A `break` left
+    // in the body goes to the end, a `continue` to the top (inner loops have already taken theirs).
+    lower(form) {
+        let cond = meta.list_get(form, 0)
+        let body = meta.list_get(form, 1)
+        let top = meta.new_label()
+        let end = meta.new_label()
+        meta.bind_jumps(body, end, top)
+        let b = meta.block()
+        meta.block_push(b, meta.label(top))
+        meta.block_push(b, meta.if_not_goto(cond, end))
+        meta.block_push(b, body)
+        meta.block_push(b, meta.goto(top))
+        meta.block_push(b, meta.label(end))
+        return b
+    }
+}

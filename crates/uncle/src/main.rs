@@ -33,7 +33,7 @@ items are separated by commas and surrounding blanks are trimmed. {{ … }} is a
 group: commas and blanks inside stay as they are (}} cannot appear inside a group):
   uncle run . as:example with layer:sys, args:\"input:in.txt, repeat:5\"
   uncle run . with args:\"title:{{Hello, world}}, repeat:5\"
-  uncle run . with contracts:\"while, for\"
+  uncle run . with contracts:\"dbc, region\"
 
 Targets: x86_64-linux-elf (machine code, default) and vm (uncle's meta-VM: memory access is
 checked, errors carry file:line and function name). vm works only with run and test:

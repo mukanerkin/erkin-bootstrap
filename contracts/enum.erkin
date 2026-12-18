@@ -1,0 +1,377 @@
+@metal
+
+// `enum` — named integer constants (B1.5, design §4).
+//
+//   pub enum Color {
+//       Red                // 0
+//       Green = 10,        // 10
+//       Blue               // 11
+//   }
+//
+// A top-level declaration; members are separated by `,` or a line end, the last separator is
+// optional. Values start at 0, `= N` continues the next one from N+1; `N` is an integer literal or
+// a character constant. A `Name.Member` access is turned into an integer literal in the `program`
+// hook, and the declaration is removed. An `enum` name is not a type name yet.
+//
+// Visibility works like structs in `types`: a private enum is visible only in its own file, a
+// `pub enum` in the files that `use` it (`pub` names are unique across the project). A function
+// parameter or local, or a `static` name, shadows an enum name: `n.x` is then a field access.
+//
+// Order: the hook must run before `types`, otherwise `types` takes `Name.Member` for a struct field. Since step 4.5
+// `enum` is a core feature and uncle always applies it before `types`; there is nothing to list in `config.erkin`.
+//
+// Context buffer `c`: [0] per-file enum tables (file → (name → definition)), [8] `pub` enums
+// (name → definition), [16] private enums (name → file; to diagnose a reference from another
+// file), [24] message buffer address, [32] message length, [40] `static` names.
+// A definition is a table: 0 members (name → value), 1 the declaring file.
+contract enum {
+    keywords [enum]
+    uses [while]
+
+    // Form = [name, [[member], [member, value], …]]; validated in the `program` hook.
+    parse(cur) {
+        let name = meta.parse_ident(cur)
+        meta.expect_symbol(cur, "{")
+        let ms = meta.list()
+        meta.skip_newlines(cur)
+        while meta.peek_symbol(cur, "}") == 0 {
+            let m = meta.list()
+            meta.list_push(m, meta.parse_ident(cur))
+            if meta.peek_symbol(cur, "=") {
+                meta.expect_symbol(cur, "=")
+                meta.list_push(m, meta.parse_expr(cur))
+            }
+            meta.list_push(ms, m)
+            if meta.peek_symbol(cur, ",") {
+                meta.expect_symbol(cur, ",")
+            }
+            meta.skip_newlines(cur)
+        }
+        meta.expect_symbol(cur, "}")
+        let form = meta.list()
+        meta.list_push(form, name)
+        meta.list_push(form, ms)
+        return form
+    }
+
+    program(p) {
+        let c[48]
+        let msg[256]
+        store64(c, meta.map())
+        store64(c + 8, meta.map())
+        store64(c + 16, meta.map())
+        store64(c + 24, msg)
+        store64(c + 32, 0)
+        store64(c + 40, meta.map())
+        let n = meta.child_count(p)
+        let i = 0
+        while i < n {
+            let d = meta.child(p, i)
+            if meta.kind(d) == 5 && meta.name_eq(d, "enum") {
+                declare(d, c)
+                meta.replace(d, 0)
+            }
+            if meta.kind(d) == 4 {
+                meta.map_set(load64(c + 40), d, 1)
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < n {
+            let h = meta.child(p, i)
+            let locals = meta.map()
+            if meta.kind(h) == 2 {
+                collect(h, locals)
+            }
+            walk(h, locals, c)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Checks the declaration and records it in the tables.
+    fn declare(d, c) {
+        let form = meta.child(d, 0)
+        let name = meta.child(form, 0)
+        let ms = meta.child(form, 1)
+        let f = meta.file_of(d)
+        let own = meta.map_get(load64(c), f)
+        if own == 0 {
+            own = meta.map()
+            meta.map_set(load64(c), f, own)
+        }
+        let vis = meta.is_pub(d)
+        if meta.map_has(own, name) {
+            msg_start(c)
+            msg_str(c, "enum ")
+            msg_q(c, name)
+            msg_str(c, " is defined twice in this file")
+            msg_fail(d, c)
+        }
+        if meta.child_count(ms) == 0 {
+            msg_start(c)
+            msg_str(c, "enum ")
+            msg_q(c, name)
+            msg_str(c, " is empty; write at least one member")
+            msg_fail(d, c)
+        }
+        if vis {
+            if meta.map_has(load64(c + 8), name) {
+                msg_start(c)
+                msg_str(c, "enum ")
+                msg_q(c, name)
+                msg_str(c, " is also defined as `pub enum` in ")
+                msg_file(c, meta.map_get(meta.map_get(load64(c + 8), name), 1))
+                msg_str(c, "; `pub enum` names must be unique across the project")
+                msg_fail(d, c)
+            }
+        }
+        let members = meta.map()
+        let seen = meta.map()
+        let next = 0
+        let k = meta.child_count(ms)
+        let j = 0
+        while j < k {
+            let m = meta.child(ms, j)
+            let mn = meta.child(m, 0)
+            if meta.child_count(m) == 2 {
+                let v = meta.child(m, 1)
+                if meta.kind(v) != 18 {
+                    msg_start(c)
+                    msg_str(c, "the value of member ")
+                    msg_q(c, mn)
+                    msg_str(c, " must be an integer literal or a character constant")
+                    msg_fail(v, c)
+                }
+                next = meta.int_value(v)
+            }
+            if meta.map_has(members, mn) {
+                msg_start(c)
+                msg_str(c, "member ")
+                msg_q(c, mn)
+                msg_str(c, " is written twice in enum ")
+                msg_q(c, name)
+                msg_fail(mn, c)
+            }
+            let vm = sub(seen, next >> 62)
+            let lo = next & 0x3FFFFFFFFFFFFFFF
+            if meta.map_has(vm, lo) {
+                msg_start(c)
+                msg_str(c, "member ")
+                msg_q(c, mn)
+                msg_str(c, " has the value ")
+                msg_num(c, next)
+                msg_str(c, ", the same as member ")
+                msg_q(c, meta.map_get(vm, lo))
+                msg_str(c, "; enum values must be distinct")
+                msg_fail(mn, c)
+            }
+            meta.map_set(vm, lo, mn)
+            meta.map_set(members, mn, next)
+            next = next + 1
+            j = j + 1
+        }
+        let def = meta.map()
+        meta.map_set(def, 0, members)
+        meta.map_set(def, 1, f)
+        meta.map_set(own, name, def)
+        if vis {
+            meta.map_set(load64(c + 8), name, def)
+        } else {
+            meta.map_set(load64(c + 16), name, f)
+        }
+        return 0
+    }
+
+    fn sub(st, k) {
+        let m = meta.map_get(st, k)
+        if m == 0 {
+            m = meta.map()
+            meta.map_set(st, k, m)
+        }
+        return m
+    }
+
+    // The function's parameter and local names (regardless of scope; for shadowing).
+    fn collect(h, locals) {
+        let k = meta.kind(h)
+        if k == 3 || k == 8 || k == 9 {
+            meta.map_set(locals, h, 1)
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            collect(meta.child(h, i), locals)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Replaces `Name.Member` field nodes with an integer.
+    fn walk(h, locals, c) {
+        if meta.kind(h) == 25 {
+            let b = meta.child(h, 0)
+            if meta.kind(b) == 20 {
+                if meta.map_has(locals, b) == 0 && meta.map_has(load64(c + 40), b) == 0 {
+                    let def = lookup(b, c)
+                    if def != 0 {
+                        let members = meta.map_get(def, 0)
+                        if meta.map_has(members, h) == 0 {
+                            msg_start(c)
+                            msg_str(c, "enum ")
+                            msg_q(c, b)
+                            msg_str(c, " has no member ")
+                            msg_q(c, h)
+                            msg_fail(h, c)
+                        }
+                        meta.replace(h, meta.int(meta.map_get(members, h)))
+                        return 0
+                    }
+                }
+            }
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            walk(meta.child(h, i), locals, c)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // The name's enum definition: first the enums of the name's own file, then `pub` enums. Another
+    // file's private enum, or a `pub` enum of a file that is not `use`d, is diagnosed; 0 if none.
+    fn lookup(b, c) {
+        let f = meta.file_of(b)
+        let own = meta.map_get(load64(c), f)
+        if own != 0 {
+            if meta.map_has(own, b) {
+                return meta.map_get(own, b)
+            }
+        }
+        if meta.map_has(load64(c + 8), b) {
+            let def = meta.map_get(load64(c + 8), b)
+            let df = meta.map_get(def, 1)
+            if meta.uses_file(f, df) == 0 {
+                msg_start(c)
+                msg_str(c, "enum ")
+                msg_q(c, b)
+                msg_str(c, " is `pub` in ")
+                msg_file(c, df)
+                let start = load64(c + 32)
+                msg_str(c, "; add `use ")
+                if msg_module(c, df) {
+                    msg_str(c, "`")
+                } else {
+                    // A test file cannot be `use`d: no hint.
+                    store64(c + 32, start)
+                    msg_str(c, " but this file cannot see it")
+                }
+                msg_fail(b, c)
+            }
+            return def
+        }
+        if meta.map_has(load64(c + 16), b) {
+            msg_start(c)
+            msg_str(c, "enum ")
+            msg_q(c, b)
+            msg_str(c, " is private to ")
+            msg_file(c, meta.map_get(load64(c + 16), b))
+            msg_str(c, "; write `pub enum ")
+            msg_name(c, b)
+            msg_str(c, "` in that file")
+            msg_fail(b, c)
+        }
+        return 0
+    }
+
+    // ---- message (twins of the helpers in `types`) ----
+
+    fn msg_start(c) {
+        store64(c + 32, 0)
+        store8(load64(c + 24), 0)
+        return 0
+    }
+
+    // Appends the string to the message (cuts at 255 bytes).
+    fn msg_str(c, s) {
+        let buf = load64(c + 24)
+        let n = load64(c + 32)
+        while load8(s) != 0 && n < 255 {
+            store8(buf + n, load8(s))
+            n = n + 1
+            s = s + 1
+        }
+        store8(buf + n, 0)
+        store64(c + 32, n)
+        return 0
+    }
+
+    fn msg_name(c, h) {
+        let n = load64(c + 32)
+        store64(c + 32, n + meta.name_text(h, load64(c + 24) + n, 256 - n))
+        return 0
+    }
+
+    // Appends the name in backticks.
+    fn msg_q(c, h) {
+        msg_str(c, "`")
+        msg_name(c, h)
+        msg_str(c, "`")
+        return 0
+    }
+
+    // Appends the file's path in backticks (`src/object.erkin`).
+    fn msg_file(c, f) {
+        msg_str(c, "`")
+        let n = load64(c + 32)
+        store64(c + 32, n + meta.file_text(f, load64(c + 24) + n, 256 - n))
+        msg_str(c, "`")
+        return 0
+    }
+
+    // Appends the file's module name (`src/object.erkin` → `object`). If the file is not of the
+    // form `src/<name>.erkin` (a test file), appends nothing and returns 0.
+    fn msg_module(c, f) {
+        let buf = load64(c + 24)
+        let n = load64(c + 32)
+        let at = buf + n
+        let m = meta.file_text(f, at, 256 - n)
+        let ok = m > 10 && load8(at) == 115 && load8(at + 1) == 114 && load8(at + 2) == 99 && load8(at + 3) == 47 && load8(at + m - 6) == 46
+        if ok == 0 {
+            store8(at, 0)
+            return 0
+        }
+        let k = 0
+        while k < m - 10 {
+            store8(at + k, load8(at + 4 + k))
+            k = k + 1
+        }
+        store8(at + k, 0)
+        store64(c + 32, n + k)
+        return 1
+    }
+
+    // Appends the number in decimal (unsigned).
+    fn msg_num(c, v) {
+        let d[24]
+        let i = 23
+        store8(d + i, 0)
+        i = i - 1
+        store8(d + i, 48 + urem(v, 10))
+        v = udiv(v, 10)
+        while v != 0 {
+            i = i - 1
+            store8(d + i, 48 + urem(v, 10))
+            v = udiv(v, 10)
+        }
+        msg_str(c, d + i)
+        return 0
+    }
+
+    // Reports the message as a diagnostic (does not return).
+    fn msg_fail(h, c) {
+        meta.error(h, load64(c + 24))
+        return 0
+    }
+}

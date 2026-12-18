@@ -48,7 +48,7 @@ as *not installed*; the script never installs anything.
 
 | Column | Command |
 |---|---|
-| Erkin | `uncle compile <project> to:bench/out/<p> as:erkin` — `config.erkin`: `layer = sys`, `target = x86_64-linux-elf`, `contracts = [types, while]` |
+| Erkin | `uncle compile <project> to:bench/out/<p> as:erkin` — `config.erkin`: `layer = metal`, `target = x86_64-linux-elf`, `contracts = []` (the core features need no entry) |
 | C | `gcc -O2` (dynamic, against glibc) and `gcc -O2 -static`, then `strip` |
 | C++ | `g++ -O2` (dynamic) and `g++ -O2 -static`, then `strip` |
 | Assembly | `nasm -f elf64` + `ld`, then `strip`; raw Linux syscalls, no libc (the same model as Erkin) |

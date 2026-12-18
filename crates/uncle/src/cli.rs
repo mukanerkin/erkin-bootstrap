@@ -331,9 +331,9 @@ mod tests {
             Ok(Command::Run(BuildArgs { with: vec![kv("contracts", "")], ..build("x") }))
         );
         assert_eq!(
-            parse_args(&s(&["run", "x", "with", "args: input:input.txt ,repeat:5, two words ", ",", "contracts:while, for"])),
+            parse_args(&s(&["run", "x", "with", "args: input:input.txt ,repeat:5, two words ", ",", "contracts:dbc, region"])),
             Ok(Command::Run(BuildArgs {
-                with: vec![kv("contracts", "while, for")],
+                with: vec![kv("contracts", "dbc, region")],
                 args: vec!["input:input.txt".into(), "repeat:5".into(), "two words".into()],
                 ..build("x")
             }))

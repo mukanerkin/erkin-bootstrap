@@ -96,10 +96,10 @@ fn check(env: &Env, dir: &Path) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-const ENTRY_HELPER: &str = "@sys\nuse helper\n\nfn main() {\n    return helper()\n}\n";
+const ENTRY_HELPER: &str = "@metal\nuse helper\n\nfn main() {\n    return helper()\n}\n";
 
 fn helper(n: u64) -> String {
-    format!("@sys\npub fn helper() {{\n    return {n}\n}}\n")
+    format!("@metal\npub fn helper() {{\n    return {n}\n}}\n")
 }
 
 #[test]
@@ -107,11 +107,11 @@ fn subdirectory_project() {
     let dir = project(
         "subdir",
         &[
-            ("src/p.erkin", "@sys\nuse third_party/foo/bar, tools\n\nfn main() {\n    return bar_hello() + tool()\n}\n"),
-            ("src/third_party/foo/bar.erkin", "@sys\npub fn bar_hello() {\n    syscall(1, 1, \"bar\\n\", 4)\n    return hidden()\n}\n\nfn hidden() {\n    return 40\n}\n"),
+            ("src/p.erkin", "@metal\nuse third_party/foo/bar, tools\n\nfn main() {\n    return bar_hello() + tool()\n}\n"),
+            ("src/third_party/foo/bar.erkin", "@metal\npub fn bar_hello() {\n    syscall(1, 1, \"bar\\n\", 4)\n    return hidden()\n}\n\nfn hidden() {\n    return 40\n}\n"),
                         // The `use` of a file in a subdirectory is also relative to the `src/` root.
-            ("src/tools.erkin", "@sys\nuse third_party/foo/baz\n\npub fn tool() {\n    return baz_hello()\n}\n"),
-                        ("src/third_party/foo/baz.erkin", "@sys\n// A private function with the same name does not clash in another file.\nfn hidden() {\n    return 2\n}\n\npub fn baz_hello() {\n    return hidden()\n}\n"),
+            ("src/tools.erkin", "@metal\nuse third_party/foo/baz\n\npub fn tool() {\n    return baz_hello()\n}\n"),
+                        ("src/third_party/foo/baz.erkin", "@metal\n// A private function with the same name does not clash in another file.\nfn hidden() {\n    return 2\n}\n\npub fn baz_hello() {\n    return hidden()\n}\n"),
         ],
     );
     assert_eq!(both_targets(&Env::empty(), &dir), (42, "bar\n".to_string()));
@@ -121,7 +121,7 @@ fn subdirectory_project() {
 fn subdirectory_file_error_path() {
     let dir = project(
         "suberr",
-        &[("src/p.erkin", "@sys\nuse a/b\n\nfn main() {\n    return f()\n}\n"), ("src/a/b.erkin", "@sys\npub fn f() {\n    return (1\n}\n")],
+        &[("src/p.erkin", "@metal\nuse a/b\n\nfn main() {\n    return f()\n}\n"), ("src/a/b.erkin", "@metal\npub fn f() {\n    return (1\n}\n")],
     );
     let err = diagnosed(&Env::empty(), &dir, "E0005");
         assert!(err.contains(&format!("  --> {}/src/a/b.erkin:3:", dir.display())), "the path of the file in the subdirectory was expected: {err}");
@@ -132,7 +132,7 @@ fn subdirectory_private_name_is_hidden() {
         // The name of a subdirectory file that is not `use`d: the diagnostic shows the module path and the user's name.
     let dir = project(
         "subhidden",
-        &[("src/p.erkin", "@sys\nfn main() {\n    return f()\n}\n"), ("src/a/b.erkin", "@sys\npub fn f() {\n    return 1\n}\n")],
+        &[("src/p.erkin", "@metal\nfn main() {\n    return f()\n}\n"), ("src/a/b.erkin", "@metal\npub fn f() {\n    return 1\n}\n")],
     );
     let err = diagnosed(&Env::empty(), &dir, "E0058");
         assert!(err.contains("use a/b"), "the hint must show the path: {err}");
@@ -152,8 +152,8 @@ fn lib_tier() {
 #[test]
 fn lib_subdirectory() {
     let env = Env::empty();
-    write_files(&env.lib_dir, &[("net/http.erkin", "@sys\npub fn http() {\n    return 9\n}\n")]);
-    let dir = project("libsub", &[("src/p.erkin", "@sys\nuse net/http\n\nfn main() {\n    return http()\n}\n")]);
+    write_files(&env.lib_dir, &[("net/http.erkin", "@metal\npub fn http() {\n    return 9\n}\n")]);
+    let dir = project("libsub", &[("src/p.erkin", "@metal\nuse net/http\n\nfn main() {\n    return http()\n}\n")]);
     assert_eq!(both_targets(&env, &dir).0, 9);
 }
 
@@ -200,7 +200,7 @@ fn user_directory_when_no_home() {
 #[test]
 fn missing_module_e0056() {
     let env = Env::empty();
-    let dir = project("e56", &[("src/p.erkin", "@sys\nuse missing/here\n\nfn main() {\n    return 0\n}\n")]);
+    let dir = project("e56", &[("src/p.erkin", "@metal\nuse missing/here\n\nfn main() {\n    return 0\n}\n")]);
     let err = diagnosed(&env, &dir, "E0056");
         assert!(err.contains(&format!("  --> {}/src/p.erkin:2:5", dir.display())), "the position must be the `use` item: {err}");
     for searched in [
@@ -225,8 +225,8 @@ fn unused_lib_is_not_compiled() {
 #[test]
 fn lib_file_use() {
     let env = Env::empty();
-    write_files(&env.lib_dir, &[("a.erkin", "@sys\nuse b\n\npub fn a() {\n    return b() + 1\n}\n"), ("b.erkin", "@sys\npub fn b() {\n    return 10\n}\n")]);
-    let dir = project("libuse", &[("src/p.erkin", "@sys\nuse a\n\nfn main() {\n    return a()\n}\n")]);
+    write_files(&env.lib_dir, &[("a.erkin", "@metal\nuse b\n\npub fn a() {\n    return b() + 1\n}\n"), ("b.erkin", "@metal\npub fn b() {\n    return 10\n}\n")]);
+    let dir = project("libuse", &[("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return a()\n}\n")]);
     assert_eq!(both_targets(&env, &dir).0, 11);
     let c = check(&env, &dir);
         assert!(c.contains("module a → ") && c.contains("module b → "), "the transitive external module must be shown too: {c}");
@@ -236,10 +236,10 @@ fn lib_file_use() {
 fn lib_file_use_finds_project() {
         // A library file's `use` is resolved in the same order: the project first.
     let env = Env::empty();
-    write_files(&env.lib_dir, &[("a.erkin", "@sys\nuse b\n\npub fn a() {\n    return b() + 1\n}\n"), ("b.erkin", "@sys\npub fn b() {\n    return 10\n}\n")]);
+    write_files(&env.lib_dir, &[("a.erkin", "@metal\nuse b\n\npub fn a() {\n    return b() + 1\n}\n"), ("b.erkin", "@metal\npub fn b() {\n    return 10\n}\n")]);
     let dir = project(
         "libuseproject",
-        &[("src/p.erkin", "@sys\nuse a\n\nfn main() {\n    return a()\n}\n"), ("src/b.erkin", "@sys\npub fn b() {\n    return 20\n}\n")],
+        &[("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return a()\n}\n"), ("src/b.erkin", "@metal\npub fn b() {\n    return 20\n}\n")],
     );
     assert_eq!(both_targets(&env, &dir).0, 21);
 }
@@ -247,7 +247,7 @@ fn lib_file_use_finds_project() {
 #[test]
 fn lib_error_absolute_path() {
     let env = Env::empty();
-    write_files(&env.lib_dir, &[("helper.erkin", "@sys\npub fn helper() {\n    return missing\n}\n")]);
+    write_files(&env.lib_dir, &[("helper.erkin", "@metal\npub fn helper() {\n    return missing\n}\n")]);
     let dir = project("liberror", &[("src/p.erkin", ENTRY_HELPER)]);
     let err = diagnosed(&env, &dir, "E0007");
         assert!(err.contains(&format!("  --> {}/helper.erkin:3:12", env.lib_dir.display())), "the absolute path of the library file was expected: {err}");
@@ -256,7 +256,7 @@ fn lib_error_absolute_path() {
 #[test]
 fn lib_main_e0062() {
     let env = Env::empty();
-    write_files(&env.lib_dir, &[("helper.erkin", "@sys\npub fn helper() {\n    return 1\n}\n\nfn main() {\n    return 2\n}\n")]);
+    write_files(&env.lib_dir, &[("helper.erkin", "@metal\npub fn helper() {\n    return 1\n}\n\nfn main() {\n    return 2\n}\n")]);
     let dir = project("libmain", &[("src/p.erkin", ENTRY_HELPER)]);
     let err = diagnosed(&env, &dir, "E0062");
     assert!(err.contains(&format!("{}/helper.erkin:6:1", env.lib_dir.display())), "{err}");
@@ -264,7 +264,7 @@ fn lib_main_e0062() {
 
 #[test]
 fn unrecognized_file_is_still_e0063() {
-    let entry = ("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n");
+    let entry = ("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n");
     let dir = project("e63t", &[entry, ("src/a/notes.txt", "not\n")]);
     let err = diagnosed(&Env::empty(), &dir, "E0063");
     assert!(err.contains("`src/a/notes.txt`"), "{err}");
@@ -278,14 +278,14 @@ fn unrecognized_file_is_still_e0063() {
     assert!(err.contains("`src/a/bad-name.erkin`"), "{err}");
 
         // `contracts/` is reserved only at the `src/` root; a `config.erkin` in a subdirectory is an ordinary module.
-    let dir = project("e63ok", &[entry, ("src/a/config.erkin", "@sys\npub fn c() {\n    return 1\n}\n")]);
+    let dir = project("e63ok", &[entry, ("src/a/config.erkin", "@metal\npub fn c() {\n    return 1\n}\n")]);
     assert_eq!(both_targets(&Env::empty(), &dir).0, 0);
 }
 
 #[test]
 fn subdirectory_files_are_checked() {
         // Every file inside the project is checked even if it is not `use`d, subdirectories included (M5 rule).
-    let dir = project("subcheck", &[("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"), ("src/a/b/c.erkin", "fn ( {\n")]);
+    let dir = project("subcheck", &[("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"), ("src/a/b/c.erkin", "fn ( {\n")]);
     let err = diagnosed(&Env::empty(), &dir, "E0005");
     assert!(err.contains("/src/a/b/c.erkin:1:"), "{err}");
 }
@@ -297,8 +297,8 @@ fn test_file_uses_lib() {
     let dir = project(
         "testlib",
         &[
-            ("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"),
-            ("tests/t.erkin", "// expected-exit: 4\n@sys\nuse helper\n\nfn main() {\n    return helper()\n}\n"),
+            ("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"),
+            ("tests/t.erkin", "// expected-exit: 4\n@metal\nuse helper\n\nfn main() {\n    return helper()\n}\n"),
         ],
     );
     let o = uncle(&env, &["test", dir.to_str().unwrap()]);

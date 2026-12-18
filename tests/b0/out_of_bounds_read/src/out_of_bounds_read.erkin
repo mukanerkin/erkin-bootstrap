@@ -1,4 +1,4 @@
-@sys
+@metal
 
 // Deliberately broken (B0): reads 1 GiB past a 16-byte buffer.
 // vm: E0067 (in function `read`, line 8); machine code: SIGSEGV (139).

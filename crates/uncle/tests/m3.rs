@@ -1,4 +1,4 @@
-//! M3 end-to-end tests: the `while`/`for` contracts, expansion, `uses`,
+//! M3 end-to-end tests: the contract mechanism (`loopx`, `repeat`, …), the `while`/`for` core features, expansion, `uses`,
 //! bad contracts and byte identity. Environment variables are given only to the child process.
 
 use std::path::{Path, PathBuf};
@@ -19,11 +19,22 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
+/// The install directory: only `loopx`, a copy of `contracts/while.erkin` under another word. `while`, `for`, `types`,
+/// `match` and `enum` are part of the core and are not found (nor looked for) on disk; the contract-mechanics tests
+/// below use `loopx` as the example of an ordinary, optional contract.
 fn contracts_dir() -> PathBuf {
-    std::fs::canonicalize(root().join("contracts")).expect("contracts/ must exist at the repo root")
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::temp_dir().join(format!("uncle-m3-install-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let src = std::fs::read_to_string(root().join("contracts/while.erkin")).unwrap();
+        std::fs::write(d.join("loopx.erkin"), src.replace("contract while", "contract loopx").replace("keywords [while]", "keywords [loopx]")).unwrap();
+        std::fs::canonicalize(d).unwrap()
+    })
+    .clone()
 }
 
-/// The install directory is the repo's `contracts/`; the user directory is an empty temporary directory.
+/// The install directory is `contracts_dir()`; the user directory is an empty temporary directory.
 fn uncle(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_uncle"));
     c.env("UNCLE_CONTRACTS_DIR", contracts_dir()).env("ERKIN_HOME", home);
@@ -104,8 +115,8 @@ fn extend_counter_five_and_chain_two_links() {
     let c = check(&project_dir("extend"));
     assert!(c.status.success(), "check must pass: {}", out(&c));
     let expected = format!(
-        "contract while → src/contracts/while.erkin ⟶ {}\n",
-        contracts_dir().join("while.erkin").display()
+        "contract loopx → src/contracts/loopx.erkin ⟶ {}\n",
+        contracts_dir().join("loopx.erkin").display()
     );
     let s = String::from_utf8_lossy(&c.stdout);
     assert!(s.starts_with("ok: extend\n"), "the first line must be `ok`: {s}");
@@ -115,26 +126,26 @@ fn extend_counter_five_and_chain_two_links() {
 #[test]
 fn override_single_link_and_result_differs() {
     let o = run("override");
-    assert_eq!(o.status.code(), Some(7), "the shadowing while must run the body once: {}", out(&o));
+    assert_eq!(o.status.code(), Some(7), "the shadowing loopx must run the body once: {}", out(&o));
     let c = check(&project_dir("override"));
     let s = String::from_utf8_lossy(&c.stdout);
-    assert!(s.contains("contract while → src/contracts/while.erkin\n"), "the chain must have a single link: {s}");
+    assert!(s.contains("contract loopx → src/contracts/loopx.erkin\n"), "the chain must have a single link: {s}");
     assert!(!s.contains('⟶'), "there must be no arrow because the one below is shadowed: {s}");
 }
 
 #[test]
-fn uses_lets_project_contract_use_while() {
+fn uses_lets_project_contract_use_another_contract() {
     let o = run("with_uses");
     assert_eq!(o.status.code(), Some(15), "repeat must open the body 3 times: {}", out(&o));
 }
 
 #[test]
-fn user_cannot_use_while_even_if_it_came_through_uses() {
-    // `while` came only through `uses`, it is not in config: E0006 in user code.
+fn user_cannot_use_loopx_even_if_it_came_through_uses() {
+    // `loopx` came only through `uses`, it is not in config: E0006 in user code.
     let dir = copy_project("with_uses");
     std::fs::write(
         dir.join("src/with_uses.erkin"),
-        "@metal\nfn main() {\n    let n = 1\n    while n != 0 {\n        n = 0\n    }\n    return n\n}\n",
+        "@metal\nfn main() {\n    let n = 1\n    loopx n != 0 {\n        n = 0\n    }\n    return n\n}\n",
     )
     .unwrap();
     let o = check(&dir);
@@ -181,7 +192,7 @@ fn bad_contract_wrong_handle_e0050() {
 fn byte_identical_unused_contract_stays_out_of_binary() {
     let source = "@metal\nfn fib(n) {\n    let a = 0\n    let b = 1\n    label top\n    if n == 0 {\n        return a\n    }\n    let t = a + b\n    a = b\n    b = t\n    n = n - 1\n    goto top\n}\nfn main() {\n    return fib(10)\n}\n";
     let mut binaries = Vec::new();
-    for list in ["[]", "[while, for]"] {
+    for list in ["[]", "[]"] {
         let dir = temp_dir("bytes").join("p");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/config.erkin"), format!("layer = metal\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = {list}\n")).unwrap();
@@ -195,13 +206,11 @@ fn byte_identical_unused_contract_stays_out_of_binary() {
 }
 
 #[test]
-fn check_lists_installed_contracts_with_absolute_path() {
+fn check_does_not_list_core_features() {
+    // The `loop` project uses `while` and `for`; they are always on and are not contracts the project chose.
     let c = check(&project_dir("loop"));
     assert!(c.status.success(), "{}", out(&c));
-    let s = String::from_utf8_lossy(&c.stdout);
-    let w = format!("contract while → {}\n", contracts_dir().join("while.erkin").display());
-    let f = format!("contract for   → {}\n", contracts_dir().join("for.erkin").display());
-    assert!(s.contains(&w) && s.contains(&f), "both contracts must be listed aligned: {s}");
+    assert_eq!(String::from_utf8_lossy(&c.stdout), "ok: loop\n", "no contract line for core features");
 }
 
 /// Builds a temporary project with a single contract and runs `check`.

@@ -31,7 +31,7 @@ fn out(o: &Output) -> String {
 
 /// Fake memory: a bump allocator over a zeroed 32 MiB `static` buffer (8-aligned). On overflow it
 /// halts with 134, naming itself. `mem_grow` always allocates new space and copies the old one (the old one is abandoned).
-const FAKE_MEM: &str = r#"@sys
+const FAKE_MEM: &str = r#"@metal
 use io, text
 
 const FAKE_SIZE = 33554432
@@ -71,7 +71,7 @@ fn project(tag: &str, main: &str) -> PathBuf {
     std::fs::create_dir_all(p.join("src")).unwrap();
     std::fs::write(p.join("src/p.erkin"), main).unwrap();
     std::fs::write(p.join("src/mem.erkin"), FAKE_MEM).unwrap();
-    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [types, while, for]\n";
+    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = []\n";
     std::fs::write(p.join("src/config.erkin"), cfg).unwrap();
     p
 }
@@ -126,7 +126,7 @@ fn halts(tag: &str, main: &str, stdout: &str, stderr: &str) {
 fn buf_basic() {
     let s = run_ok(
         "buf",
-        r#"@sys
+        r#"@metal
 use io, text, buf
 
 fn main() -> u64 {
@@ -195,7 +195,7 @@ fn main() -> u64 {
 fn list_basic() {
     let s = run_ok(
         "list",
-        r#"@sys
+        r#"@metal
 use io, list
 
 fn main() -> u64 {
@@ -242,7 +242,7 @@ fn main() -> u64 {
 
 #[test]
 fn list_out_of_bounds_halts() {
-    let head = "@sys\nuse io, list\n\nfn main() -> u64 {\n    let l: *List = list_new()\n    list_push(l, 1)\n    list_push(l, 2)\n    list_push(l, 3)\n    print(\"before\\n\")\n";
+    let head = "@metal\nuse io, list\n\nfn main() -> u64 {\n    let l: *List = list_new()\n    list_push(l, 1)\n    list_push(l, 2)\n    list_push(l, 3)\n    print(\"before\\n\")\n";
     // An index equal to the length is out of bounds (0..2 are valid).
     halts(
         "get",
@@ -270,7 +270,7 @@ fn list_out_of_bounds_halts() {
 fn map_basic() {
     let s = run_ok(
         "map",
-        r#"@sys
+        r#"@metal
 use io, text, map
 
 fn main() -> u64 {
@@ -332,7 +332,7 @@ fn main() -> u64 {
 fn map_growth_order() {
     let s = run_ok(
         "sira",
-        r#"@sys
+        r#"@metal
 use io, text, map
 
 fn key_for(kb: *u8, i: u64) -> *u8 {
@@ -408,7 +408,7 @@ fn main() -> u64 {
 fn map_delete_then_lookup() {
     let s = run_ok(
         "mezar",
-        r#"@sys
+        r#"@metal
 use io, text, map
 
 fn key_for(kb: *u8, c: u8, i: u64) -> *u8 {
@@ -486,7 +486,7 @@ fn main() -> u64 {
 fn map_u64_key() {
     let s = run_ok(
         "u64",
-        r#"@sys
+        r#"@metal
 use io, map
 
 fn main() -> u64 {
@@ -557,7 +557,7 @@ fn siphash_vectors() {
     // Key k0 = 0x0706050403020100, k1 = 0x0f0e0d0c0b0a0908 (bytes 00..0f, little-endian).
     let s = run_ok(
         "sip",
-        r#"@sys
+        r#"@metal
 use io, text, map
 
 const K0 = 0x0706050403020100

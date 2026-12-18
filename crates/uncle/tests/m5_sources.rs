@@ -273,12 +273,12 @@ fn diagnostic_in_the_right_file() {
     // A `program` hook (types) diagnostic in b.
     let entry_typed = ("src/p.erkin", "use b\n\nfn main() -> u64 {\n    return f()\n}\n");
     let b = ("src/b.erkin", "pub fn f() -> u64 {\n    let x: yokturu = 1\n    return x\n}\n");
-    let dir = project("yol3", "sys", "[types]", &[entry_typed, b]);
+    let dir = project("yol3", "sys", "[]", &[entry_typed, b]);
     let err = expect_diag(&dir);
     assert!(err.contains(&format!("  --> {}/src/b.erkin:2:", dir.display())), "the path must be b: {err}");
 
     // A contract expansion diagnostic in b (the `while` condition is missing).
-    let dir = project("yol4", "metal", "[while]", &[entry, ("src/b.erkin", "pub fn f() {\n    while {\n    }\n    return 0\n}\n")]);
+    let dir = project("yol4", "metal", "[]", &[entry, ("src/b.erkin", "pub fn f() {\n    while {\n    }\n    return 0\n}\n")]);
     let err = expect_diag(&dir);
     assert!(err.contains(&format!("  --> {}/src/b.erkin:2:", dir.display())), "the path must be b: {err}");
 }
@@ -303,7 +303,7 @@ fn internal_prefix_not_visible() {
     let dir = project(
         "onek2",
         "sys",
-        "[types]",
+        "[]",
         &[
             ("src/a.erkin", "pub fn f() -> u64 {\n    return hidden()\n}\n\nfn hidden() {\n    return 1\n}\n"),
             ("src/p.erkin", "use a\n\nfn main() -> u64 {\n    return f()\n}\n"),
@@ -333,13 +333,13 @@ fn local_name_does_not_shadow_other_files_pub_name() {
 #[test]
 fn layer_per_file() {
     let entry = ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return f()\n}\n");
-    let a = ("src/a.erkin", "@sys\n\npub fn f() {\n    return 7\n}\n");
+    let a = ("src/a.erkin", "@sys\n\npub fn f() -> u64 {\n    return 7\n}\n");
     let dir = project("layer1", "metal", "[]", &[entry, a]);
     let err = expect_diag(&dir);
     at_position(&err, "E0011", &dir, "a.erkin:1:1");
 
     let dir = project("layer2", "sys", "[]", &[entry, a]);
-    assert_eq!(run_exit(&dir), 7, "config sys, files metal ve sys: derlenmeli");
+    assert_eq!(run_exit(&dir), 7, "config sys, files metal and sys: must compile");
 }
 
 #[test]

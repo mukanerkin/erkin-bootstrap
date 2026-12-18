@@ -43,7 +43,7 @@ fn out(o: &Output) -> String {
 fn new_project(source: &str) -> PathBuf {
     let dir = temp_dir("p").join("p");
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("src/config.erkin"), "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [types]\n").unwrap();
+    std::fs::write(dir.join("src/config.erkin"), "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = []\n").unwrap();
     std::fs::write(dir.join("src/p.erkin"), source).unwrap();
     dir
 }

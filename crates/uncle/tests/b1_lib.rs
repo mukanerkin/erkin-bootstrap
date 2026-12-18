@@ -48,12 +48,12 @@ fn library_dir() -> PathBuf {
 }
 
 /// The `<temporary>/p` project: `src/p.erkin` = `main`, the library comes through `use` from the `lib` tier,
-/// `contracts = [types, while, for]`, layer `sys`.
+/// `contracts = []`, layer `sys`.
 fn project(tag: &str, main: &str) -> PathBuf {
     let p = temp_dir(tag).join("p");
     std::fs::create_dir_all(p.join("src")).unwrap();
     std::fs::write(p.join("src/p.erkin"), main).unwrap();
-    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [types, while, for]\n";
+    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = []\n";
     std::fs::write(p.join("src/config.erkin"), cfg).unwrap();
     p
 }
@@ -112,7 +112,7 @@ fn text_str_len_eq_cmp() {
         // Each check prints one letter: `1` if true, `0` if false. Ends with ` ` + a number.
     let s = run_ok(
         "str",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn b(c: u64) -> u64 {
@@ -154,7 +154,7 @@ fn main() -> u64 {
 fn text_mem_copy_set_eq() {
     let s = run_ok(
         "mem",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn main() -> u64 {
@@ -190,7 +190,7 @@ fn main() -> u64 {
 fn text_u64_to_dec_limits() {
     let s = run_ok(
         "u64dec",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn show(v: u64) -> u64 {
@@ -225,7 +225,7 @@ fn main() -> u64 {
 fn text_i64_to_dec_limits() {
     let s = run_ok(
         "i64dec",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn show(v: i64) -> u64 {
@@ -260,7 +260,7 @@ fn main() -> u64 {
 fn text_u64_to_base() {
     let s = run_ok(
         "base",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn show(v: u64, base: u64) -> u64 {
@@ -299,7 +299,7 @@ fn main() -> u64 {
 fn text_dec_to_u64() {
     let s = run_ok(
         "decu64",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn try_it(s: *u8) -> u64 {
@@ -346,7 +346,7 @@ fn main() -> u64 {
 fn text_dec_to_i64() {
     let s = run_ok(
         "deci64",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn try_it(s: *u8) -> u64 {
@@ -390,7 +390,7 @@ fn main() -> u64 {
 fn text_fixed_to_dec() {
     let s = run_ok(
         "fixed",
-        r#"@sys
+        r#"@metal
 use io, text
 
 fn show(v: i64, d: u64) -> u64 {
@@ -431,7 +431,7 @@ fn main() -> u64 {
 fn io_print_and_number() {
     let s = run_ok(
         "print",
-        r#"@sys
+        r#"@metal
 use io
 
 fn main() -> u64 {
@@ -472,7 +472,7 @@ fn main() -> u64 {
 fn io_eprint_goes_to_stderr() {
     let p = project(
         "eprint",
-        r#"@sys
+        r#"@metal
 use io
 
 fn main() -> u64 {
@@ -495,7 +495,7 @@ fn main() -> u64 {
 fn io_print_padded() {
     let s = run_ok(
         "padded",
-        r#"@sys
+        r#"@metal
 use io
 
 fn main() -> u64 {
@@ -520,7 +520,7 @@ fn main() -> u64 {
 }
 
 /// Reads stdin line by line; prints each line as `<length>[<line>]`, and the return value at the end.
-const LINE_PROG: &str = r#"@sys
+const LINE_PROG: &str = r#"@metal
 use io
 
 fn main() -> u64 {
@@ -581,7 +581,7 @@ fn io_line_reader_long_line() {
 fn io_file_open_read() {
     let p = project(
         "file",
-        r#"@sys
+        r#"@metal
 use io
 
 fn main() -> u64 {
@@ -615,7 +615,7 @@ fn main() -> u64 {
 // ---------------------------------------------------------------- args
 
 /// A program that queries arguments. Prints `-` when absent.
-const ARGS_PROG: &str = r#"@sys
+const ARGS_PROG: &str = r#"@metal
 use io, args
 
 fn show(s: *u8) -> u64 {
@@ -672,7 +672,7 @@ fn args_same_prefix() {
 fn rand_xorshift_known() {
     let s = run_ok(
         "rand",
-        r#"@sys
+        r#"@metal
 use io, rand
 
 fn main() -> u64 {
@@ -718,7 +718,7 @@ fn main() -> u64 {
 fn rand_below_in_range() {
     let s = run_ok(
         "below",
-        r#"@sys
+        r#"@metal
 use io, rand
 
 fn main() -> u64 {
@@ -762,7 +762,7 @@ fn main() -> u64 {
 fn time_monotonic() {
     let s = run_ok(
         "time",
-        r#"@sys
+        r#"@metal
 use io, time
 
 fn main() -> u64 {

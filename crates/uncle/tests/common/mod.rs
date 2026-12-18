@@ -1,6 +1,6 @@
 //! Shared test helper: the location of the official packages (`erkin-contracts`).
 //!
-//! The `match` and `enum` contracts and `lib/` do not ship with uncle; they live in the `erkin-contracts`
+//! The optional contracts (`dbc`, `region`, `alloc`), the profiles and `lib/` do not ship with uncle; they live in the `erkin-contracts`
 //! repository, which is attached to this repository as the git submodule `packages/erkin-contracts`.
 //! Tests pass that path as `ERKIN_HOME`: uncle searches `$ERKIN_HOME/contracts` and `$ERKIN_HOME/lib`.
 //! Changing the path moves all the tests.
@@ -16,7 +16,7 @@ pub fn packages() -> PathBuf {
 /// not passed over silently: it fails with a named error that suggests `git submodule update --init`.
 pub fn packages_in(root: &Path) -> PathBuf {
     let path = root.join("packages/erkin-contracts");
-    let complete = ["contracts/match.erkin", "contracts/enum.erkin", "lib/text.erkin"].iter().all(|f| path.join(f).is_file());
+    let complete = ["contracts/dbc.erkin", "contracts/region.erkin", "lib/text.erkin"].iter().all(|f| path.join(f).is_file());
     assert!(
         complete,
         "official packages not found: {} is not cloned; run `git submodule update --init` in the repo root",

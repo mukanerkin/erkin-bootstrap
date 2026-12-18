@@ -37,10 +37,18 @@ fn write_files(base_dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// A project named `p`: the given config and the files under `src/`.
+/// `while` under another word (a copy of `contracts/while.erkin`): the profile tests need contracts that are not
+/// part of the core (a profile may not name `while` any more), and a loop is easy to observe.
+fn loop_contract(word: &str) -> String {
+    let src = std::fs::read_to_string(root().join("contracts/while.erkin")).unwrap();
+    src.replace("contract while", &format!("contract {word}")).replace("keywords [while]", &format!("keywords [{word}]"))
+}
+
+/// A project named `p`: the given config and the files under `src/` (and the loop contracts `loopa`, `loopb`).
 fn project(tag: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = temp_dir(tag).join("p");
     write_files(&dir, &[("src/config.erkin", config)]);
+    write_files(&dir, &[("src/contracts/loopa.erkin", &loop_contract("loopa")), ("src/contracts/loopb.erkin", &loop_contract("loopb"))]);
     write_files(&dir, files);
     dir
 }
@@ -125,10 +133,10 @@ fn config(profile: &str, contracts_list: &str) -> String {
 }
 
 /// The sum of 0..5 with `while`: 10.
-const WHILE_MAIN: &str = "@sys\nfn main() {\n    let i = 0\n    let t = 0\n    while i < 5 {\n        t = t + i\n        i = i + 1\n    }\n    return t\n}\n";
+const WHILE_MAIN: &str = "@metal\nfn main() {\n    let i = 0\n    let t = 0\n    loopa i < 5 {\n        t = t + i\n        i = i + 1\n    }\n    return t\n}\n";
 
 /// `for` and `while` together: for 0..4 the count 4, plus the sum 3 of 0..3 → 4 + 3 = 7.
-const FOR_WHILE_MAIN: &str = "@sys\nfn main() {\n    let t = 0\n    for i in 0..4 {\n        t = t + 1\n    }\n    let j = 0\n    while j < 3 {\n        t = t + 1\n        j = j + 1\n    }\n    return t\n}\n";
+const FOR_WHILE_MAIN: &str = "@metal\nfn main() {\n    let t = 0\n    let i = 0\n    loopb i < 4 {\n        t = t + 1\n        i = i + 1\n    }\n    let j = 0\n    loopa j < 3 {\n        t = t + 1\n        j = j + 1\n    }\n    return t\n}\n";
 
 /// A contract that provides `heap`: `keywords [word]`, the statement lowers to an empty block.
 fn heap_contract(name: &str, word: &str) -> String {
@@ -140,7 +148,7 @@ fn profile_none_unchanged() {
         // `profile = none`, no profile line at all, `with profile:none` and an empty profile: all
         // produce the same binary (the profile mechanism adds nothing).
     let o = Env::empty();
-    for (tag, main, contract) in [("w", WHILE_MAIN, "while"), ("fw", FOR_WHILE_MAIN, "while, for")] {
+    for (tag, main, contract) in [("w", WHILE_MAIN, "loopa"), ("fw", FOR_WHILE_MAIN, "loopa, loopb")] {
         let a = project(&format!("none-{tag}"), &config("none", contract), &[("src/p.erkin", main)]);
         let b = project(&format!("absent-{tag}"), &format!("layer = sys\ncontracts = [{contract}]\n"), &[("src/p.erkin", main)]);
         let c = project(
@@ -161,25 +169,25 @@ fn profile_brings_contract() {
     let dir = project(
         "brings",
         &config("p", ""),
-        &[("src/p.erkin", WHILE_MAIN), ("src/profiles/p.erkin", "// a comment is free\nprofile p {\n    contracts [\n        while,\n    ]\n}\n")],
+        &[("src/p.erkin", WHILE_MAIN), ("src/profiles/p.erkin", "// a comment is free\nprofile p {\n    contracts [\n        loopa,\n    ]\n}\n")],
     );
     assert_eq!(both_targets(&o, &dir, &[]), (10, String::new()));
     let c = check(&o, &dir);
-        assert!(c.contains("contract while"), "the contract coming from the profile must be listed: {c}");
+        assert!(c.contains("contract loopa"), "the contract coming from the profile must be listed: {c}");
 }
 
 #[test]
 fn profile_config_merge() {
     let o = Env::empty();
     // Profil `while`, config `for`: both at once.
-    let dir = project("merge", &config("p", "for"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [while]\n}\n")]);
+    let dir = project("merge", &config("p", "loopb"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [loopa]\n}\n")]);
     assert_eq!(both_targets(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);
     let contract_lines: Vec<&str> = c.lines().filter(|l| l.starts_with("contract ")).collect();
         assert_eq!(contract_lines.len(), 2, "two contracts must be listed: {c}");
-        assert!(contract_lines[0].starts_with("contract while"), "the profile must come first: {c}");
+        assert!(contract_lines[0].starts_with("contract loopa"), "the profile must come first: {c}");
         // The same contract in the profile and in the config: once.
-    let dir = project("twice", &config("p", "while, for"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [while, for]\n}\n")]);
+    let dir = project("twice", &config("p", "loopa, loopb"), &[("src/p.erkin", FOR_WHILE_MAIN), ("src/profiles/p.erkin", "profile p {\n    contracts [loopa, loopb]\n}\n")]);
     assert_eq!(both_targets(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);
         assert_eq!(c.lines().filter(|l| l.starts_with("contract ")).count(), 2, "every contract must be listed once: {c}");
@@ -191,21 +199,21 @@ fn with_profile_overrides() {
     let dir = project(
         "with",
         &config("none", ""),
-        &[("src/p.erkin", WHILE_MAIN), ("src/profiles/q.erkin", "profile q {\n    contracts [while]\n}\n"), ("src/profiles/empty.erkin", "profile empty {\n}\n")],
+        &[("src/p.erkin", WHILE_MAIN), ("src/profiles/q.erkin", "profile q {\n    contracts [loopa]\n}\n"), ("src/profiles/empty.erkin", "profile empty {\n}\n")],
     );
     // Profilsiz `while` bilinmez; `with profile:q` onu brings.
     let o2 = uncle(&o, &["compile", dir.to_str().unwrap()]);
         assert_eq!(o2.status.code(), Some(2), "`while` must not compile without a profile: {}", out(&o2));
     assert_eq!(both_targets(&o, &dir, &["with", "profile:q"]), (10, String::new()));
     // Config'teki profili de ezer.
-    let dir = project("with2", &config("empty", ""), &[("src/p.erkin", WHILE_MAIN), ("src/profiles/q.erkin", "profile q {\n    contracts [while]\n}\n"), ("src/profiles/empty.erkin", "profile empty {\n}\n")]);
+    let dir = project("with2", &config("empty", ""), &[("src/p.erkin", WHILE_MAIN), ("src/profiles/q.erkin", "profile q {\n    contracts [loopa]\n}\n"), ("src/profiles/empty.erkin", "profile empty {\n}\n")]);
     assert_eq!(both_targets(&o, &dir, &["with", "profile:q"]), (10, String::new()));
 }
 
 #[test]
 fn profile_search_order() {
     let o = Env::empty();
-    let prof = "profile p {\n    contracts [while]\n}\n";
+    let prof = "profile p {\n    contracts [loopa]\n}\n";
     let dir = project("search", &config("p", ""), &[("src/p.erkin", WHILE_MAIN), ("src/profiles/p.erkin", prof)]);
     write_files(&o.erkin_home, &[("profiles/p.erkin", prof)]);
     write_files(&o.profiles_dir, &[("p.erkin", prof)]);
@@ -227,7 +235,7 @@ fn profile_search_order() {
         assert!(c.contains(&format!("profile p → {}", install_path.display())), "the install profile must be chosen: {c}");
     assert_eq!(both_targets(&o, &dir, &[]), (10, String::new()));
         // With `profile = none` no profile line is printed.
-    let dir = project("search-none", &config("none", "while"), &[("src/p.erkin", WHILE_MAIN)]);
+    let dir = project("search-none", &config("none", "loopa"), &[("src/p.erkin", WHILE_MAIN)]);
     let c = check(&o, &dir);
         assert!(!c.contains("profile "), "`none` must not print a profile line: {c}");
 }
@@ -252,12 +260,12 @@ fn profile_not_found_e0075() {
 fn profile_syntax_e0075() {
     let o = Env::empty();
     let bad = [
-        ("unknown-key", "profile p {\n    contracts [while]\n    exclude [for]\n}\n", "exclude"),
-        ("name-differs", "profile q {\n    contracts [while]\n}\n", "`q`"),
+        ("unknown-key", "profile p {\n    contracts [loopa]\n    exclude [loopb]\n}\n", "exclude"),
+        ("name-differs", "profile q {\n    contracts [loopa]\n}\n", "`q`"),
         ("two-blocks", "profile p {\n}\nprofile p {\n}\n", "profile"),
-        ("not-a-list", "profile p {\n    contracts while\n}\n", "["),
-        ("unclosed", "profile p {\n    contracts [while]\n", "}"),
-        ("repeated", "profile p {\n    contracts [while, while]\n}\n", "while"),
+        ("not-a-list", "profile p {\n    contracts loopa\n}\n", "["),
+        ("unclosed", "profile p {\n    contracts [loopa]\n", "}"),
+        ("repeated", "profile p {\n    contracts [loopa, loopa]\n}\n", "loopa"),
     ];
     for (tag, src, part) in bad {
         let dir = project(tag, &config("p", ""), &[("src/p.erkin", WHILE_MAIN), ("src/profiles/p.erkin", src)]);
@@ -278,7 +286,7 @@ fn forbid_direct_e0074() {
     let dir = project(
         "forbid",
         &config("aircraft", ""),
-        &[("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", prof), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
+        &[("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", prof), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
     );
     let e = diagnosed(&o, &dir, &[], "E0074");
     for part in ["`aircraft`", "`k`", "`heap`"] {
@@ -288,7 +296,7 @@ fn forbid_direct_e0074() {
     let dir = project(
         "forbid-config",
         &config("aircraft", "k"),
-        &[("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [heap]\n}\n"), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
+        &[("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [heap]\n}\n"), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
     );
     let e = diagnosed(&o, &dir, &[], "E0074");
         assert!(e.contains("`k`") && e.contains("`heap`") && e.contains("`aircraft`"), "three names in the message: {e}");
@@ -297,14 +305,14 @@ fn forbid_direct_e0074() {
     let dir = project(
         "forbid-with",
         &config("aircraft", ""),
-        &[("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [heap]\n}\n"), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
+        &[("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [heap]\n}\n"), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
     );
     diagnosed(&o, &dir, &["with", "contracts:k"], "E0074");
         // A capability that is not forbidden passes.
     let dir = project(
         "forbid-other",
         &config("aircraft", "k"),
-        &[("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [net]\n}\n"), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
+        &[("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"), ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [net]\n}\n"), ("src/contracts/k.erkin", &heap_contract("k", "hk"))],
     );
     assert_eq!(both_targets(&o, &dir, &[]), (0, String::new()));
 }
@@ -317,7 +325,7 @@ fn forbid_uses_chain_e0074() {
         "uses-chain",
         &config("aircraft", "k2"),
         &[
-            ("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"),
+            ("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"),
             ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [heap]\n}\n"),
             ("src/contracts/k.erkin", &heap_contract("k", "hk")),
             ("src/contracts/k2.erkin", k2),
@@ -336,7 +344,7 @@ fn provides_inherited() {
         "inherit",
         &config("aircraft", "k3"),
         &[
-            ("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"),
+            ("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"),
             ("src/profiles/aircraft.erkin", "profile aircraft {\n    forbid [heap]\n}\n"),
             ("src/contracts/k.erkin", &heap_contract("k", "hk")),
             ("src/contracts/k3.erkin", k3),
@@ -351,7 +359,7 @@ fn provides_inherited() {
             &format!("inherit-{forbidden}"),
             &config("aircraft", "k4"),
             &[
-                ("src/p.erkin", "@sys\nfn main() {\n    return 0\n}\n"),
+                ("src/p.erkin", "@metal\nfn main() {\n    return 0\n}\n"),
                 ("src/profiles/aircraft.erkin", &format!("profile aircraft {{\n    forbid [{forbidden}]\n}}\n")),
                 ("src/contracts/k.erkin", &heap_contract("k", "hk")),
                 ("src/contracts/k4.erkin", k4),
@@ -366,7 +374,7 @@ fn provides_inherited() {
 const LIBS_CONTRACT: &str = "@metal\ncontract make {\n    keywords [make]\n    libs [m]\n    lower(form) {\n        let b = meta.block()\n        meta.block_push(b, meta.return(meta.call(\"mem_x\", meta.list())))\n        return b\n    }\n}\n";
 
 /// Library module: `pub fn mem_x` depends on a private helper.
-const M_MODULE: &str = "@sys\npub fn mem_x() {\n    return inner() + 1\n}\n\nfn inner() {\n    return 6\n}\n";
+const M_MODULE: &str = "@metal\npub fn mem_x() {\n    return inner() + 1\n}\n\nfn inner() {\n    return 6\n}\n";
 
 #[test]
 fn libs_visible_in_opened_code() {
@@ -375,7 +383,7 @@ fn libs_visible_in_opened_code() {
     let dir = project(
         "libs",
         &config("none", "make"),
-        &[("src/p.erkin", "@sys\nfn main() {\n    make 0 {\n    }\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)],
+        &[("src/p.erkin", "@metal\nfn main() {\n    make 0 {\n    }\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)],
     );
     assert_eq!(both_targets(&o, &dir, &[]), (7, String::new()));
     let c = check(&o, &dir);
@@ -385,15 +393,15 @@ fn libs_visible_in_opened_code() {
         "libs-project",
         &config("none", "make"),
         &[
-            ("src/p.erkin", "@sys\nfn main() {\n    make 0 {\n    }\n}\n"),
+            ("src/p.erkin", "@metal\nfn main() {\n    make 0 {\n    }\n}\n"),
             ("src/contracts/make.erkin", LIBS_CONTRACT),
-            ("src/m.erkin", "@sys\npub fn mem_x() {\n    return 9\n}\n"),
+            ("src/m.erkin", "@metal\npub fn mem_x() {\n    return 9\n}\n"),
         ],
     );
     assert_eq!(both_targets(&o, &dir, &[]), (9, String::new()));
         // A `libs` module that is not found gives E0056 at the contract file's position.
     let empty = Env::empty();
-    let dir = project("libs-missing", &config("none", "make"), &[("src/p.erkin", "@sys\nfn main() {\n    make 0 {\n    }\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)]);
+    let dir = project("libs-missing", &config("none", "make"), &[("src/p.erkin", "@metal\nfn main() {\n    make 0 {\n    }\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)]);
     let e = diagnosed(&empty, &dir, &[], "E0056");
         assert!(e.contains("contracts/make.erkin:4:"), "the diagnostic must show the contract's `libs` line: {e}");
 }
@@ -405,7 +413,7 @@ fn libs_invisible_to_user() {
     let dir = project(
         "libs-hidden",
         &config("none", "make"),
-        &[("src/p.erkin", "@sys\nfn main() {\n    return mem_x()\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)],
+        &[("src/p.erkin", "@metal\nfn main() {\n    return mem_x()\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)],
     );
     let e = diagnosed(&o, &dir, &[], "E0058");
         assert!(e.contains("`mem_x`") && e.contains("use m"), "the hint must be `use m`: {e}");
@@ -413,7 +421,7 @@ fn libs_invisible_to_user() {
     let dir = project(
         "libs-use",
         &config("none", "make"),
-        &[("src/p.erkin", "@sys\nuse m\n\nfn main() {\n    return mem_x()\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)],
+        &[("src/p.erkin", "@metal\nuse m\n\nfn main() {\n    return mem_x()\n}\n"), ("src/contracts/make.erkin", LIBS_CONTRACT)],
     );
     assert_eq!(both_targets(&o, &dir, &[]), (7, String::new()));
 }
@@ -424,7 +432,7 @@ const GUARD_CONTRACT: &str = "@metal\ncontract guard {\n    keywords [guard]\n  
 #[test]
 fn before_returns_unit() {
     let o = Env::empty();
-    let main = "@sys\nfn trace() {\n    syscall(1, 1, \"R\\n\", 2)\n    return 0\n}\n\nfn g(v) {\n    syscall(1, 1, \"G\\n\", 2)\n    return v\n}\n\nfn f(c) {\n    guard 0 {\n        if c == 1 {\n            return g(1)\n        } else {\n            if c == 2 {\n                return 3\n            }\n        }\n        return 2\n    }\n}\n\nfn main() {\n    return f(1) * 100 + f(2) * 10 + f(0)\n}\n";
+    let main = "@metal\nfn trace() {\n    syscall(1, 1, \"R\\n\", 2)\n    return 0\n}\n\nfn g(v) {\n    syscall(1, 1, \"G\\n\", 2)\n    return v\n}\n\nfn f(c) {\n    guard 0 {\n        if c == 1 {\n            return g(1)\n        } else {\n            if c == 2 {\n                return 3\n            }\n        }\n        return 2\n    }\n}\n\nfn main() {\n    return f(1) * 100 + f(2) * 10 + f(0)\n}\n";
     let dir = project("before", &config("none", "guard"), &[("src/p.erkin", main), ("src/contracts/guard.erkin", GUARD_CONTRACT)]);
         // The value is computed before `trace`: `G` then `R`.
     assert_eq!(both_targets(&o, &dir, &[]), (132, "G\nR\nR\nR\n".to_string()));
@@ -437,7 +445,7 @@ fn before_returns_does_not_enter_inner_fn() {
         // `main`'s own node it enters its body.
     let root_node = "@metal\ncontract root_node {\n    program(p) {\n        meta.before_returns(p, meta.expr_stmt(meta.call(\"trace\", meta.list())))\n        return 0\n    }\n}\n";
     let entry_hook = "@metal\ncontract entry_hook {\n    uses [while]\n    program(p) {\n        let n = meta.child_count(p)\n        let i = 0\n        while i < n {\n            let c = meta.child(p, i)\n            if meta.is(c, \"fn\") {\n                if meta.name_eq(c, \"main\") {\n                    meta.before_returns(c, meta.expr_stmt(meta.call(\"trace\", meta.list())))\n                }\n            }\n            i = i + 1\n        }\n        return 0\n    }\n}\n";
-    let main = "@sys\nfn trace() {\n    syscall(1, 1, \"R\\n\", 2)\n    return 0\n}\n\nfn main() {\n    return 5\n}\n";
+    let main = "@metal\nfn trace() {\n    syscall(1, 1, \"R\\n\", 2)\n    return 0\n}\n\nfn main() {\n    return 5\n}\n";
     let dir = project("inner-fn", &config("none", "root_node"), &[("src/p.erkin", main), ("src/contracts/root_node.erkin", root_node)]);
         assert_eq!(both_targets(&o, &dir, &[]), (5, String::new()), "the root node must not enter inner fns");
     let dir = project("fn-node", &config("none", "entry_hook"), &[("src/p.erkin", main), ("src/contracts/entry_hook.erkin", entry_hook)]);

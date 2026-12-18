@@ -230,6 +230,36 @@ pub fn decl_without_program(keyword: &str, contract: &str, span: Span) -> Diagno
 
 // ---- M5: multi-file projects and initialised statics (E0055–E0064) ----
 
+/// Step 4.5: a core feature (`types`, `while`, `for`, `match`, `enum`) named in a `contracts` list or a profile.
+pub fn core_contract_listed(name: &str, span: Option<Span>) -> Diagnostic {
+    Diagnostic {
+        code: "E0082",
+        message: format!(
+            "`{name}` is part of the core since step 4.5 and is always on; remove it from the `contracts` list (a project needs no entry for `types`, `while`, `for`, `match` or `enum`)"
+        ),
+        span,
+    }
+}
+
+/// `use lib { a, b }` names something the library does not export (`pub`).
+pub fn use_name_not_exported(name: &str, module: &str, span: Span) -> Diagnostic {
+    at("E0083", format!("`{name}` is not exported by `{module}`: the file `{module}` has no `pub` item of that name (in `use {module} {{ … }}`)"), span)
+}
+
+/// `use lib { }`: a selective `use` that lists nothing.
+pub fn use_empty_list(module: &str, span: Span) -> Diagnostic {
+    at("E0084", format!("the list in `use {module} {{ }}` is empty; list the names to use, or write `use {module}` for all of its `pub` names"), span)
+}
+
+/// A name that `module` exports but the file's `use module {{ … }}` does not list (the unknown-name case of a selective `use`).
+pub fn name_not_listed(name: &str, module: &str, span: Span) -> Diagnostic {
+    at(
+        "E0058",
+        format!("unknown name `{name}`: `{module}` exports it, but the `use {module} {{ … }}` line of this file does not list it; hint: add `{name}` to that list"),
+        span,
+    )
+}
+
 /// Something other than a file name in a `use` line (empty list, trailing comma, keyword).
 pub fn use_syntax(found: &str, span: Span) -> Diagnostic {
     at("E0055", format!("expected a file name in the `use` line, found {found} (form: `use a, b/c`)"), span)
@@ -805,6 +835,10 @@ mod tests {
             (vm_call_arity("add", 1, 2, "main", None).code, "E0077"),
             (float_malformed("1.", "digits are needed after the dot", s).code, "E0080"),
             (float_not_allowed("`raw`", s).code, "E0081"),
+            (core_contract_listed("while", None).code, "E0082"),
+            (use_name_not_exported("x", "m", s).code, "E0083"),
+            (use_empty_list("m", s).code, "E0084"),
+            (name_not_listed("x", "m", s).code, "E0058"),
             (raw_byte_range(300, s).code, "E0037"),
             (bad_clobber("rsp", s).code, "E0038"),
             (static_size_zero("buf", s).code, "E0039"),

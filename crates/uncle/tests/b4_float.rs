@@ -59,7 +59,7 @@ fn uncle(args: &[&str]) -> Output {
 
 /// `main` body that prints each expression as one 8-byte little-endian word.
 fn printing(exprs: &[&str]) -> String {
-    let mut s = String::from("@sys\nstatic buf[8]\n\nfn emit(v) {\n    store64(buf, v)\n    syscall(1, 1, buf, 8)\n    return 0\n}\n\nfn main() {\n");
+    let mut s = String::from("@metal\nstatic buf[8]\n\nfn emit(v: word) -> u64 {\n    store64(buf, v)\n    syscall(1, 1, buf, 8)\n    return 0\n}\n\n// A raw 64-bit pattern as a `word`: the builtins here are tested on bits, not on typed numbers.\nfn w(x: word) -> word {\n    return x\n}\n\nfn main() -> u64 {\n");
     for e in exprs {
         s.push_str(&format!("    emit({e})\n"));
     }
@@ -123,7 +123,7 @@ fn float_literal_bits() {
 
 #[test]
 fn float_literal_as_const_value() {
-    let src = "@sys\nconst HALF = 0.5\nstatic buf[8]\n\nfn main() {\n    store64(buf, HALF)\n    syscall(1, 1, buf, 8)\n    return 0\n}\n";
+    let src = "@metal\nconst HALF = 0.5\nstatic buf[8]\n\nfn main() {\n    store64(buf, HALF)\n    syscall(1, 1, buf, 8)\n    return 0\n}\n";
     let d = project("const", &[("src/p.erkin", src)]);
     assert_eq!(words_both_targets(&d), vec![0x3FE0_0000_0000_0000]);
 }
@@ -131,7 +131,7 @@ fn float_literal_as_const_value() {
 #[test]
 fn float_literal_malformed_e0080() {
     for lit in ["1.", ".5", "1e5", "1.e5", "1e999", "1.0e999", "1.5e", "1.5e+", "1.5x", "2.5.5"] {
-        let d = project("bad", &[("src/p.erkin", &format!("@sys\nfn main() {{\n    return {lit}\n}}\n"))]);
+        let d = project("bad", &[("src/p.erkin", &format!("@metal\nfn main() {{\n    return {lit}\n}}\n"))]);
         let err = diagnosed(&d, "E0080");
         assert!(err.contains("float literal"), "the message must say it is about a float literal (`{lit}`): {err}");
     }
@@ -140,19 +140,19 @@ fn float_literal_malformed_e0080() {
 #[test]
 fn float_literal_not_here_e0081() {
     // `raw` bytes.
-    let d = project("raw", &[("src/p.erkin", "@sys\nfn main() {\n    raw [1.5]\n    return 0\n}\n")]);
+    let d = project("raw", &[("src/p.erkin", "@metal\nfn main() {\n    raw [1.5]\n    return 0\n}\n")]);
     diagnosed(&d, "E0081");
     // A byte `static` initializer.
-    let d = project("static", &[("src/p.erkin", "@sys\nstatic t[8] = [1.5]\nfn main() {\n    return 0\n}\n")]);
+    let d = project("static", &[("src/p.erkin", "@metal\nstatic t[8] = [1.5]\nfn main() {\n    return 0\n}\n")]);
     diagnosed(&d, "E0081");
 }
 
 #[test]
 fn float_literal_as_match_pattern_e0081() {
-    // `match` is an official package: it reads the float node (`meta.kind` = 34) and reports E0081 through
+    // `match` is a core feature: it reads the float node (`meta.kind` = 34) and reports E0081 through
     // `meta.error`, so uncle shows it as E0045 with the code at the start of the message (like `dbc`'s E0078).
     let src = "@metal\nfn main() {\n    match 1 {\n        1.5 => { return 1 }\n        _ => { return 0 }\n    }\n}\n";
-    let dir = project_with("match", "match", &[("src/p.erkin", src)]);
+    let dir = project_with("match", "", &[("src/p.erkin", src)]);
     let contracts = std::fs::canonicalize(root().join("contracts")).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .env("UNCLE_CONTRACTS_DIR", contracts)
@@ -179,7 +179,7 @@ fn arith_both_targets() {
             ("fdiv(1.0, 0.0)", INF),
             ("fdiv(fsub(0.0, 1.0), 0.0)", 0xFFF0_0000_0000_0000),
             ("fsqrt(2.0)", 0x3FF6_A09E_667F_3BCD),
-            ("fsqrt(0x8000000000000000)", 0x8000_0000_0000_0000),
+            ("fsqrt(w(0x8000000000000000))", 0x8000_0000_0000_0000),
         ],
     );
 }
@@ -196,7 +196,7 @@ fn compare_and_nan() {
             ("fle(2.0, 1.0)", 0),
             ("feq(1.5, 1.5)", 1),
             ("feq(1.5, 2.5)", 0),
-            ("feq(0.0, 0x8000000000000000)", 1),
+            ("feq(0.0, w(0x8000000000000000))", 1),
             ("flt(fdiv(0.0, 0.0), 1.0)", 0),
             ("flt(1.0, fdiv(0.0, 0.0))", 0),
             ("fle(fdiv(0.0, 0.0), 1.0)", 0),
@@ -204,8 +204,8 @@ fn compare_and_nan() {
             ("feq(fdiv(0.0, 0.0), fdiv(0.0, 0.0))", 0),
             ("flt(fsub(0.0, 1.0), 0.0)", 1),
             ("fle(fsub(0.0, 1.0), 0.0)", 1),
-            ("flt(1.0, 0x7FF0000000000000)", 1),
-            ("flt(0x7FF0000000000000, 1.0)", 0),
+            ("flt(1.0, w(0x7FF0000000000000))", 1),
+            ("flt(w(0x7FF0000000000000), 1.0)", 0),
         ],
     );
 }
@@ -217,20 +217,20 @@ fn nan_bits_identical() {
         &[
             // Non-NaN inputs, NaN result: the x86 default NaN.
             ("fdiv(0.0, 0.0)", NAN),
-            ("fsub(0x7FF0000000000000, 0x7FF0000000000000)", NAN),
-            ("fmul(0.0, 0x7FF0000000000000)", NAN),
+            ("fsub(w(0x7FF0000000000000), w(0x7FF0000000000000))", NAN),
+            ("fmul(0.0, w(0x7FF0000000000000))", NAN),
             ("fsqrt(fsub(0.0, 1.0))", NAN),
             // A NaN input: the first NaN operand, quieted (bit 51 set), payload and sign kept.
-            ("fadd(0x7FF0000000000001, 1.0)", 0x7FF8_0000_0000_0001),
-            ("fadd(1.0, 0x7FF0000000000007)", 0x7FF8_0000_0000_0007),
-            ("fadd(0x7FF8000000000001, 0x7FF8000000000002)", 0x7FF8_0000_0000_0001),
-            ("fadd(0x7FF8000000000002, 0x7FF0000000000001)", 0x7FF8_0000_0000_0002),
-            ("fadd(0x7FF0000000000003, 0x7FF8000000000002)", 0x7FF8_0000_0000_0003),
-            ("fsub(1.0, 0xFFF0000000000001)", 0xFFF8_0000_0000_0001),
-            ("fmul(0xFFF8000000000005, 2.0)", 0xFFF8_0000_0000_0005),
-            ("fdiv(0x7FF0000000000009, 0x7FF8000000000004)", 0x7FF8_0000_0000_0009),
-            ("fsqrt(0x7FF0000000000001)", 0x7FF8_0000_0000_0001),
-            ("fsqrt(0xFFF8000000000006)", 0xFFF8_0000_0000_0006),
+            ("fadd(w(0x7FF0000000000001), 1.0)", 0x7FF8_0000_0000_0001),
+            ("fadd(1.0, w(0x7FF0000000000007))", 0x7FF8_0000_0000_0007),
+            ("fadd(w(0x7FF8000000000001), w(0x7FF8000000000002))", 0x7FF8_0000_0000_0001),
+            ("fadd(w(0x7FF8000000000002), w(0x7FF0000000000001))", 0x7FF8_0000_0000_0002),
+            ("fadd(w(0x7FF0000000000003), w(0x7FF8000000000002))", 0x7FF8_0000_0000_0003),
+            ("fsub(1.0, w(0xFFF0000000000001))", 0xFFF8_0000_0000_0001),
+            ("fmul(w(0xFFF8000000000005), 2.0)", 0xFFF8_0000_0000_0005),
+            ("fdiv(w(0x7FF0000000000009), w(0x7FF8000000000004))", 0x7FF8_0000_0000_0009),
+            ("fsqrt(w(0x7FF0000000000001))", 0x7FF8_0000_0000_0001),
+            ("fsqrt(w(0xFFF8000000000006))", 0xFFF8_0000_0000_0006),
         ],
     );
 }
@@ -241,15 +241,15 @@ fn itof_ftoi() {
     check(
         "conv",
         &[
-            ("itof(-3)", 0xC008_0000_0000_0000),
+            ("itof(w(-3))", 0xC008_0000_0000_0000),
             ("itof(0)", 0),
             ("itof(1)", 0x3FF0_0000_0000_0000),
             // 2^53 + 1 is a tie between 2^53 and 2^53 + 2: round to even gives 2^53.
             ("itof(9007199254740993)", 0x4340_0000_0000_0000),
             // 2^53 + 3 is a tie between 2^53 + 2 and 2^53 + 4: even mantissa is 2^53 + 4.
             ("itof(9007199254740995)", 0x4340_0000_0000_0002),
-            ("itof(0x7FFFFFFFFFFFFFFF)", 0x43E0_0000_0000_0000),
-            ("itof(0x8000000000000000)", 0xC3E0_0000_0000_0000),
+            ("itof(w(0x7FFFFFFFFFFFFFFF))", 0x43E0_0000_0000_0000),
+            ("itof(w(0x8000000000000000))", 0xC3E0_0000_0000_0000),
             ("ftoi(fsub(0.0, 2.7))", neg(-2)),
             ("ftoi(2.7)", 2),
             ("ftoi(0.9)", 0),
@@ -257,10 +257,10 @@ fn itof_ftoi() {
             ("ftoi(fdiv(0.0, 0.0))", 0x8000_0000_0000_0000),
             ("ftoi(1.0e300)", 0x8000_0000_0000_0000),
             ("ftoi(fdiv(1.0, 0.0))", 0x8000_0000_0000_0000),
-            ("ftoi(0xC3E0000000000000)", 0x8000_0000_0000_0000),
-            ("ftoi(0x43E0000000000000)", 0x8000_0000_0000_0000),
-            ("ftoi(0x43DFFFFFFFFFFFFF)", 0x7FFF_FFFF_FFFF_FC00),
-            ("ftoi(0x7FF0000000000001)", 0x8000_0000_0000_0000),
+            ("ftoi(w(0xC3E0000000000000))", 0x8000_0000_0000_0000),
+            ("ftoi(w(0x43E0000000000000))", 0x8000_0000_0000_0000),
+            ("ftoi(w(0x43DFFFFFFFFFFFFF))", 0x7FFF_FFFF_FFFF_FC00),
+            ("ftoi(w(0x7FF0000000000001))", 0x8000_0000_0000_0000),
         ],
     );
 }
@@ -268,7 +268,7 @@ fn itof_ftoi() {
 #[test]
 fn builtins_reserved_e0008() {
     for name in ["fadd", "fsub", "fmul", "fdiv", "fsqrt", "flt", "fle", "feq", "itof", "ftoi"] {
-        let d = project("reserved", &[("src/p.erkin", &format!("@sys\nfn {name}() {{\n    return 0\n}}\n\nfn main() {{\n    return 0\n}}\n"))]);
+        let d = project("reserved", &[("src/p.erkin", &format!("@metal\nfn {name}() {{\n    return 0\n}}\n\nfn main() {{\n    return 0\n}}\n"))]);
         diagnosed(&d, "E0008");
     }
 }
@@ -276,7 +276,7 @@ fn builtins_reserved_e0008() {
 #[test]
 fn builtin_arity_e0009() {
     for src in ["fadd(1.0)", "fsqrt(1.0, 2.0)", "itof()", "feq(1.0, 2.0, 3.0)"] {
-        let d = project("arity", &[("src/p.erkin", &format!("@sys\nfn main() {{\n    return {src}\n}}\n"))]);
+        let d = project("arity", &[("src/p.erkin", &format!("@metal\nfn main() {{\n    return {src}\n}}\n"))]);
         diagnosed(&d, "E0009");
     }
 }

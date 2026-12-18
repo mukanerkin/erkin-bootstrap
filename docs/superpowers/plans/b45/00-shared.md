@@ -15,6 +15,6 @@
 | Task | Content | Status |
 |---|---|---|
 | 1 | Dead-code elimination (reachability from the entry, both targets) | done (`6f207f2`) |
-| 2 | Everyday contracts embedded and always on; config/profile migration; new diagnostic; selective `use math { … }` | pending (after 1) |
+| 2 | Everyday contracts embedded and always on; config/profile migration; new diagnostic; selective `use math { … }` | done (commit id: filled in by the main session) |
 
 Stage 4 Task 5 (book ports) follows Task 2, so the ports are written without `contracts` lines.

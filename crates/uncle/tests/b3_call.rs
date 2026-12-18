@@ -86,14 +86,14 @@ fn diagnosed(dir: &Path, code: &str) -> String {
 #[test]
 fn addr_of_function_and_call() {
     // add(2, 3) = 5.
-    let d = project("add", &[("src/p.erkin", "@sys\nfn add(a, b) {\n    return a + b\n}\n\nfn main() {\n    let p = &add\n    return call(p, 2, 3)\n}\n")]);
+    let d = project("add", &[("src/p.erkin", "@metal\nfn add(a, b) {\n    return a + b\n}\n\nfn main() {\n    let p = &add\n    return call(p, 2, 3)\n}\n")]);
     assert_eq!(both_targets(&d), 5);
 }
 
 #[test]
 fn call_with_no_arguments_and_nested_in_expression() {
     // seven() = 7; 1 + call(&seven) * 2 = 15; the arguments of an outer call survive an inner indirect call.
-    let src = "@sys\nfn seven() {\n    return 7\n}\n\nfn sub(a, b) {\n    return a - b\n}\n\nfn main() {\n    let r = sub(20, call(&seven))\n    return r + 1 + call(&seven) * 2 - 13 + 0 * call(&sub, 1, 1)\n}\n";
+    let src = "@metal\nfn seven() {\n    return 7\n}\n\nfn sub(a, b) {\n    return a - b\n}\n\nfn main() {\n    let r = sub(20, call(&seven))\n    return r + 1 + call(&seven) * 2 - 13 + 0 * call(&sub, 1, 1)\n}\n";
     // sub(20, 7) = 13; 13 + 1 + 14 - 13 + 0 = 15.
     let d = project("nested", &[("src/p.erkin", src)]);
     assert_eq!(both_targets(&d), 15);
@@ -102,7 +102,7 @@ fn call_with_no_arguments_and_nested_in_expression() {
 #[test]
 fn call_through_static_table() {
     // table[i] holds &f_i; dispatch by index: inc(10) = 11, dbl(10) = 20, 11 + 20 = 31.
-    let src = "@sys\nstatic table[16]\n\nfn inc(x) {\n    return x + 1\n}\n\nfn dbl(x) {\n    return x * 2\n}\n\nfn dispatch(i, x) {\n    return call(load64(table + i * 8), x)\n}\n\nfn main() {\n    store64(table, &inc)\n    store64(table + 8, &dbl)\n    return dispatch(0, 10) + dispatch(1, 10)\n}\n";
+    let src = "@metal\nstatic table[16]\n\nfn inc(x) {\n    return x + 1\n}\n\nfn dbl(x) {\n    return x * 2\n}\n\nfn dispatch(i, x) {\n    return call(load64(table + i * 8), x)\n}\n\nfn main() {\n    store64(table, &inc)\n    store64(table + 8, &dbl)\n    return dispatch(0, 10) + dispatch(1, 10)\n}\n";
     let d = project("table", &[("src/p.erkin", src)]);
     assert_eq!(both_targets(&d), 31);
 }
@@ -111,41 +111,41 @@ fn call_through_static_table() {
 fn addr_of_pub_fn_other_file() {
     // a.erkin: pub fn twice(x) = x * 2; twice(21) = 42 through its address.
     let d = project("other", &[
-        ("src/p.erkin", "@sys\nuse a\n\nfn main() {\n    return call(&twice, 21)\n}\n"),
-        ("src/a.erkin", "@sys\npub fn twice(x) {\n    return x * 2\n}\n"),
+        ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return call(&twice, 21)\n}\n"),
+        ("src/a.erkin", "@metal\npub fn twice(x) {\n    return x * 2\n}\n"),
     ]);
     assert_eq!(both_targets(&d), 42);
 }
 
 #[test]
 fn call_is_reserved_e0008() {
-    let d = project("reserved", &[("src/p.erkin", "@sys\nfn call() {\n    return 0\n}\n\nfn main() {\n    return 0\n}\n")]);
+    let d = project("reserved", &[("src/p.erkin", "@metal\nfn call() {\n    return 0\n}\n\nfn main() {\n    return 0\n}\n")]);
     diagnosed(&d, "E0008");
 }
 
 #[test]
 fn assign_to_fn_addr_e0036() {
-    let d = project("assign", &[("src/p.erkin", "@sys\nfn f() {\n    return 0\n}\n\nfn main() {\n    f = 1\n    return 0\n}\n")]);
+    let d = project("assign", &[("src/p.erkin", "@metal\nfn f() {\n    return 0\n}\n\nfn main() {\n    f = 1\n    return 0\n}\n")]);
     let err = diagnosed(&d, "E0036");
     assert!(err.contains("`f`") && err.contains("function"), "the message must name the function: {err}");
 }
 
 #[test]
 fn call_without_target_is_arity_error() {
-    let d = project("noargs", &[("src/p.erkin", "@sys\nfn main() {\n    return call()\n}\n")]);
+    let d = project("noargs", &[("src/p.erkin", "@metal\nfn main() {\n    return call()\n}\n")]);
     diagnosed(&d, "E0009");
 }
 
 #[test]
 fn vm_call_bad_address_e0076() {
-    let d = project("bad", &[("src/p.erkin", "@sys\nfn main() {\n    return call(12345)\n}\n")]);
+    let d = project("bad", &[("src/p.erkin", "@metal\nfn main() {\n    return call(12345)\n}\n")]);
     let err = vm_diagnosed(&d, "E0076");
     assert!(err.contains("12345") || err.contains("0x3039"), "the message must show the address: {err}");
 }
 
 #[test]
 fn vm_call_wrong_arity_e0077() {
-    let d = project("arity", &[("src/p.erkin", "@sys\nfn add(a, b) {\n    return a + b\n}\n\nfn main() {\n    return call(&add, 1)\n}\n")]);
+    let d = project("arity", &[("src/p.erkin", "@metal\nstatic t[8]\n\nfn add(a, b) {\n    return a + b\n}\n\nfn main() {\n    // The address goes through memory, so the type system cannot see the arity: only the vm can.\n    store64(t, &add)\n    return call(load64(t), 1)\n}\n")]);
     let err = vm_diagnosed(&d, "E0077");
     assert!(err.contains("add") && err.contains('1') && err.contains('2'), "the message must name the function and both counts: {err}");
 }

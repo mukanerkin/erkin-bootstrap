@@ -1,4 +1,4 @@
-layer = sys
+layer = metal
 target = x86_64-linux-elf
 profile = none
 contracts = []
