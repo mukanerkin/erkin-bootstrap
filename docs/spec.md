@@ -8,7 +8,7 @@ Everything not described here is **rejected with a diagnostic**; it is never sil
 
 - Project: `src/<name>.erkin` (entry), the other `src/**/*.erkin` files (M5, B1; see **Multi-file projects**),
   `src/config.erkin`, `src/contracts/` (project contracts), `tests/*.erkin`.
-- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none`, `contracts = [name, "path.erkin", ...]` (see Contracts).
+- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none | <name>` (B2, see **Profiles**), `contracts = [name, "path.erkin", ...]` (see Contracts).
 - At most one `@metal | @sys | @app | @script` line at the top of a file. The layer is **per file** (M5).
   The config layer cannot be lower than the highest layer of the files (and contracts) (E0011; the diagnostic
   points at that file). `uncle compile ... with layer:X` overrides the config.
@@ -284,6 +284,8 @@ enters the binary.
 contract for [extends name | extends "path.erkin"] {
     keywords [for]               // the words it owns (inherited, can be added to)
     uses [while]                 // other contracts used in the contract's code (optional)
+    provides [heap]              // capabilities it provides (optional, B2; see Profiles)
+    libs [mem]                   // library modules its expanded code relies on (optional, B2)
     parse(cur) { ... }           // optional; otherwise the default form: `<word> <expr> { <block> }` → [expr, block]
     lower(form) { ... }          // returns a block of core statements
     fn helper(x) { ... }         // free helpers (not inherited)
@@ -451,6 +453,7 @@ be either a handle or a string literal. A wrong handle kind is E0050.
 | | `uses_file(i, j)` | 1/0: whether file `i` sees file `j` (`i == j`, or `use <j's module>` in `i`); in a single file `uses_file(0, 0)` is 1; an index outside the table E0050 |
 | | `file_text(i, addr, max)` | writes the root-relative path of file `i` (`src/object.erkin`) to `addr` with a NUL (truncated like `name_text`), returns the length written; in a single file, file 0 is the empty string; an index outside the table E0050 |
 | loop (B1.5) | `bind_jumps(block, brk, cont)` | 0. Turns every unbound `break` in the block (including nested `if` bodies; it does not descend into expressions) into `goto brk` and every `continue` into `goto cont`; the location is the `break`'s. `brk`/`cont` are label handles or string literals. `block` is a block or a single statement in expansion mode, a statement/`block` node in program mode (otherwise E0050). Works in every hook. Because an inner loop's `lower` runs first, its statements are already `goto`s; the outer loop binds only those that remain |
+| region (B2) | `before_returns(block, stmt)` | 0. Turns every `return e` in `block` (nested `if` bodies included) into `let t = e`, `stmt`, `return t`, so the value is computed before `stmt`; in program mode it does not enter inner `fn`s. `stmt` is a statement or a block. Works in every hook; this is how a `region` closes on every path |
 | | `static_data(name, n, bytes)` | a `static name[n] = bytes` node with an initial value (`bytes` a `list` of numbers, each 0..=255, count ≤ `n`, `n` > 0; otherwise E0050) |
 
 Calling a function from a "`program` only" row in a `parse`/`lower` hook is E0045. The number-code functions and
@@ -511,6 +514,63 @@ live in a separate repository; see **Official packages** below.
 A contract that is listed but not used adds not a single byte to the binary; neither does a `program` hook that
 changes nothing (see `byte_identical_m4`) (the same program produces a byte-identical binary with
 `contracts = []` and `contracts = [while, for]`).
+
+### Profiles (B2)
+
+`profile = <name>` in `config.erkin` (or `with profile:<name>`) selects a **profile**: a named bundle of
+contracts plus prohibitions. `profile = none` brings nothing; a project that uses it produces the same binary as
+before profiles existed.
+
+```erkin
+// profiles/web.erkin
+profile web {
+    contracts [region, types, while, for]
+}
+
+// profiles/aerospace.erkin
+profile aerospace {
+    contracts [types, while, for]
+    forbid [heap]
+}
+```
+
+- **File:** `profile <name> { contracts [...]  forbid [...] }`, one profile per file, file name = profile name.
+  Any other key, a syntax error, or a file whose profile name differs from its file name is **E0075**.
+- **Search order** (as for contracts): `<project>/src/profiles/<name>.erkin`, then `$ERKIN_HOME/profiles/` (else
+  `~/.erkin/profiles`), then uncle's install directory `profiles/` (`UNCLE_PROFILES_DIR`). Not found is **E0075**
+  with the paths searched. The official profiles (`web`, `aerospace`) live in `erkin-contracts/profiles/`, each with
+  a `<name>.md` next to it (what it is for, what it brings, what it forbids, an example config).
+- **Merging:** the profile's contracts come first, then `config.erkin`'s `contracts` list (profile < config); a
+  contract written twice counts once, order preserved. `with profile:<name>` overrides the config's profile.
+- **Capabilities:** a contract header may say `provides [heap]` (words). If a contract that provides a capability
+  in the profile's `forbid` list enters the project — directly, from the profile, or through a `uses`/`extends`
+  chain — it is **E0074**; the message names the profile, the contract and the capability. The check rests on
+  the declaration, the code is not inspected.
+- `uncle check` prints a line `profile <name> → <file>` before the contract lines.
+
+### Libraries a contract relies on: `libs` (B2)
+
+`libs [mem]` in a contract header names library modules (searched as for `use`) that the contract's expanded code
+calls. uncle adds them to the project and makes their `pub` names visible **only in the code that contract
+expands to**; a user file does not see them unless it says `use` itself.
+
+### `before_returns` and memory models (B2)
+
+Memory models are packages, not core. The core only supplies `meta.before_returns` (see the Meta API table), which a
+contract uses to run a statement on every `return` path of a block.
+
+| Package (`erkin-contracts`) | What |
+|---|---|
+| `contracts/region.erkin` (`provides [heap]`, `libs [mem]`) | `region { … }`: `mem_region_open()` on entry, `mem_region_close(r)` at the end of the block and at every `return` inside it. Regions nest; `mem_alloc` takes from the innermost. A `break`/`continue` leaving the region towards an outer loop, or a `goto` out of it, is E0045 |
+| `contracts/alloc.erkin` (`provides [heap]`, `libs [mem]`) | the manual model: `mem_alloc(n)` / `mem_free(p)` outside regions |
+| `lib/mem.erkin` | `mem_alloc` (zeroed, 8-aligned; from the active region if any), `mem_free`, `mem_grow`, `mem_region_open/close`; built on `mmap`/`munmap`, no libc |
+| `lib/buf.erkin`, `lib/list.erkin`, `lib/map.erkin` | containers: growable text/bytes, list of 8-byte items, dictionary with text or number keys (insertion order, SipHash-1-3 with a random key) |
+
+Memory misuse stops the program **by name on stderr with exit 134**, identically on both targets: allocating with no
+model (no `region` and no `alloc`), a double free, freeing region memory, closing a region that is not the innermost,
+a list index out of bounds. On the `vm` target, wild accesses are E0067. Full signatures and the profile pages:
+[`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) (`lib/README.md`, `profiles/*.md`). Book ports that
+use the heap with `profile = web`: `tests/books/{c_vektor,py_kelime_sayaci,rust_log_analiz}`.
 
 ### Official packages (`erkin-contracts`)
 
@@ -948,6 +1008,8 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0071 | character literal: empty, unclosed, more than one character, beyond one byte (`'ü'`) or a non-printable byte (B1.5) |
 | E0072 | `const`: the value is not an integer/character/`-literal`/`const` name, a `const` cycle, in a function body or in a contract file (B1.5) |
 | E0073 | `break`/`continue` outside a loop (left over after the hooks); hint: is `while`/`for` in config (B1.5) |
+| E0074 | a contract that `provides` a capability the profile `forbid`s entered the project (profile, contract and capability named) (B2) |
+| E0075 | profile not found (searched paths listed), or a syntax error / name mismatch in the profile file (B2) |
 
 A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 

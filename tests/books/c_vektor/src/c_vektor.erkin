@@ -1,0 +1,95 @@
+// c_vektor — an Erkin port of `vektor.c`, the Part 3 mini-project of the C book: an integer vector
+// that grows by doubling, with checked access.
+//
+// The printed texts are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation: `realloc` is `mem_grow` (heap memory comes from the `web` profile's `region`; the
+// old block goes away with the region, so `vec_free` has nothing to release and only resets the
+// vector, as the C `free` + reset does for the ownership contract). `bool *ok` is a `*u64`, written as `ok[0]`.
+// `int` is `i32`, `size_t` is `u64`. Out of memory cannot be reported by `mem_grow` (it halts by
+// name), so `vec_add` always returns 0.
+@sys
+use io, mem
+
+pub struct Vec {
+    data: *i32,
+    count: u64,
+    capacity: u64
+}
+
+fn vec_init(v: *Vec) -> u64 {
+    v.data = 0 as *i32
+    v.count = 0
+    v.capacity = 0
+    return 0
+}
+
+// Appends one element. Returns 0 on success.
+fn vec_add(v: *Vec, value: i32) -> u64 {
+    if v.count == v.capacity {
+        let new_cap: u64 = 4
+        if v.capacity != 0 {
+            new_cap = v.capacity * 2
+        }
+        v.data = mem_grow(v.data as *u8, v.capacity * 4, new_cap * 4) as *i32
+        v.capacity = new_cap
+    }
+    v.data[v.count] = value
+    v.count = v.count + 1
+    return 0
+}
+
+// Reads element `i` (bounds checked). Out of range: returns 0 and sets `*ok` to 0.
+fn vec_get(v: *Vec, i: u64, ok: *u64) -> i32 {
+    if i >= v.count {
+        ok[0] = 0
+        return 0
+    }
+    ok[0] = 1
+    return v.data[i]
+}
+
+fn vec_free(v: *Vec) -> u64 {
+    v.data = 0 as *i32
+    v.count = 0
+    v.capacity = 0
+    return 0
+}
+
+fn main() -> u64 {
+    region {
+        let v: Vec
+        vec_init(&v)
+        for i in 1..11 {
+            if vec_add(&v, (i * i) as i32) != 0 {
+                eprint("bellek yetmedi\n")
+                vec_free(&v)
+                return 1
+            }
+        }
+        print("adet=")
+        print_u64(v.count)
+        print(" kapasite=")
+        print_u64(v.capacity)
+        newline()
+        for i in 0..v.count {
+            print_i64(v.data[i] as i64)
+            print(" ")
+        }
+        newline()
+
+        let ok: u64 = 0
+        let x: i32 = vec_get(&v, 100, &ok)
+        print("v[100] geçerli mi? ")
+        if ok {
+            print("evet")
+        } else {
+            print("hayır")
+        }
+        print(" (değer=")
+        print_i64(x as i64)
+        print(")\n")
+        vec_free(&v)
+    }
+    return 0
+}

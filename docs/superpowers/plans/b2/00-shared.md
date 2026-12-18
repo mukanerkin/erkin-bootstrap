@@ -75,7 +75,7 @@ pub fn map_set_u64(m: *Map, k: u64, v: u64) -> u64 · map_get_u64 · map_has_u64
 
 | # | File | Subject | Area | Depends on | Wave | Status |
 |---|---|---|---|---|---|---|
-| 1 | [task-01.md](task-01.md) | Profiles, `provides`/`forbid`, `libs`, `before_returns`, E0074–E0075 | `erkin_core/config.rs`, `erkin_syntax/{parser,ast,diag}.rs`, `erkin_meta/{load,host,expand}.rs`, `erkin_core/ir.rs` (MetaFn), `uncle/src/{build,sources}.rs`, tests `crates/uncle/tests/b2_profile.rs` | — | 1 | — |
-| 3 | [task-03.md](task-03.md) | Containers: `buf`, `list`, `map` (SipHash) | erkin-contracts `lib/{buf,list,map}.erkin`; tests `crates/uncle/tests/b2_containers.rs` (with a fake `mem_alloc` in the test project) | — | 1 | — |
-| 2 | [task-02.md](task-02.md) | `region`, `alloc`, `lib/mem`, the `web`/`aerospace` profiles | erkin-contracts `contracts/{region,alloc}.erkin`, `lib/mem.erkin`, `profiles/`; tests `crates/uncle/tests/b2_memory.rs` | 1 | 2 | — |
-| 4 | [task-04.md](task-04.md) | Book heap projects, testing the containers with real memory, `docs/spec.md` | `tests/books/`, `docs` | 1, 2, 3 | 3 | — |
+| 1 | [task-01.md](task-01.md) | Profiles, `provides`/`forbid`, `libs`, `before_returns`, E0074–E0075 | `erkin_core/config.rs`, `erkin_syntax/{parser,ast,diag}.rs`, `erkin_meta/{load,host,expand}.rs`, `erkin_core/ir.rs` (MetaFn), `uncle/src/{build,sources}.rs`, tests `crates/uncle/tests/b2_profile.rs` | — | 1 | done |
+| 3 | [task-03.md](task-03.md) | Containers: `buf`, `list`, `map` (SipHash) | erkin-contracts `lib/{buf,list,map}.erkin`; tests `crates/uncle/tests/b2_containers.rs` (with a fake `mem_alloc` in the test project) | — | 1 | done |
+| 2 | [task-02.md](task-02.md) | `region`, `alloc`, `lib/mem`, the `web`/`aerospace` profiles | erkin-contracts `contracts/{region,alloc}.erkin`, `lib/mem.erkin`, `profiles/`; tests `crates/uncle/tests/b2_memory.rs` | 1 | 2 | done |
+| 4 | [task-04.md](task-04.md) | Book heap projects, testing the containers with real memory, `docs/spec.md` | `tests/books/`, `docs` | 1, 2, 3 | 3 | done |

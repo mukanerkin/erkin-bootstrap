@@ -1,0 +1,6 @@
+📋 Log Analizi (app.log)
+  Toplam satır : 10
+  INFO  : 4
+  WARN  : 2
+  ERROR : 4
+  En sık hata (3x): "veritabanı bağlantısı koptu"

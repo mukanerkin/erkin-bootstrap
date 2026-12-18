@@ -1,0 +1,82 @@
+// py_kelime_sayaci — an Erkin port of `kelime_say.py`, the Part 2 mini-project of the Python book:
+// counts the words of a text and prints the three most frequent ones.
+//
+// The printed texts and the sample text are reference data from the (Turkish) book; they are kept
+// verbatim.
+//
+// Adaptation: Python's `str.lower()` is Unicode-aware; here only ASCII letters are lowercased (the
+// sample text is already lowercase, so the output is identical). `str.split()` splits on runs of
+// whitespace; here a space, tab, newline or carriage return separates words. The dictionary is the
+// `map` container (insertion order, as Python's `dict`). `sorted(..., reverse=True)` is stable, so
+// among equal counts the word seen first comes first; the port takes the first maximum of the
+// not-yet-printed words in insertion order, three times, which gives the same order.
+@sys
+use io, text, mem, buf, map
+
+fn is_space(c: u8) -> u64 {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+fn lower(c: u8) -> u8 {
+    if c >= 65 && c <= 90 {
+        return c + 32
+    }
+    return c
+}
+
+// Counts one finished word (in `w`) into `counts`; returns 1 if it was a word, 0 if `w` was empty.
+fn count_word(counts: *Map, w: *Buf) -> u64 {
+    if buf_len(w) == 0 {
+        return 0
+    }
+    let k: *u8 = buf_text(w)
+    map_set(counts, k, map_get(counts, k) + 1)
+    buf_clear(w)
+    return 1
+}
+
+fn main() -> u64 {
+    region {
+        let counts: *Map = map_new()
+        let w: *Buf = buf_new()
+        let total: u64 = 0
+        let text: *u8 = "\nne ekersen onu biçersin\nne kadar ekersen o kadar biçersin\naz ekersen az biçersin\n"
+        let n: u64 = str_len(text)
+        for i in 0..n {
+            if is_space(text[i]) {
+                total = total + count_word(counts, w)
+            } else {
+                buf_push(w, lower(text[i]))
+            }
+        }
+        total = total + count_word(counts, w)
+
+        print("Toplam ")
+        print_u64(total)
+        print(" kelime, ")
+        print_u64(map_len(counts))
+        print(" benzersiz.\n\nEn sık geçenler:\n")
+
+        let unique: u64 = map_len(counts)
+        let used: *u8 = mem_alloc(unique)
+        for round in 0..3 {
+            let best: u64 = unique
+            for i in 0..unique {
+                if used[i] == 0 {
+                    if best == unique || map_get(counts, map_key_at(counts, i)) > map_get(counts, map_key_at(counts, best)) {
+                        best = i
+                    }
+                }
+            }
+            if best < unique {
+                used[best] = 1
+                print("  ")
+                print(map_key_at(counts, best))
+                print(": ")
+                print_u64(map_get(counts, map_key_at(counts, best)))
+                newline()
+            }
+        }
+    }
+    return 0
+}

@@ -459,3 +459,87 @@ fn main() -> u64 {
     assert!(err.starts_with("error[E0067]"), "E0067 was expected on the vm: {}", out(&o));
     assert!(err.contains("invalid memory access") && err.contains("1-byte read"), "the message must describe the access: {err}");
 }
+
+// ---------------------------------------------------------------- containers on the real memory
+
+#[test]
+fn containers_with_real_mem() {
+    // Task 3's containers on the real `lib/mem` (no fake allocator) under `profile = web`. Expected,
+    // by hand: the list holds 0, 3, 6, … 297 (100 items, so it doubled from 8 to 128): the sum is
+    // 3 * (0 + … + 99) = 3 * 4950 = 14850. The buffer holds "ab" repeated 100 times: 200 bytes.
+    // The map takes keys "k0".."k49" with value 10 * i; k7 reads 70, the length is 50, and the first
+    // key in insertion order is "k0". A second region does the same and returns the map length,
+    // proving that a closed region's memory can be taken again.
+    let s = run_ok(
+        "real-containers",
+        "profile = web",
+        r#"@sys
+use io, text, mem, buf, list, map
+
+fn fill() -> u64 {
+    region {
+        let l: *List = list_new()
+        let b: *Buf = buf_new()
+        let m: *Map = map_new()
+        let key: [u8; 8]
+        for i in 0..100 {
+            list_push(l, i * 3)
+            buf_append(b, "ab", 2)
+        }
+        let sum: u64 = 0
+        for i in 0..list_len(l) {
+            sum = sum + list_get(l, i)
+        }
+        for i in 0..50 {
+            key[0] = 'k'
+            let n: u64 = u64_to_dec(i, &key[1])
+            map_set(m, &key, i * 10)
+        }
+        print_u64(sum)
+        print(" ")
+        print_u64(buf_len(b))
+        print(" ")
+        print_u64(map_get(m, "k7"))
+        print(" ")
+        print_u64(map_len(m))
+        print(" ")
+        print(map_key_at(m, 0))
+        print("\n")
+        return map_len(m)
+    }
+    return 0
+}
+
+fn main() -> u64 {
+    let a: u64 = fill()
+    let b: u64 = fill()
+    print_u64(a + b)
+    print("\n")
+    return 0
+}
+"#,
+    );
+    assert_eq!(s, "14850 200 70 50 k0\n14850 200 70 50 k0\n100\n");
+}
+
+#[test]
+fn containers_without_memory_model() {
+    // No `region`, no `alloc`: the containers have no memory to take. The first `list_new` reaches
+    // `mem_alloc`, which stops by name instead of returning garbage.
+    halts(
+        "no-model",
+        "profile = none\ncontracts = [types, while, for]",
+        r#"@sys
+use io, list
+
+fn main() -> u64 {
+    print_u64(1)
+    let l: *List = list_new()
+    print_u64(2)
+    return 0
+}
+"#,
+        "1",
+        "mem_alloc: no memory model here: allocate inside a `region`, or add the `alloc` contract\n",
+    );
+}

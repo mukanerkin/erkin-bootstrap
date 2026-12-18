@@ -1,0 +1,10 @@
+INFO sunucu başlatıldı
+INFO istek alındı
+WARN yavaş sorgu tespit edildi
+ERROR veritabanı bağlantısı koptu
+INFO istek alındı
+ERROR veritabanı bağlantısı koptu
+WARN bellek kullanımı yüksek
+ERROR zaman aşımı
+INFO istek alındı
+ERROR veritabanı bağlantısı koptu
