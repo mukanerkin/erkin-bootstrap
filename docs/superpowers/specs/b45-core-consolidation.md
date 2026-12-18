@@ -73,6 +73,20 @@ the language today [docs/spec.md](../../spec.md).
 - `erkin-contracts` stays the source of truth (its files are what gets embedded; a build-time check fails if the
   embedded copy and the submodule differ).
 
+### 1.5 Writing types: infer what is not written (user decision, 2026-12-18)
+
+The type system is always on (§1.2), so the rule for code without annotations has to be explicit:
+
+- **Written types are obeyed; missing ones are inferred.**
+- **`@metal`** ("I know what I am doing"): annotations are optional; anything unannotated is `word` (raw 64-bit,
+  no width rules, no checks) — registers, `raw`, syscalls, bit work and device addresses live here. Annotated
+  names are checked.
+- **`@sys` and above:** local variables (`let i = 0`) and function results (`fn main()`, results from the
+  `return`s) are inferred; parameters and struct fields keep written types (they are the interface). A local
+  whose type cannot be decided is a diagnostic suggesting an annotation — never a silent guess. `word` may be
+  written explicitly in `@sys` to opt one name out of width checks.
+- Deeper inference (generic parameters, closures) belongs to step 5.
+
 ## 2. Acceptance
 
 - `use math` + one `sqrt`: the binary is under 1 KB; a function reachable only through `&f` is kept; an unused
