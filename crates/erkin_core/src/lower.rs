@@ -8,9 +8,9 @@ use erkin_syntax::span::Span;
 use std::collections::HashMap;
 
 /// Built-ins that the user cannot define in any form (function, static, variable).
-pub const BUILTINS: [&str; 19] = [
+pub const BUILTINS: [&str; 20] = [
     "syscall", "len", "load8", "load16", "load32", "load64", "store8", "store16", "store32", "store64",
-    "udiv", "urem", "sdiv", "srem", "sar", "slt", "sle", "argc", "argv",
+    "udiv", "urem", "sdiv", "srem", "sar", "slt", "sle", "argc", "argv", "call",
 ];
 
 /// Registers allowed in `raw ... clobbers [..]` (`rsp`/`rbp` are left out for the frame).
@@ -451,6 +451,9 @@ impl FnCx<'_> {
                 if self.g.statics.contains_key(name.as_str()) || self.bufs.contains_key(name) {
                     return Err(diag::static_is_address(name, *span));
                 }
+                if self.g.funcs.contains_key(name.as_str()) && !self.params.contains_key(name) && !self.locals.contains_key(name) {
+                    return Err(diag::function_is_address(name, *span));
+                }
                 self.expr(value)?;
                 if let Some(&i) = self.params.get(name) {
                     self.emit(Inst::StoreParam(i));
@@ -622,6 +625,8 @@ impl FnCx<'_> {
                     self.emit(Inst::AddrParam(i));
                 } else if let Some(&i) = self.locals.get(name) {
                     self.emit(Inst::AddrLocal(i));
+                } else if let Some(&(func, _)) = self.g.funcs.get(name.as_str()) {
+                    self.emit(Inst::AddrFunc(func));
                 } else {
                     return Err(diag::unknown_name(name, *span));
                 }
@@ -681,6 +686,15 @@ impl FnCx<'_> {
                     self.expr(a)?;
                 }
                 self.emit(Inst::Syscall { args: k as u8 });
+            }
+            "call" => {
+                if args.is_empty() {
+                    return Err(diag::arity("call", 1, 0, span));
+                }
+                for a in args {
+                    self.expr(a)?;
+                }
+                self.emit(Inst::CallIndirect { args: args.len() as u32 - 1 });
             }
             "argc" => {
                 self.args(name, 0, args, span)?;

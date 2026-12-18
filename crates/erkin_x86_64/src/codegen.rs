@@ -43,6 +43,7 @@ fn emit_function(
     a: &mut Asm,
     f: &Function,
     calls: &mut Vec<(usize, usize)>,
+    fn_addrs: &mut Vec<(usize, usize)>,
     strs: &mut Vec<(usize, usize)>,
     bss: &mut BssPatches,
     static_offsets: &[u64],
@@ -91,6 +92,18 @@ fn emit_function(
                 if *args > 0 {
                     a.add_rsp_imm32(8 * *args as i32);
                 }
+                a.push(Reg::Rax);
+            }
+            Inst::AddrFunc(func) => {
+                let at = a.lea_rip(Reg::Rax);
+                fn_addrs.push((at, *func));
+                a.push(Reg::Rax);
+            }
+            Inst::CallIndirect { args } => {
+                // p is below the n arguments: [rsp + 8n]; the callee cleans nothing, the caller pops args and p.
+                a.mov_load_rsp(Reg::Rax, 8 * *args as i32);
+                a.call_r64(Reg::Rax);
+                a.add_rsp_imm32(8 * (*args as i32 + 1));
                 a.push(Reg::Rax);
             }
             Inst::Syscall { args } => {
@@ -268,6 +281,7 @@ pub fn compile(module: &Module) -> Vec<u8> {
 
     let mut starts = Vec::new();
     let mut calls = Vec::new();
+    let mut fn_addrs = Vec::new();
     let mut strs = Vec::new();
     let mut bss = BssPatches::new();
     if let Some(at) = start_slot {
@@ -275,10 +289,10 @@ pub fn compile(module: &Module) -> Vec<u8> {
     }
     for f in &module.functions {
         starts.push(a.code.len());
-        emit_function(&mut a, f, &mut calls, &mut strs, &mut bss, &static_offsets, args_slot);
+        emit_function(&mut a, f, &mut calls, &mut fn_addrs, &mut strs, &mut bss, &static_offsets, args_slot);
     }
     a.patch_rel32(start_call, starts[module.main]);
-    for (at, func) in calls {
+    for (at, func) in calls.into_iter().chain(fn_addrs) {
         a.patch_rel32(at, starts[func]);
     }
 

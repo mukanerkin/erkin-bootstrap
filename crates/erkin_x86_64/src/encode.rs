@@ -139,6 +139,24 @@ impl Asm {
         at
     }
 
+    /// `call r64`: FF /2 (REX.B first for r8..r11).
+    pub fn call_r64(&mut self, r: Reg) {
+        if r.ext() {
+            self.code.push(0x41);
+        }
+        self.code.push(0xFF);
+        self.code.push(0xC0 | (2 << 3) | r.low());
+    }
+
+    /// `mov dst, [rsp+d32]`: REX.W 8B /r, mod=10 rm=100 with the SIB byte 24 (rsp as the base).
+    pub fn mov_load_rsp(&mut self, dst: Reg, d: i32) {
+        self.rex_w(dst.ext(), false);
+        self.code.push(0x8B);
+        self.code.push(0x80 | (dst.low() << 3) | 0b100);
+        self.code.push(0x24);
+        self.imm32(d);
+    }
+
     /// `sub rsp, imm32`: REX.W 81 /5 id.
     pub fn sub_rsp_imm32(&mut self, n: i32) {
         self.rex_w(false, false);
@@ -499,6 +517,30 @@ mod tests {
         let off = a.call_rel32();
         assert_eq!(a.code, [0x50, 0xE8, 0, 0, 0, 0], "wrong bytes for call rel32");
         assert_eq!(off, 2, "the offset of the disp32 field must be 2");
+    }
+
+    #[test]
+    fn encode_call_r64() {
+        // Intel SDM: CALL r/m64 = FF /2; ModRM mod=11 reg=010 rm=r. rax: 11 010 000 = D0; r11 needs REX.B (41), rm=011: 11 010 011 = D3.
+        let mut a = Asm::new();
+        a.call_r64(Reg::Rax);
+        assert_eq!(a.code, [0xFF, 0xD0], "wrong bytes for call rax");
+        let mut a = Asm::new();
+        a.call_r64(Reg::R11);
+        assert_eq!(a.code, [0x41, 0xFF, 0xD3], "wrong bytes for call r11");
+    }
+
+    #[test]
+    fn encode_mov_load_rsp() {
+        // Intel SDM: MOV r64, r/m64 = REX.W 8B /r. rm=100 needs a SIB byte; base rsp, no index = 0x24.
+        // mov rax, [rsp+16]: 48 8B 84 24 10 00 00 00 (ModRM 10 000 100 = 84).
+        let mut a = Asm::new();
+        a.mov_load_rsp(Reg::Rax, 16);
+        assert_eq!(a.code, [0x48, 0x8B, 0x84, 0x24, 0x10, 0, 0, 0], "wrong bytes for mov rax, [rsp+16]");
+        // mov r11, [rsp+8]: REX.W+R = 4C, ModRM 10 011 100 = 9C.
+        let mut a = Asm::new();
+        a.mov_load_rsp(Reg::R11, 8);
+        assert_eq!(a.code, [0x4C, 0x8B, 0x9C, 0x24, 0x08, 0, 0, 0], "wrong bytes for mov r11, [rsp+8]");
     }
 
     #[test]

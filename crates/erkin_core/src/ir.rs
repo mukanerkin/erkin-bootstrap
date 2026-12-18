@@ -112,6 +112,10 @@ pub enum Inst {
     AddrParam(u32),
     /// → address of the static
     AddrStatic(StaticId),
+    /// → address of the function (`&f`)
+    AddrFunc(FuncId),
+    /// p a0..an-1 → result; calls the function at address `p` (`p` is pushed first, `args` = n)
+    CallIndirect { args: u32 },
     /// (stack unchanged)
     Label(LabelId),
     Jump(LabelId),

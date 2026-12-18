@@ -169,6 +169,10 @@ pub fn static_is_address(name: &str, span: Span) -> Diagnostic {
     at("E0036", format!("`{name}` is a `static` or a buffer; its name is already an address: it cannot be assigned and `&` cannot be taken"), span)
 }
 
+pub fn function_is_address(name: &str, span: Span) -> Diagnostic {
+    at("E0036", format!("`{name}` is a function; it cannot be assigned (`&{name}` is its address)"), span)
+}
+
 pub fn raw_byte_range(value: u64, span: Span) -> Diagnostic {
     at("E0037", format!("a `raw` byte must be 0..=255, {value} given"), span)
 }
@@ -707,6 +711,16 @@ pub fn vm_stack_overflow(callee: &str, func: &str, span: Option<Span>) -> Diagno
     maybe_at("E0069", format!("vm: stack overflow: frames exceeded 8 MiB while calling `{callee}`{}", in_fn(func)), span)
 }
 
+/// B3: `call` to an address that is not the start of a function.
+pub fn vm_call_bad_address(addr: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0076", format!("vm: `call` to address {addr:#x}, which is not the start of a function{}", in_fn(func)), span)
+}
+
+/// B3: `call` with `given` arguments to a function (`callee`) that takes `want`.
+pub fn vm_call_arity(callee: &str, given: u64, want: u64, func: &str, span: Option<Span>) -> Diagnostic {
+    maybe_at("E0077", format!("vm: `call` passes {given} arguments to `{callee}`, which takes {want}{}", in_fn(func)), span)
+}
+
 pub fn vm_compile_only() -> Diagnostic {
     bare("E0070", "the `vm` target works only with `run` and `test`; `compile` needs a machine-code target".to_string())
 }
@@ -776,6 +790,9 @@ mod tests {
             (no_value("store8", s).code, "E0034"),
             (unknown_label("top", s).code, "E0035"),
             (static_is_address("buf", s).code, "E0036"),
+            (function_is_address("f", s).code, "E0036"),
+            (vm_call_bad_address(12345, "main", None).code, "E0076"),
+            (vm_call_arity("add", 1, 2, "main", None).code, "E0077"),
             (raw_byte_range(300, s).code, "E0037"),
             (bad_clobber("rsp", s).code, "E0038"),
             (static_size_zero("buf", s).code, "E0039"),

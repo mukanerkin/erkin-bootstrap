@@ -109,6 +109,8 @@ fn forbidden(i: &Inst) -> Option<&'static str> {
         Inst::Raw(_) => Some("raw"),
         Inst::Argc => Some("argc"),
         Inst::Argv => Some("argv"),
+        Inst::AddrFunc(_) => Some("&function"),
+        Inst::CallIndirect { .. } => Some("call"),
         _ => None,
     }
 }
@@ -366,7 +368,7 @@ impl Vm {
                     let vals = stack.split_off(stack.len() - n);
                     stack.push(host.call(*func, &vals, mem)?);
                 }
-                Inst::Syscall { .. } | Inst::Raw(_) | Inst::Argc | Inst::Argv => {
+                Inst::Syscall { .. } | Inst::Raw(_) | Inst::Argc | Inst::Argv | Inst::AddrFunc(_) | Inst::CallIndirect { .. } => {
                     unreachable!("`Vm::load` rejects these instructions")
                 }
             }

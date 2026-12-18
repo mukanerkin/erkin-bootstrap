@@ -59,6 +59,10 @@ const DATA_BASE: u64 = 1 << 32;
 const ARGS_BASE: u64 = 1 << 36;
 const STACK_BASE: u64 = 1 << 40;
 const MMAP_BASE: u64 = 1 << 44;
+/// Function addresses (`&f`): `CODE_BASE + CODE_STRIDE * id`. No region lives here, so reading or writing
+/// through a function address is an invalid access (E0067), like writing to the text segment of machine code.
+const CODE_BASE: u64 = 1 << 48;
+const CODE_STRIDE: u64 = 16;
 /// Frame memory limit: the default 8 MiB stack of machine code.
 const STACK_LIMIT: usize = 8 << 20;
 /// The total limit of all `mmap` regions; exceeding it gives `-ENOMEM` (protects the machine's memory).
@@ -343,6 +347,27 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
                     let (name, span) = loc(fid, idx);
                     let callee = funcs.get(*func).map_or("?", |f| user_name(&f.name));
                     return Err(diag::vm_stack_overflow(callee, name, span));
+                }
+            }
+            Inst::AddrFunc(f) => stack.push(CODE_BASE + CODE_STRIDE * *f as u64),
+            Inst::CallIndirect { args: n } => {
+                let n = *n as usize;
+                assert!(stack.len() > n, "internal error: the value stack is empty (broken IR)");
+                let call_args = stack.split_off(stack.len() - n);
+                let p = pop(&mut stack);
+                let (name, span) = loc(fid, idx);
+                let func = p
+                    .checked_sub(CODE_BASE)
+                    .filter(|d| d % CODE_STRIDE == 0)
+                    .map(|d| d / CODE_STRIDE)
+                    .filter(|&id| id < funcs.len() as u64)
+                    .ok_or_else(|| diag::vm_call_bad_address(p, name, span))? as FuncId;
+                let want = funcs[func].params as usize;
+                if want != n {
+                    return Err(diag::vm_call_arity(user_name(&funcs[func].name), n as u64, want as u64, name, span));
+                }
+                if enter(&mut mem, &mut frames, func, &call_args).is_err() {
+                    return Err(diag::vm_stack_overflow(user_name(&funcs[func].name), name, span));
                 }
             }
             Inst::Drop => {
