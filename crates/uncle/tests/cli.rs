@@ -221,7 +221,7 @@ fn run_stdout_and_exit() {
 
 #[test]
 fn run_carries_exit_code() {
-    let (tmp, p) = new_project("r-kod");
+    let (tmp, p) = new_project("r-code");
     std::fs::write(p.join("src/p.erkin"), "@metal\nfn main() {\n    return 7\n}\n").unwrap();
     assert_eq!(uncle_in(&tmp, &["run", "p"]).status.code(), Some(7), "uncle's exit must be the program's");
 }

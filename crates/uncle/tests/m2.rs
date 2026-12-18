@@ -44,7 +44,7 @@ fn e2e_project_passes_with_m2() {
 
 #[test]
 fn cat_prints_file() {
-    let (tmp, bin) = build_cat("cat-dosya");
+    let (tmp, bin) = build_cat("cat-file");
     // UTF-8 content and a 10 KB content larger than 4096 (needs several reads).
     let utf8 = "naïve café — ñ λ €\n".as_bytes().to_vec();
     let big: Vec<u8> = (0..10 * 1024).map(|i| (i * 7 % 251) as u8).collect();

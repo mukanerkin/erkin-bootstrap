@@ -78,13 +78,13 @@ fn case(project: &str, name: &str) -> PathBuf {
 
 /// Makes the `contracts = [...]` line of the copy's config `list`.
 fn set_list(dir: &Path, list: &str) {
-    let yol = dir.join("src/config.erkin");
-    let cfg = std::fs::read_to_string(&yol).unwrap();
+    let cfg_path = dir.join("src/config.erkin");
+    let cfg = std::fs::read_to_string(&cfg_path).unwrap();
     let new_project: Vec<String> = cfg
         .lines()
         .map(|l| if l.starts_with("contracts") { format!("contracts = {list}") } else { l.to_string() })
         .collect();
-    std::fs::write(&yol, new_project.join("\n") + "\n").unwrap();
+    std::fs::write(&cfg_path, new_project.join("\n") + "\n").unwrap();
 }
 
 /// Temporary project `p`: config layer `layer`, contracts `list`, entry `source`.
@@ -790,13 +790,23 @@ fn compile(dir: &Path, list: &str) -> Vec<u8> {
     std::fs::read(dir.join("target").join(name)).unwrap()
 }
 
-/// Writes the binary to an executable temporary file; returns the path.
-fn write_binary(b: &[u8]) -> PathBuf {
+/// Writes the binary to an executable temporary file and runs it. Under parallel load another
+/// thread's fork can still hold the write handle (ETXTBSY), so the spawn is retried briefly.
+fn run_binary(b: &[u8]) -> Output {
     use std::os::unix::fs::PermissionsExt;
-    let yol = temp_dir("ikili").join("p");
-    std::fs::write(&yol, b).unwrap();
-    std::fs::set_permissions(&yol, std::fs::Permissions::from_mode(0o755)).unwrap();
-    yol
+    let path = temp_dir("binary").join("p");
+    std::fs::write(&path, b).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut tries = 0;
+    loop {
+        match Command::new(&path).output() {
+            Err(e) if e.raw_os_error() == Some(26) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r.unwrap(),
+        }
+    }
 }
 
 #[test]
@@ -805,7 +815,7 @@ fn byte_identical_without_contract() {
     let a = compile(&copy_project("byte_identical"), "[]");
     let b = compile(&copy_project("byte_identical"), "[types, while, for]");
     assert_eq!(a, b, "`types` must not change the binary of an untyped program");
-    let o = Command::new(write_binary(&b)).output().unwrap();
+    let o = run_binary(&b);
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 expected");
 }
 
@@ -815,7 +825,7 @@ fn byte_identical_with_loops() {
     let a = compile(&case("byte_identical", "loops"), "[while, for]");
     let b = compile(&case("byte_identical", "loops"), "[types, while, for]");
     assert_eq!(a, b, "`types` must not change the binary of untyped loops");
-    let o = Command::new(write_binary(&b)).output().unwrap();
+    let o = run_binary(&b);
     assert_eq!(o.status.code(), Some(65), "45 + 20 = 65 expected");
 }
 

@@ -38,8 +38,8 @@ fn project(tag: &str, contracts_list: &str, files: &[(&str, &str)]) -> PathBuf {
     let cfg = format!("layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [{contracts_list}]\n");
     let mut all = vec![("src/config.erkin".to_string(), cfg)];
     all.extend(files.iter().map(|(a, b)| (a.to_string(), b.to_string())));
-    for (ad, content) in all {
-        let path = dir.join(ad);
+    for (name, content) in all {
+        let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
