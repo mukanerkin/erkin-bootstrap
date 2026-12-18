@@ -94,6 +94,7 @@ uncle does not drop unused functions).
   (the commercial rule used in Turkish invoicing) and is applied in `dec_mul`, `dec_div` and `dec_round`.
   Overflow and division by zero stop the program with `decimal error: <op> overflow|division by zero` on stderr
   and exit 134 (the same exit as memory misuse and contract violations). No `f64` is involved anywhere.
+  Scope (2026-12-18, user decision): today four places and an `i64` range; a chosen scale (8 for satoshi, 18 for wei…) and a wider range (up to `u256`) come with generics in step 5, so the same `decimal` also serves blockchain work, with today's form as the default.
   Operator syntax for `Dec` (`a + b`) needs user-defined operators and waits for step 5; until then money is
   written with function calls.
 

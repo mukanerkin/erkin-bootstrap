@@ -49,7 +49,7 @@ Each stage's completion criterion is verified **by running it**.
 | **2 — Memory and data structures** ✅ ([b2-memory-and-data-structures.md](../b2-memory-and-data-structures.md), `16d13ee`; the memory model is chosen by profile, default `region`) | Allocator, dynamic string, growable list, dictionary | Word counters, vector, log analysis, ADTs | **Big:** the freeing model | Thomas (the Rust version as yardstick) |
 | **3 — Identity** ✅ ([b3-identity.md](../b3-identity.md), `0422e9f`) | Function pointers / indirect calls; pre/postconditions and invariants by contract | Ada design-by-contract projects + **raykilit** | Medium | — |
 | **4 — Decimals** ([b4-decimals.md](../b4-decimals.md); then step 4.5 [b45-core-consolidation.md](../b45-core-consolidation.md)) | `f64`, or fixed point by contract | the **guidance computer** + **mikrograd** | **Big** | The SLM track |
-| **5 — Writing a language** | Generics (template instantiation by contract), rich text processing | **minicw** | Big | Self-hosting rehearsal |
+| **5 — Writing a language** | Generics (template instantiation by contract), rich text processing; `decimal` with a chosen scale and range (up to `u256`) for blockchain amounts | **minicw** | Big | Self-hosting rehearsal |
 | **6 — Concurrency and networking** | Threads, sockets, HTTP | Worker pool + **goping** | Big | Ekmekçi |
 | **7 — Targets** | arm64 (the old M7), RISC-V, bare metal, 16-bit last | ARM/RISC-V projects + kernel capstones | Medium | — |
 | Separate tracks | Optimisation (the old M6) — **measured with a benchmark suite** (user, 2026-12-13: small programs in Erkin vs assembly vs C vs Rust vs Zig; binary size and speed), C ABI, EVM | When a project asks for it | When its turn comes | — |

@@ -928,7 +928,7 @@ turns every operation into the core's `f*` built-ins (SSE2 natively, bit-identic
   `i64` count of 1/10 000 (12.5 is `125000`). `dec_parse(s, n, out) -> u64` (0 or an error code 1..4), `dec_to_str(d,
   places, buf) -> u64`, `dec_add dec_sub dec_mul dec_div dec_cmp dec_round(d, places)`. Rounding is half away from
   zero, applied once to the exact result (`dec_mul` uses a 128-bit product). Overflow and division by zero print
-  `decimal error: <op> overflow|division by zero` and exit 134. Operators (`a + b`) wait for user-defined operators
+  `decimal error: <op> overflow|division by zero` and exit 134. Scope: today four places and an `i64` range; a chosen scale (8 for satoshi, 18 for wei…) and a wider range (up to `u256`) come with generics in step 5, so the same `decimal` also serves blockchain work, with today's form as the default. Operators (`a + b`) wait for user-defined operators
   (step 5). Tests: `crates/uncle/tests/b4_decimal.rs`.
 
 ### Errors in expanded code
