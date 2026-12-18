@@ -17,9 +17,11 @@ itself lean, so the default output is fast before step 4.8's optimiser exists.
 
 ## Goal and measure
 
-- **Target:** in `MODE=O0`, Erkin's median is the fastest of the compiled rows (C, C++, Rust, Zig, Go) in both
-  `fib` and `sieve`. Hand-written assembly is the reference, not a rival. In `MODE=O2` the ratio to C must not
-  get worse.
+- **Target:** in `MODE=O0`, Erkin's median is the fastest row of the table in both `fib` and `sieve` —
+  **every** language is a rival, hand-written assembly included (user, 2026-12-18: "all languages are our
+  rivals, even the one we use as a reference"). Today's `MODE=O0` medians to beat: fib asm 61.6 ms, C++ -O0
+  94.5 ms, Go 95.2 ms (Erkin 183.6 ms); sieve asm 225.8 ms, C -O0 271.7 ms (Erkin 559.5 ms). In `MODE=O2`
+  the ratio to C must not get worse.
 - Size and peak memory stay the smallest in every row; each bench binary may not grow.
 - Every existing program's output stays identical (books, examples, tests); the `vm` target is unaffected.
 
