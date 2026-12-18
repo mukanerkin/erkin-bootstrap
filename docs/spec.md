@@ -718,6 +718,16 @@ declaration, and to `e.f`, `e[i]` and `&e.f`/`&e[i]`; it turns the typed program
 the annotations. It is written entirely in Erkin, in the `program` hook (`uses [while, for]`). An `@metal` program
 without type annotations gives the same binary it gave before `types` was always on.
 
+**Written types are obeyed, missing ones are inferred (step 4.5).** `@metal` is the layer of "I know what I am doing":
+every unannotated integer name, parameter, result and static is `word` (raw 64 bits, no width rules, no checks:
+registers, bytes, syscalls, device addresses); width rules and range checks apply only to names with a written type.
+An unannotated `@metal` program therefore compiles to exactly the binary it did before the type system was always on.
+(A `let` whose value is a pointer, a function pointer or an `f64` keeps that type in `@metal` as well: those are not
+widths, and `p.field`, `p[i]` and float arithmetic need them.) In `@sys` and above, **local variables and function
+results are inferred**; **parameters and struct fields keep written types** (they are the interface, and the
+diagnostic for an unwritten one stays). `word` may be written in `@sys` to opt one name out of width checks (any
+type goes into `word`; coming back to a narrower type needs `as`). The rules are under *Inference*, below.
+
 **Types:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, `f64` (B4, below), pointer `*T`, array `[T; N]` (N > 0) and `struct` names. The
 `word` type is everything left unannotated (64 bits, behaves as unsigned). `T` can be any type. An unknown name is
 a diagnostic.
@@ -764,8 +774,8 @@ whole), `let z: u8 = -1` is a diagnostic; `0xFFFFFFFF` fits in `u32` but not in 
 **Types of the built-ins:** `load8/16/32/64 → u8/u16/u32/u64`; `syscall → i64`; `argc → u64`; `argv → word`;
 `len → u64`; `udiv urem sdiv srem sar slt sle → word`; a string literal and `argv → *u8` (M4-3; since `*u8 → word`
 is implicit, `load8("..")` does not break). The built-ins' arguments take any integer and pointer. An undefined name
-counts as `word` (the diagnostic is in the core, E0007). An untyped `let x = e` takes the type of `e`;
-`let name[N]` is `word`.
+counts as `word` (the diagnostic is in the core, E0007). An untyped `let x = e` takes the type of `e` in `@sys`
+and above (a bare integer literal: see *Inference*) and is `word` for an integer `e` in `@metal`; `let name[N]` is `word`.
 
 **Structs (M4-3):**
 
@@ -838,9 +848,27 @@ it; its name is unique across the project.
 
 | | `@metal` | `@sys`, `@app`, `@script` |
 |---|---|---|
-| parameter and return types | optional (`word` if not written) | mandatory on **every** `fn` (`fn main() -> u64` included) |
+| parameter and return types | optional (`word` if not written) | parameters mandatory on **every** `fn`; the result is inferred when not written (below) |
 | `word → T` | implicit (truncated to a narrow type) | requires `as` |
 | pointer arithmetic (`p + n`), integer ↔ pointer `as` | allowed | `@sys` allowed; `@app`, `@script` forbidden (`p[i]` allowed) |
+
+**Inference (`@sys` and above, step 4.5).**
+
+- **A function result that is not written** is inferred from the `return`s: none with a value, no result (`word`,
+  as an unwritten result always was; `fn main()` is the usual case); otherwise the type of the first `return` (a bare
+  literal means `u64`), and every other `return` must convert to it or, if a later value has a type the first
+  converts to without loss (`u32` then `u64`), the wider type is the result; anything else is a diagnostic naming both
+  types and suggesting `-> T`. A function is walked when the first call needs its result, so call order does not
+  matter; a function that calls itself before its first `return` (or two that call each other) has no type to go on
+  there, and the call is a diagnostic that suggests writing the result. A written result is obeyed as always.
+- **A local `let` without a type** takes the type of its value. For a bare integer literal (`let i = 0`) the later uses
+  of the name are read: a use that pairs the name with a signed type (`i < n` with `n: i32`, `x = m` with `m: i64`,
+  an argument or `return` of a signed type) makes it the widest such type; with no signed use it is `u64`, the type a
+  contextless literal always had, so a program that compiled before does not change meaning (pairing with `u8`, `u32`
+  and the like keeps `u64`). A signed use together with an unsigned one that does not convert to it
+  (`i < a` with `a: u64` and `i < b` with `b: i32`) is a diagnostic naming both, as is `let x = -1` with no signed use:
+  an annotation is suggested, never a silent guess. Writing the type always works.
+- Deeper inference (generic parameters, closures) belongs to step 5.
 
 **Diagnostics** (all E0045, *"`types` contract: …"*):
 
@@ -850,7 +878,10 @@ it; its name is unique across the project.
 | binary operation that cannot be unified | the binary node (start of the left operand) | *"`u32` and `i32` cannot be unified; convert one with `as`"* |
 | literal that does not fit | the literal or `-literal` | *"the literal `256` does not fit in `u8`"* |
 | untyped parameter in `@sys`+ | the parameter name | *"the type of parameter `a` must be written …"* |
-| untyped return in `@sys`+ | the function | *"the return type of function `f` must be written …"* (the return is checked before the parameters) |
+| two returns of an inferred result that have no common type | the second `return`'s value | *"function `f` returns values of types `u64` and `i64`, which have no common type; … write the result type: `-> T`"* |
+| a call to a function whose inferred result is not known yet (it calls itself before its first `return`) | the call | *"the result type of function `f` is not known at this call … write the result type"* |
+| a literal local used with types that have no common one (`@sys`+) | the `let` | *"the type of `i` cannot be decided: it is used with `u64` and with `i32` … write it: `let i: T = ..`"* |
+| `let x = -1` with no signed use (`@sys`+) | the `let` | *"the type of `x` cannot be decided from `-literal` … write it: `let x: i64 = -1`"* |
 | unknown type name | the type name (`u33` in `*u33`) | *"unknown type name `u33` …"* |
 | unknown field | the `field` node | *"struct `H` has no field `missing`"* |
 | field access on a non-struct value | the `field` node | *"`.f` field access on a value that is not a struct: its type is `u32` …"* |

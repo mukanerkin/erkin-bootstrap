@@ -1,11 +1,11 @@
-@metal
+@sys
 
 // cat: copies the file argv(1) to stdout if it is given, otherwise stdin.
 // Exit code 1 for a file that cannot be opened.
 static buf[4096]
 
 fn main() {
-    let fd: word = 0
+    let fd = 0
     if argc() > 1 {
         fd = syscall(2, argv(1), 0, 0)      // open(path, O_RDONLY)
         if slt(fd, 0) {

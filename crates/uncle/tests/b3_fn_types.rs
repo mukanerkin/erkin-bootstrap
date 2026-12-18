@@ -77,7 +77,7 @@ const ADD: &str = "fn add(a: u64, b: u64) -> u64 {\n    return a + b\n}\n\n";
 #[test]
 fn fn_type_local_and_sugar() {
     // add(2, 3) = 5, through a local of type fn(u64, u64) -> u64.
-    let src = format!("@metal\n{ADD}fn main() -> u64 {{\n    let p: fn(u64, u64) -> u64 = &add\n    return p(2, 3)\n}}\n");
+    let src = format!("@sys\n{ADD}fn main() -> u64 {{\n    let p: fn(u64, u64) -> u64 = &add\n    return p(2, 3)\n}}\n");
     assert_eq!(both_targets(&project("local", &[("src/p.erkin", &src)])), 5);
 }
 
@@ -91,20 +91,20 @@ fn fn_type_param_and_untyped_let_and_no_result() {
 #[test]
 fn fn_type_in_struct_field() {
     // s.f holds &dbl; call(s.f, 21) = 42. A field is called with `call`, never as a method.
-    let src = "@metal\nstruct S {\n    f: fn(u64) -> u64,\n    k: u64\n}\n\nfn dbl(x: u64) -> u64 {\n    return x * 2\n}\n\nfn main() -> u64 {\n    let s: S\n    s.f = &dbl\n    s.k = 0\n    return call(s.f, 21) + s.k\n}\n";
+    let src = "@sys\nstruct S {\n    f: fn(u64) -> u64,\n    k: u64\n}\n\nfn dbl(x: u64) -> u64 {\n    return x * 2\n}\n\nfn main() -> u64 {\n    let s: S\n    s.f = &dbl\n    s.k = 0\n    return call(s.f, 21) + s.k\n}\n";
     assert_eq!(both_targets(&project("field", &[("src/p.erkin", src)])), 42);
 }
 
 #[test]
 fn fn_type_in_array_element() {
     // table[1] holds &dbl: call(table[1], 10) = 20 (an element is called with `call`, as a field).
-    let src = "@metal\nfn inc(x: u64) -> u64 {\n    return x + 1\n}\n\nfn dbl(x: u64) -> u64 {\n    return x * 2\n}\n\nfn main() -> u64 {\n    let t: [fn(u64) -> u64; 2]\n    t[0] = &inc\n    t[1] = &dbl\n    return call(t[1], 10) + call(t[0], 0) - 1\n}\n";
+    let src = "@sys\nfn inc(x: u64) -> u64 {\n    return x + 1\n}\n\nfn dbl(x: u64) -> u64 {\n    return x * 2\n}\n\nfn main() -> u64 {\n    let t: [fn(u64) -> u64; 2]\n    t[0] = &inc\n    t[1] = &dbl\n    return call(t[1], 10) + call(t[0], 0) - 1\n}\n";
     assert_eq!(both_targets(&project("elem", &[("src/p.erkin", src)])), 20);
 }
 
 #[test]
 fn fn_type_wrong_arg_count() {
-    let src = format!("@metal\n{ADD}fn main() -> u64 {{\n    let p: fn(u64, u64) -> u64 = &add\n    return p(1)\n}}\n");
+    let src = format!("@sys\n{ADD}fn main() -> u64 {{\n    let p: fn(u64, u64) -> u64 = &add\n    return p(1)\n}}\n");
     let err = diagnosed(&project("count", &[("src/p.erkin", &src)]), "E0045");
     assert!(err.contains("2") && err.contains("1"), "the message must give both counts: {err}");
 }
@@ -112,7 +112,7 @@ fn fn_type_wrong_arg_count() {
 #[test]
 fn fn_type_wrong_arg_type() {
     // *u8 where u64 is expected.
-    let src = format!("@metal\n{ADD}fn main() -> u64 {{\n    let p: fn(u64, u64) -> u64 = &add\n    return call(p, \"x\", 1)\n}}\n");
+    let src = format!("@sys\n{ADD}fn main() -> u64 {{\n    let p: fn(u64, u64) -> u64 = &add\n    return call(p, \"x\", 1)\n}}\n");
     let err = diagnosed(&project("argtype", &[("src/p.erkin", &src)]), "E0045");
     assert!(err.contains("*u8") && err.contains("u64"), "the message must name both types: {err}");
 }
@@ -120,7 +120,7 @@ fn fn_type_wrong_arg_type() {
 #[test]
 fn fn_type_signature_mismatch() {
     // add takes two parameters; fn(u64) -> u64 does not match.
-    let src = format!("@metal\n{ADD}fn main() -> u64 {{\n    let p: fn(u64) -> u64 = &add\n    return 0\n}}\n");
+    let src = format!("@sys\n{ADD}fn main() -> u64 {{\n    let p: fn(u64) -> u64 = &add\n    return 0\n}}\n");
     let err = diagnosed(&project("sig", &[("src/p.erkin", &src)]), "E0045");
     assert!(err.contains("fn(u64, u64) -> u64") && err.contains("fn(u64) -> u64"), "the message must show both types: {err}");
 }

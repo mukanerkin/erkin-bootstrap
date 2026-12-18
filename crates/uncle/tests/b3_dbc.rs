@@ -75,7 +75,7 @@ fn violates(tag: &str, selection: &str, main: &str, stdout: &str, stderr: &str) 
 
 #[test]
 fn pre_holds_and_fails() {
-    let src = r#"@metal
+    let src = r#"@sys
 use io
 
 fn half(n: u64) -> u64 {
@@ -94,7 +94,7 @@ fn main() -> u64 {
 
 #[test]
 fn post_with_result() {
-    let src = r#"@metal
+    let src = r#"@sys
 use io
 
 fn diff(a: u64, b: u64) -> u64 {
@@ -117,7 +117,7 @@ fn main() -> u64 {
 #[test]
 fn post_checked_on_every_return() {
     // The first return (n < 10) keeps the post; the second returns 100, which violates it.
-    let src = r#"@metal
+    let src = r#"@sys
 use io
 
 fn clamp(n: u64) -> u64 {
@@ -167,7 +167,7 @@ fn main() {
 #[test]
 fn assert_and_invariant() {
     // The invariant holds for i = 0 and 1 and fails on the third iteration (i = 2).
-    let src = r#"@metal
+    let src = r#"@sys
 use io
 
 fn main() -> u64 {
@@ -184,7 +184,7 @@ fn main() -> u64 {
 "#;
     violates("inv", DBC, src, "0\n1\n", "contract violation: invariant failed in main at src/p.erkin:8: i < 2\n");
     // A failing assert names `assert`.
-    let src = "@metal\nuse io\n\nfn main() -> u64 {\n    let x: u64 = 3\n    assert x == 4\n    return 0\n}\n";
+    let src = "@sys\nuse io\n\nfn main() -> u64 {\n    let x: u64 = 3\n    assert x == 4\n    return 0\n}\n";
     violates("assert", DBC, src, "", "contract violation: assert failed in main at src/p.erkin:6: x == 4\n");
 }
 
@@ -201,33 +201,33 @@ fn refused(tag: &str, selection: &str, main: &str, code: &str) {
 
 #[test]
 fn pre_after_statement_e0078() {
-    let src = "@metal\n\nfn f(n: u64) -> u64 {\n    let k: u64 = n + 1\n    pre n > 0\n    return k\n}\n\nfn main() -> u64 {\n    return f(1)\n}\n";
+    let src = "@sys\n\nfn f(n: u64) -> u64 {\n    let k: u64 = n + 1\n    pre n > 0\n    return k\n}\n\nfn main() -> u64 {\n    return f(1)\n}\n";
     refused("e78", DBC, src, "E0078");
     // `post` after another statement too.
-    let src = "@metal\n\nfn f(n: u64) -> u64 {\n    let k: u64 = n + 1\n    post result > 0\n    return k\n}\n\nfn main() -> u64 {\n    return f(1)\n}\n";
+    let src = "@sys\n\nfn f(n: u64) -> u64 {\n    let k: u64 = n + 1\n    post result > 0\n    return k\n}\n\nfn main() -> u64 {\n    return f(1)\n}\n";
     refused("e78b", DBC, src, "E0078");
 }
 
 #[test]
 fn result_without_return_type_e0079() {
-    let src = "@metal\n\nstatic c: u64\n\nfn f() {\n    post result == 0\n    c = 1\n}\n\nfn main() -> u64 {\n    f()\n    return 0\n}\n";
+    let src = "@sys\n\nstatic c: u64\n\nfn f() {\n    post result == 0\n    c = 1\n}\n\nfn main() -> u64 {\n    f()\n    return 0\n}\n";
     refused("e79", DBC, src, "E0079");
     // A local named `result` clashes with `post … result`.
-    let src = "@metal\n\nfn f(n: u64) -> u64 {\n    post result > 0\n    let result: u64 = n\n    return result\n}\n\nfn main() -> u64 {\n    return f(1)\n}\n";
+    let src = "@sys\n\nfn f(n: u64) -> u64 {\n    post result > 0\n    let result: u64 = n\n    return result\n}\n\nfn main() -> u64 {\n    return f(1)\n}\n";
     refused("e79b", DBC, src, "E0079");
 }
 
 #[test]
 fn aerospace_has_dbc() {
     // `profile = aerospace` alone: `pre` works without listing `dbc`.
-    let src = "@metal\nuse io\n\nfn f(n: u64) -> u64 {\n    pre n > 0\n    return n\n}\n\nfn main() -> u64 {\n    return f(0)\n}\n";
+    let src = "@sys\nuse io\n\nfn f(n: u64) -> u64 {\n    pre n > 0\n    return n\n}\n\nfn main() -> u64 {\n    return f(0)\n}\n";
     violates("aero", "profile = aerospace", src, "", "contract violation: pre failed in f at src/p.erkin:5: n > 0\n");
 }
 
 #[test]
 fn condition_text_drops_the_comment() {
     // The text of the condition is its source, without the trailing `//` comment.
-    let src = "@metal\nuse io\n\nfn main() -> u64 {\n    let x: u64 = 3\n    assert x == 4   // x is four\n    return 0\n}\n";
+    let src = "@sys\nuse io\n\nfn main() -> u64 {\n    let x: u64 = 3\n    assert x == 4   // x is four\n    return 0\n}\n";
     violates("cmt", DBC, src, "", "contract violation: assert failed in main at src/p.erkin:6: x == 4\n");
 }
 
@@ -237,7 +237,7 @@ const REGION: &str = "profile = none\ncontracts = [region]";
 fn custom_mem_model_used_by_list() {
     // A user's own model counts its calls and takes memory from the region. `list_new` allocates twice
     // (header and 8 items); 20 pushes grow 8 → 16 → 32, two grows. Item 19 is 19 * 3 = 57.
-    let src = r#"@metal
+    let src = r#"@sys
 use mem, memmodel, io, list
 
 static allocs: u64
@@ -291,7 +291,7 @@ fn main() -> u64 {
 #[test]
 fn containers_binaries_unchanged_when_default() {
     // With no model selected the containers behave as before: the same output as the plain `mem_alloc` days.
-    let src = r#"@metal
+    let src = r#"@sys
 use mem, io, list
 
 fn main() -> u64 {
