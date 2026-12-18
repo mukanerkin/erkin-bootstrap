@@ -3,7 +3,8 @@
 //! and merges them into one program.
 //!
 //! A module name is the path relative to `src/` (`third_party/foo/bar`). A `use` path is searched first in the project, then in
-//! the library tiers (`$ERKIN_HOME/lib`, `$UNCLE_LIB_DIR`); the first one found wins
+//! the library tiers (`$ERKIN_HOME/lib`, `$UNCLE_LIB_DIR`) and finally the standard library embedded in uncle
+//! (`stdlib.rs`); the first one found wins
 //! (B1, "as in CI4"). Files outside the project enter the build only when reached through `use`.
 //!
 //! Merging turns file-private `fn` and `static` names into `$<module>$<name>` (the lexer does not accept `$`,
@@ -16,6 +17,7 @@
 //! `resolve_consts` replaces every `const` reference with its value and deletes the definitions.
 //! So the `program` hooks and `lower` do not see `const`; they see an integer literal in its place.
 
+use crate::stdlib;
 use erkin_core::config::Layer;
 use erkin_core::lower::BUILTINS;
 use erkin_meta::contract::LibRef;
@@ -36,6 +38,8 @@ struct Source {
     module: String,
     path: PathBuf,
     external: bool,
+    /// The text comes from the embedded standard library (`path` is only a display name).
+    embedded: bool,
 }
 
 /// Library tiers, in search order (after the project's `src/`). The same layout as the contracts'
@@ -72,10 +76,21 @@ impl LibPaths {
         [&self.user, &self.install].into_iter().flatten().map(|d| d.join(format!("{module}.erkin"))).collect()
     }
 
-    /// The first library file found, with its absolute path (diagnostics point at it).
-    fn find(&self, module: &str) -> Option<PathBuf> {
-        let p = self.candidates(module).into_iter().find(|p| p.is_file())?;
-        Some(fs::canonicalize(&p).unwrap_or(p))
+    /// The first library file found, with its absolute path (diagnostics point at it), after the tiers on disk
+    /// the embedded standard library. The flag says the file is an embedded one.
+    fn find(&self, module: &str) -> Option<(PathBuf, bool)> {
+        if let Some(p) = self.candidates(module).into_iter().find(|p| p.is_file()) {
+            return Some((fs::canonicalize(&p).unwrap_or(p), false));
+        }
+        stdlib::find(module).map(|_| (stdlib::path_of(module), true))
+    }
+
+    /// Every place `use module` looks, in order, for the "file not found" diagnostic.
+    fn searched(&self, module: &str) -> Vec<String> {
+        let mut v = vec![format!("src/{module}.erkin")];
+        v.extend(self.candidates(module).iter().map(|p| p.display().to_string()));
+        v.push(format!("the embedded standard library ({} has no `{module}`)", stdlib::PREFIX));
+        v
     }
 }
 
@@ -427,7 +442,7 @@ pub fn load_project_sources(
     let src_dir = root.join("src");
     let modules = discover(&src_dir)?;
     let src_path = |m: &str| src_dir.join(format!("{m}.erkin"));
-    let local = |m: &String| Source { module: m.clone(), path: src_path(m), external: false };
+    let local = |m: &String| Source { module: m.clone(), path: src_path(m), external: false, embedded: false };
     let mut files: Vec<Source> = Vec::new();
     match test_file {
         None => {
@@ -436,7 +451,7 @@ pub fn load_project_sources(
         }
         Some(t) => {
             let stem = t.file_stem().and_then(|s| s.to_str()).unwrap_or("test");
-            files.push(Source { module: format!("tests:{stem}"), path: t.to_path_buf(), external: false });
+            files.push(Source { module: format!("tests:{stem}"), path: t.to_path_buf(), external: false, embedded: false });
             files.extend(modules.iter().map(local));
         }
     }
@@ -459,12 +474,10 @@ pub fn load_project_sources(
         let j = match index.get(m) {
             Some(&j) => j,
             None => {
-                let Some(found) = lib.find(m) else {
-                    let mut searched = vec![format!("src/{m}.erkin")];
-                    searched.extend(lib.candidates(m).iter().map(|p| p.display().to_string()));
-                    return Err((l.file.clone(), diag::use_missing_file(m, &searched, l.span)));
+                let Some((found, embedded)) = lib.find(m) else {
+                    return Err((l.file.clone(), diag::use_missing_file(m, &lib.searched(m), l.span)));
                 };
-                files.push(Source { module: m.clone(), path: found, external: true });
+                files.push(Source { module: m.clone(), path: found, external: true, embedded });
                 progs.push(None);
                 uses.push(HashSet::new());
                 listed.push(HashMap::new());
@@ -482,7 +495,10 @@ pub fn load_project_sources(
         }
         let path = files[i].path.clone();
         let fail = |d| (path.clone(), d);
-        let text = fs::read_to_string(&path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
+        let text = match (files[i].embedded, stdlib::find(&files[i].module)) {
+            (true, Some(t)) => t.to_string(),
+            _ => fs::read_to_string(&path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?,
+        };
         let prog = parse_with_file(&text, host, i as u32).map_err(fail)?;
         for (m, span) in &prog.uses {
             // The internal name of a test file is `tests:<name>`, so `use <name>` points to `src/<name>`, not to it.
@@ -493,12 +509,10 @@ pub fn load_project_sources(
                 Some(&j) => j,
                 None => {
                     // Not in the project: the library tiers, in order.
-                    let Some(found) = lib.find(m) else {
-                        let mut searched = vec![format!("src/{m}.erkin")];
-                        searched.extend(lib.candidates(m).iter().map(|p| p.display().to_string()));
-                        return Err(fail(diag::use_missing_file(m, &searched, *span)));
+                    let Some((found, embedded)) = lib.find(m) else {
+                        return Err(fail(diag::use_missing_file(m, &lib.searched(m), *span)));
                     };
-                    files.push(Source { module: m.clone(), path: found, external: true });
+                    files.push(Source { module: m.clone(), path: found, external: true, embedded });
                     progs.push(None);
                     uses.push(HashSet::new());
                 listed.push(HashMap::new());

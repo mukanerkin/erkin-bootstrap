@@ -252,3 +252,15 @@ fn sys_explicit_word_opts_out() {
     // word does not come back into a narrower name without `as` (it is @sys).
     rejected("word_back", "sys", &sys("fn main() {\n    let w: word = 5\n    let n: u8 = w\n    return 0\n}\n"), &["word", "u8", "as u8"]);
 }
+
+#[test]
+fn sys_negative_first_return_hints_the_result_type() {
+    // `return -1` first: the result type is inferred from a literal, so it is u64 and `-1` does not fit. The message
+    // must say how to fix it (carried over from the Task 4 review).
+    let src = sys("fn pick(n: u64) {\n    if n == 0 {\n        return -1\n    }\n    return 3\n}\n\nfn main() {\n    return pick(1)\n}\n");
+    rejected("res_neg_hint", "sys", &src, &["`-1`", "does not fit", "u64", "write the result type, e.g. `-> i64`"]);
+    // The same literal in an ordinary typed context keeps the plain message: no result-type hint there.
+    let plain = sys("fn pick(n: u64) {\n    let x: u64 = -1\n    return 3\n}\n\nfn main() {\n    return pick(1)\n}\n");
+    let err = diagnosed(&project("res_neg_plain", "sys", "[]", &plain), "E0045");
+    assert!(err.contains("does not fit") && !err.contains("-> i64"), "no hint outside a first return: {err}");
+}

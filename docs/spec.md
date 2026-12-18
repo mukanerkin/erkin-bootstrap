@@ -247,12 +247,15 @@ it". The list is on one line; paths (`use a/b { x }`) take the same form.
 1. `<project>/src/<path>.erkin`
 2. `$ERKIN_HOME/lib/<path>.erkin` (otherwise `~/.erkin/lib/<path>.erkin`)
 3. `$UNCLE_LIB_DIR/<path>.erkin` (otherwise `<directory of the uncle binary>/lib/<path>.erkin`)
+4. the standard library embedded in the `uncle` binary
 
-The official library (`text`, `io`, `args`, `rand`, `time`) does not ship with uncle; it lives in the
-`erkin-contracts` repository and, once cloned to `~/.erkin` (or `$ERKIN_HOME`), is found at tier 2 (see
-**Official packages**).
+The standard library (the files of `erkin-contracts/lib`: `text`, `io`, `args`, `rand`, `time`, `math`, …) **ships
+inside `uncle`** (step 4.5): `use math` works with no copying and no `~/.erkin/lib`. A file of the same name at tiers
+1–3 shadows the embedded one on purpose; `uncle check` shows an embedded file as `<stdlib>/<name>.erkin`. An embedded
+library costs a program nothing unless it calls into it (dead-code elimination). `erkin-contracts` stays the source of
+truth: its `lib/` is what gets embedded, and a test fails if the two differ.
 
-If it is in none of them, E0056; the message lists every path searched, in order. **The project wins:** if the
+If it is in none of them, E0056; the message lists every place searched, in order, the embedded standard library last. **The project wins:** if the
 same path exists both in the project and in a library, the project's is chosen. So that this is not silent,
 `uncle check` prints a `module <path> → <file>` line for every module that comes from a library or that overrides
 one in a library (after the contract lines; a project file relative to the root, a library file absolute). Files
@@ -663,8 +666,9 @@ use the heap with `profile = web`: `tests/books/{c_vector,py_word_counter,rust_l
 
 ### Official packages (`erkin-contracts`)
 
-The optional contracts (`dbc`, `region`, `alloc`), the profiles and the library (`text`, `io`, `args`, `rand`, `time`, …) do not ship with uncle;
-they live in the [`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) repository. The repository
+The optional contracts (`dbc`, `region`, `alloc`) and the profiles do not ship with uncle; they live in the
+[`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) repository, together with the library
+(`text`, `io`, `args`, `rand`, `time`, …), which uncle also embeds (see **Library search**). The repository
 follows the layout of uncle's user tier, with `contracts/` and `lib/` directories, so installing is a single clone:
 
 ```bash
