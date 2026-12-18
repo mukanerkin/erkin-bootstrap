@@ -50,12 +50,25 @@ the language today [docs/spec.md](../../spec.md).
 - The "unannotated means `word`" rule and `@metal` stay as they are: a program without annotations compiles exactly
   as before, so low-level code is not forced into types.
 
+### 1.3 Selective `use` (user decision, 2026-12-18)
+
+- `use math` keeps working: every `pub` name of `math` is visible; dead-code elimination (§1.1) already puts only
+  what is used into the output.
+- New form: `use math { sqrt, sin }` — only the listed names are visible from that file. Its purpose is naming
+  hygiene (a reader sees where a name comes from; two libraries may export the same name), not output size.
+- A listed name that `math` does not export `pub` is a diagnostic naming the library and the name; an empty list
+  `{ }` is a diagnostic; using a name of `math` that was not listed is the usual unknown-name diagnostic, with a
+  hint that it exists in `math`. Several libraries in one line keep today's comma form: `use io, math { sqrt }`.
+- Paths (`use math/decimal`) are not part of this step.
+
 ## 2. Acceptance
 
 - `use math` + one `sqrt`: the binary is under 1 KB; a function reachable only through `&f` is kept; an unused
   function, static and string are absent (checked by bytes, not by trust).
 - A project with an empty `contracts` list (or none) uses `while`, `for`, `match`, `enum` and typed code; listing
   one of them is the new diagnostic.
+- `use math { sqrt }` makes `sqrt` visible and `sin` an unknown name (with the hint); a listed name `math` does
+  not export is the new diagnostic.
 - Every existing test, book port and the bench pass after the config migration; stdout of every book port is
   unchanged; existing binaries are identical except where dead code was removed.
 
