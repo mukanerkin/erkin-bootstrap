@@ -931,24 +931,27 @@ location (E0041), the contract file is written in the message.
     `mov rax, rsp` = `48 89 E0`; `lea rcx, [rip+disp32]` = `48 8D 0D disp32`; `mov [rcx], rax` = `48 89 01`;
     then the four instructions above (`E8 rel32` …). `argc()` reads `rsp` from the slot and takes `[rsp]`;
     `argv(i)` takes `[rsp + 8 + 8*i]`.
-- **ELF:** a 64-byte header + 3 program header slots (0xE8 bytes; 4 if there is a `static` with an initial value,
-  below), text entry address `0x4000E8` (without BSS the third slot is empty, so that the text address does not
-  depend on BSS). Text `R|X`, rodata `R`, on a page boundary. If there is a `static` or `argc`/`argv`, the third
-  segment is **BSS** (`R|W`, takes no room in the file, zeroed in memory); it starts at the 0x1000 boundary after
-  the end of rodata. **If rodata is empty, no zero-sized `PT_LOAD` is written** (the program header count drops
-  accordingly; the BSS address does not change).
-  **No segment is both writable and executable (W^X).** There are no section headers.
+- **ELF (compact):** a 64-byte header + one 56-byte program header per segment (`e_phnum` of them), then the
+  text (entry address = `0x400000 + 64 + 56 * e_phnum`, e.g. `0x400078` for a text-only program), then rodata,
+  then data, then nothing: **the file has no padding the loader does not need** and ends at the last byte of
+  the last segment with file content (data is 8-aligned in the file; rodata and text are not aligned). Segments
+  are `PT_LOAD` with `p_align = 0x1000`. Text `R|X` (it also covers the headers), rodata `R`, data `R|W`,
+  BSS `R|W` (takes no room in the file, zeroed in memory). **If rodata is empty, no zero-sized `PT_LOAD` is
+  written** and the program header count drops accordingly; without BSS there is no BSS header either.
+  **Addresses:** Linux requires only `p_offset ≡ p_vaddr (mod 0x1000)`, so each segment's `p_vaddr` is the first
+  page after the previous segment's last byte, plus its file offset within a page
+  (`p_vaddr = 0x400000 + page_up(previous end) + p_offset % 0x1000`). A page never holds two segments, so
+  **no page is both writable and executable (W^X)**. There are no section headers.
 - **BSS layout:** the `static`s without an initial value in definition order, one after another, each with its size
   rounded up to 8; if `argc`/`argv` are used, the 8-byte `rsp` slot at the very end. The size is written as
-  `p_memsz` without rounding to `0x1000`.
-- **Data segment (M5):** if there is a `static` with an initial value, **4 program header slots** (0x120 bytes) are
-  reserved in the ELF and the text entry address becomes **`0x400120`**. The data segment is `R|W` (not executable,
-  W^X), starts at the 0x1000 boundary after rodata and is loaded from the file (`p_filesz` = `p_memsz` = data size).
-  It holds the `static`s with initial values in definition order, each with its size rounded to 8; the initial
-  value bytes at the start, the rest zero. BSS then moves to the 0x1000 boundary after the data. Segment order:
-  text, rodata (absent if empty), data, BSS (absent if none). Without a `static` with an initial value, the layout
-  is **byte-identical** to the one above (3 slots, `0x4000E8`). In the meta-VM the initial values are written to
-  memory as well (contract code can use the same form).
+  `p_memsz` without rounding to `0x1000`. The BSS file offset is the 8-aligned end of the file content, so its
+  address is 8-aligned.
+- **Data segment (M5):** if there is a `static` with an initial value, a data segment (`R|W`, not executable, W^X)
+  is loaded from the file (`p_filesz` = `p_memsz` = data size) directly after rodata (8-aligned). It holds the
+  `static`s with initial values in definition order, each with its size rounded to 8; the initial value bytes at
+  the start, the rest zero. BSS then follows on the next page. Segment order: text, rodata (absent if empty),
+  data (absent if none), BSS (absent if none). In the meta-VM the initial values are written to memory as well
+  (contract code can use the same form).
 
 ## Running in the meta-VM (B0, `target = vm`)
 

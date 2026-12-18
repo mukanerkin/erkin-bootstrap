@@ -160,13 +160,14 @@ fn elf(bytes: &[u8]) -> (u64, Vec<(u32, u32, u64, u64, u64)>) {
 #[test]
 fn sha256_split_k_in_data_segment() {
     // The K table (64 × 4 = 256 bytes) is in an RW segment loaded from the file: PF_R|PF_W = 6,
-    // no PF_X (W^X). With a data segment the entry is 0x400120 (64 + 4 × 56 = 0x120).
+    // no PF_X (W^X). With the compact ELF the entry follows the program headers: 64 + 56 × phnum
+    // (it used to be a fixed 0x120, with a page-aligned data segment).
     let dir = copy_project("sha256_split");
     let o = command("compile", &dir);
     assert_eq!(o.status.code(), Some(0), "must compile: {}", out(&o));
     let binary = std::fs::read(dir.join("target/sha256_split")).unwrap();
     let (entry, ph) = elf(&binary);
-    assert_eq!(entry, 0x400120, "with a data segment the entry address must be 0x400120");
+    assert_eq!(entry, 0x400000 + 64 + 56 * ph.len() as u64, "the entry address must follow the program headers");
     let data: Vec<_> = ph.iter().filter(|p| p.0 == 1 && p.1 == 6 && p.3 > 0).collect();
     assert_eq!(data.len(), 1, "there must be a single RW segment that takes room in the file: {ph:x?}");
     assert_eq!(data[0].3, 256, "the data segment must be the 256 bytes of the K table: {ph:x?}");
@@ -175,7 +176,10 @@ fn sha256_split_k_in_data_segment() {
     }
     // K[0] = 0x428a2f98 little endian, the first four bytes of the segment.
     let ofs = binary.windows(4).position(|w| w == [0x98, 0x2f, 0x8a, 0x42]).expect("K[0] must be in the binary");
-    assert_eq!(ofs % 0x1000, 0, "K[0] must be at the start of the data segment (page boundary)");
+    // Compact layout: the segment starts at its file offset (8-aligned), its address is on a fresh page
+    // with the same offset within the page.
+    assert_eq!(ofs % 8, 0, "K[0] must be at the 8-aligned start of the data segment");
+    assert_eq!(ofs as u64 % 0x1000, (data[0].2 - 0x400000) % 0x1000, "the file offset must be congruent to the segment address mod 0x1000");
 }
 
 // ───────────────────────── Exit criterion 3: visibility diagnostics ─────────────────────────

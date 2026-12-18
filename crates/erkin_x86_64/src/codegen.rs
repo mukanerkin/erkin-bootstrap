@@ -357,7 +357,7 @@ pub fn compile(module: &Module) -> Vec<u8> {
         rodata.extend_from_slice(s);
         rodata.push(0);
     }
-    let lay = layout_data(a.code.len(), rodata.len(), data.len());
+    let lay = layout_data(a.code.len(), rodata.len(), data.len(), bss_len);
     for (at, id) in strs {
         let target = lay.rodata_vaddr + offsets[id] as u64;
         let next = lay.text_vaddr + at as u64 + 4;
@@ -457,7 +457,8 @@ mod tests {
     fn start_bytes() {
         let elf = compile_src("@metal\nfn main() {\n    return 0\n}\n");
         let entry = u64::from_le_bytes(elf[24..32].try_into().unwrap());
-        assert_eq!(entry, 0x400000 + 0xE8, "the entry address must be right after the headers");
+        // Compact ELF: one program header (text only) → 64 + 56 = 0x78.
+        assert_eq!(entry, 0x400000 + 0x78, "the entry address must be right after the headers");
         let at = (entry - 0x400000) as usize;
         assert_eq!(elf[at], 0xE8, "the first byte must be call rel32");
         assert_eq!(
@@ -692,7 +693,7 @@ mod tests {
     #[test]
     fn without_args_start_same_as_m1() {
         let elf = compile(&single_main(vec![Inst::PushInt(0), Inst::Return], 0, 0));
-        let at = 0xE8;
+        let at = 0x78; // text only: one program header
         assert_eq!(elf[at], 0xE8, "the first byte must be call rel32");
         assert_eq!(
             &elf[at + 5..at + 20],
@@ -704,7 +705,7 @@ mod tests {
     #[test]
     fn with_args_start_saves_rsp() {
         let elf = compile(&module_of(vec![Inst::PushInt(0), Inst::Return], 0, 0, vec![], true));
-        let at = 0xE8;
+        let at = 0xB0; // text + BSS (the rsp slot): two program headers
         assert_eq!(&elf[at..at + 3], &[0x48, 0x89, 0xE0], "the first instruction must be mov rax, rsp");
         assert_eq!(&elf[at + 3..at + 5], &[0x48, 0x8D], "the second instruction must be lea rcx, [rip+d]");
         assert_eq!(&elf[at + 10..at + 13], &[0x48, 0x89, 0x01], "the third instruction must be mov [rcx], rax");
@@ -731,15 +732,52 @@ mod tests {
     }
 
     #[test]
+    fn compact_hello_world_is_smaller_than_a_page() {
+        let src = "@metal\n\nfn main() {\n    let msg = \"hello\\n\"\n    syscall(1, 1, msg, len(\"hello\\n\"))\n    return 0\n}\n";
+        let elf = compile_src(src);
+        assert!(elf.len() < 4096, "the file must not be padded to a page: {} bytes", elf.len());
+        assert_eq!(run(&elf), (b"hello\n".to_vec(), 0), "hello world must still print and exit 0");
+    }
+
+    #[test]
+    fn compact_rodata_data_bss_program_runs() {
+        // rodata (a string), data (initialised static, t[0] = 1..8), BSS (uninitialised static s0):
+        // s0 = 40; exit = s0 + load8(t) (1) + load8(string "A" = 65) - 65 + 1 = 42.
+        let mut m = module_of(
+            vec![
+                Inst::AddrStatic(0), Inst::PushInt(40), Inst::Store(Width::W64),
+                Inst::AddrStatic(0), Inst::Load(Width::W64),
+                Inst::AddrStatic(1), Inst::Load(Width::W8), Inst::Bin(BinOp::Add),
+                Inst::PushStr(0), Inst::Load(Width::W8), Inst::Bin(BinOp::Add),
+                Inst::PushInt(65), Inst::Bin(BinOp::Sub), Inst::PushInt(1), Inst::Bin(BinOp::Add),
+                Inst::Return,
+            ],
+            0,
+            0,
+            vec![8],
+            false,
+        );
+        m.strings = vec![b"A".to_vec()];
+        m.statics.push(ilk_degerli(8, (1..=8).collect()));
+        let elf = compile(&m);
+        assert!(elf.len() < 4096, "the file must not be padded to a page: {} bytes", elf.len());
+        assert_eq!(u16_at(&elf, 56), 4, "text + rodata + data + BSS");
+        assert_eq!(run(&elf).1, 42, "rodata, data and BSS must all be mapped and readable/writable as needed");
+    }
+
+    #[test]
     fn uninitialised_static_layout_unchanged() {
-        // Small text, empty rodata → BSS at 0x401000; entry 0x4000E8; two segments; the file is 0x1000 long.
+        // Small text, empty rodata → two segments (text, BSS): headers 64 + 2*56 = 0xB0, entry 0x4000B0.
+        // The BSS goes on the page after the text, at its file offset within the page; the file is
+        // headers + text only (it used to be padded to 0x1000).
         let m = module_of(vec![Inst::AddrStatic(0), Inst::Load(Width::W8), Inst::Return], 0, 0, vec![8], false);
         let elf = compile(&m);
-        assert_eq!(u64_at(&elf, 24), 0x4000E8, "with an uninitialised static the entry must stay 0x4000E8");
+        assert_eq!(u64_at(&elf, 24), 0x4000B0, "text + BSS: the entry must follow two program headers");
         assert_eq!(u16_at(&elf, 56), 2, "text + BSS: e_phnum 2");
-        assert_eq!(u64_at(&elf, 64 + 56 + 16), 0x401000, "BSS must stay at 0x401000");
+        let bss_off = u64_at(&elf, 64 + 56 + 8);
+        assert_eq!(u64_at(&elf, 64 + 56 + 16), 0x401000 + bss_off, "BSS must be on the page after the text, congruent to its offset");
         assert_eq!(u64_at(&elf, 64 + 56 + 32), 0, "BSS must take no space in the file");
-        assert_eq!(elf.len(), 0x1000, "the file must be padded up to the rodata offset (0x1000) as today");
+        assert!(elf.len() < 0x1000 && elf.len() as u64 <= bss_off, "the file must not be padded to a page");
     }
 
     #[test]
@@ -751,7 +789,7 @@ mod tests {
         );
         m.statics = vec![ilk_degerli(8, (1..=8).collect())];
         let elf = compile(&m);
-        assert_eq!(u64_at(&elf, 24), 0x400120, "with a data segment the entry must be 0x400120 (64 + 4*56)");
+        assert_eq!(u64_at(&elf, 24), 0x4000B0, "text + data: two program headers (64 + 2*56 = 0xB0)");
         assert_eq!(run(&elf).1, 8, "load8(t + 7) must read the initial value 8");
     }
 

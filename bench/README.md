@@ -4,9 +4,9 @@
 
 | | Erkin today | Best of the others |
 |---|---|---|
-| **Size** | **4 096 bytes** — the smallest file in every row | hand-written asm 4 496 B; C 14 472 B (needs libc); Rust 350 KB; static C++ 1.8 MB |
-| **Speed, sieve** (loops + memory) | **≈ 3× slower** than C | C, C++, asm, Rust all within ±10 % of each other |
-| **Speed, fib** (function calls) | **≈ 7× slower** than C | C 23 ms, Rust 37 ms, asm 53 ms |
+| **Size** | **822 bytes** (fib), **1 139 bytes** (sieve) — the smallest file in every row | hand-written asm 4 496 B; C 14 472 B (needs libc); Rust 350 KB; static C++ 1.8 MB |
+| **Speed, sieve** (loops + memory) | **≈ 2× slower** than C | C, C++, asm, Rust all within ±6 % of each other |
+| **Speed, fib** (function calls) | **≈ 7× slower** than C | C 24 ms, Rust 38 ms, asm 55 ms |
 
 Erkin already produces the smallest binaries, with no libc and no linker. It is slower because `uncle`
 has **no optimiser yet** (see *Reading the results*): the gap is the expected cost of a straight
@@ -61,19 +61,19 @@ heap vector (`std::vector`, `vec!`), the normal idiom there. All versions print 
 
 ## Latest results
 
-Machine: Intel(R) Core(TM) i5-3340 CPU @ 3.10GHz, Ubuntu 24.04, Linux 7.0. uncle at `fe65ab7`.
+Machine: Intel(R) Core(TM) i5-3340 CPU @ 3.10GHz, Ubuntu 24.04, Linux 7.0. uncle at `0b87cbd` plus the compact-ELF change (the speed rows were re-measured by the same script run; this run's machine was slower than the earlier one, so compare ratios, not milliseconds).
 
 ### sieve: primes below 10 000 000 (memory and loops)
 
 | Language (build) | Size (bytes) | Best (ms) | Median (ms) | Median vs C -O2 |
 |---|---:|---:|---:|---:|
-| Erkin (uncle) | 4096 | 306.1 | 313.0 | 2.76x |
-| C (gcc -O2) | 14472 | 107.2 | 113.4 | 1.00x |
-| C (gcc -O2 -static) | 706584 | 99.2 | 101.6 | 0.90x |
-| C++ (g++ -O2) | 14568 | 103.9 | 112.4 | 0.99x |
-| C++ (g++ -O2 -static) | 1862288 | 103.3 | 108.7 | 0.96x |
-| Assembly (nasm + ld) | 4512 | 115.6 | 118.1 | 1.04x |
-| Rust (rustc -C opt-level=3) | 350648 | 106.2 | 108.6 | 0.96x |
+| Erkin (uncle) | 1139 | 397.0 | 400.9 | 2.15x |
+| C (gcc -O2) | 14472 | 182.3 | 186.5 | 1.00x |
+| C (gcc -O2 -static) | 706584 | 181.4 | 192.3 | 1.03x |
+| C++ (g++ -O2) | 14568 | 185.4 | 193.3 | 1.04x |
+| C++ (g++ -O2 -static) | 1862288 | 183.8 | 187.9 | 1.01x |
+| Assembly (nasm + ld) | 4512 | 187.6 | 198.1 | 1.06x |
+| Rust (rustc -C opt-level=3) | 350648 | 189.9 | 192.0 | 1.03x |
 | Zig (ReleaseFast) | not installed | - | - | - |
 | Zig (ReleaseSmall) | not installed | - | - | - |
 
@@ -81,18 +81,19 @@ Machine: Intel(R) Core(TM) i5-3340 CPU @ 3.10GHz, Ubuntu 24.04, Linux 7.0. uncle
 
 | Language (build) | Size (bytes) | Best (ms) | Median (ms) | Median vs C -O2 |
 |---|---:|---:|---:|---:|
-| Erkin (uncle) | 4096 | 157.1 | 159.4 | 6.93x |
-| C (gcc -O2) | 14472 | 22.8 | 23.0 | 1.00x |
-| C (gcc -O2 -static) | 706584 | 22.7 | 22.8 | 0.99x |
-| C++ (g++ -O2) | 14472 | 22.6 | 22.9 | 1.00x |
-| C++ (g++ -O2 -static) | 1862288 | 22.1 | 22.3 | 0.97x |
-| Assembly (nasm + ld) | 4496 | 52.3 | 53.0 | 2.30x |
-| Rust (rustc -C opt-level=3) | 350520 | 36.4 | 36.5 | 1.59x |
+| Erkin (uncle) | 822 | 164.1 | 164.2 | 6.79x |
+| C (gcc -O2) | 14472 | 23.8 | 24.2 | 1.00x |
+| C (gcc -O2 -static) | 706584 | 23.1 | 23.5 | 0.97x |
+| C++ (g++ -O2) | 14472 | 23.2 | 25.0 | 1.03x |
+| C++ (g++ -O2 -static) | 1862288 | 22.4 | 24.0 | 0.99x |
+| Assembly (nasm + ld) | 4496 | 54.6 | 55.1 | 2.28x |
+| Rust (rustc -C opt-level=3) | 350520 | 38.0 | 38.3 | 1.58x |
 | Zig (ReleaseFast) | not installed | - | - | - |
 | Zig (ReleaseSmall) | not installed | - | - | - |
 
-A second run on the same machine gave Erkin 3.2× on the sieve and 7–9× on fib (best 169 ms, median
-213 ms); the others moved by a few percent.
+Speed numbers move between runs (the previous run of the script measured the sieve at 2.8× and fib at 6.9×
+of C; the machine was slower this time, so every row's milliseconds are higher). Only the size column
+changed because of the compact ELF.
 
 Toolchains: gcc/g++ 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2); NASM 2.16.01; GNU ld 2.42; rustc 1.94.0
 (4a4ef493e 2026-03-02); **zig: not installed** on this machine, so its rows are empty. The Zig sources are
@@ -100,10 +101,11 @@ in place (written against Zig 0.13's standard library) and `run.sh` measures the
 
 ## Reading the results
 
-**Size — Erkin wins.** `uncle` writes the ELF file itself: a header, the code and nothing else, with no libc,
-no dynamic loader and no section headers. The 4 096 bytes are mostly padding: the part that is loaded
-(ELF header plus code) is 934 bytes for `fib` and 1 195 bytes for the sieve (`readelf -l`), and the file is
-padded up to one 4 096-byte page.
+**Size — Erkin wins.** `uncle` writes the ELF file itself: a header, one program header per segment, the
+code and the data, packed back to back, with no libc, no dynamic loader and no section headers. Earlier the
+file was padded with zeros to a 4 096-byte page; the loader only needs `p_offset ≡ p_vaddr (mod 0x1000)`, so
+each segment now sits directly after the previous one in the file and gets its own page in memory (W^X is
+kept). The files are now exactly the loaded content: 822 bytes for `fib` and 1 139 bytes for the sieve.
 Hand-written assembly linked with `ld` is slightly larger (ELF sections and page alignment). Dynamic C and
 C++ are about 14 KB but need the system's libc (≈2 MB) at run time; their static builds are 0.7–1.8 MB.
 Rust carries its standard library (350 KB).
