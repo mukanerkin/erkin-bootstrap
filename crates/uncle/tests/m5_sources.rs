@@ -162,13 +162,14 @@ fn pub_clash_e0060() {
         "[]",
         &[
             ("src/a.erkin", "pub fn shared() {\n    return 1\n}\n"),
-            ("src/b.erkin", "pub fn shared() {\n    return 2\n}\n"),
+            // Since step 4.5 two `pub` names clash only when one file `use`s the other (design §1.6).
+            ("src/b.erkin", "use a\n\npub fn shared() {\n    return 2\n}\n"),
             ("src/p.erkin", "fn main() {\n    return 0\n}\n"),
         ],
     );
     let err = expect_diag(&dir);
     // The order is deterministic: entry 0, then a, b by name; the second definition is reported, the first is in the message.
-    at_position(&err, "E0060", &dir, "b.erkin:1:5");
+    at_position(&err, "E0060", &dir, "b.erkin:3:5");
     assert!(err.contains("src/a.erkin:1:5"), "the other position was expected: {err}");
 }
 

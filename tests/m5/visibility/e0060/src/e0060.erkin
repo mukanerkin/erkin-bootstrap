@@ -1,7 +1,8 @@
 @metal
 use a, b
 
-// `same` is `pub` in two files: E0060, two positions: b.erkin 2:5 and a.erkin 1:5.
+// `same` is `pub` in two files and `b` uses `a`: E0060, two positions: b.erkin 4:5 and a.erkin 1:5.
+// (Two `pub` names in files that do not `use` each other are allowed since step 4.5: the user writes `a.same` / `b.same`.)
 fn main() {
-    return same()
+    return a.same()
 }

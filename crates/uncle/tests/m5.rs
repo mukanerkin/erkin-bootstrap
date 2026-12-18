@@ -214,7 +214,7 @@ fn visibility_e0059_private_name() {
 
 #[test]
 fn visibility_e0060_two_pub_two_positions() {
-    let e = visibility_case("e0060", "E0060", "b.erkin:2:5");
+    let e = visibility_case("e0060", "E0060", "b.erkin:4:5");
     assert!(e.contains("src/a.erkin:1:5"), "the position of the other definition must be in the message: {e}");
 }
 

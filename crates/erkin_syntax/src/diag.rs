@@ -260,6 +260,28 @@ pub fn name_not_listed(name: &str, module: &str, span: Span) -> Diagnostic {
     )
 }
 
+/// Step 4.5 (§1.6): `lib.name` where the used file `lib` has no `pub` item `name`.
+pub fn qualified_unknown(name: &str, module: &str, span: Span) -> Diagnostic {
+    at("E0085", format!("unknown name `{module}.{name}`: the file `{module}` has no `pub` function, static, constant or type `{name}`"), span)
+}
+
+/// Step 4.5 (§1.6): a bare name that two (or more) used libraries export; `modules` are the libraries in file order.
+pub fn ambiguous_use(name: &str, modules: &[&str], span: Span) -> Diagnostic {
+    let named: Vec<String> = modules.iter().map(|m| format!("`{m}`")).collect();
+    let forms: Vec<String> = modules.iter().map(|m| format!("`{m}.{name}`")).collect();
+    at(
+        "E0086",
+        format!("`{name}` is exported by {}; write {} to say which one", named.join(" and "), forms.join(" or ")),
+        span,
+    )
+}
+
+/// Step 4.5 (§1.6): a local, parameter, static, function or constant named like a library the file `use`s, which would make
+/// `name.x` ambiguous between the library and a struct value.
+pub fn library_name_taken(name: &str, what: &str, span: Span) -> Diagnostic {
+    at("E0087", format!("`{name}` is the name of a library this file `use`s, so it cannot also name {what}; `{name}.x` always means the library's `x` (rename the {what})"), span)
+}
+
 /// Something other than a file name in a `use` line (empty list, trailing comma, keyword).
 pub fn use_syntax(found: &str, span: Span) -> Diagnostic {
     at("E0055", format!("expected a file name in the `use` line, found {found} (form: `use a, b/c`)"), span)
@@ -838,6 +860,9 @@ mod tests {
             (core_contract_listed("while", None).code, "E0082"),
             (use_name_not_exported("x", "m", s).code, "E0083"),
             (use_empty_list("m", s).code, "E0084"),
+            (qualified_unknown("x", "m", s).code, "E0085"),
+            (ambiguous_use("x", &["a", "b"], s).code, "E0086"),
+            (library_name_taken("m", "a local", s).code, "E0087"),
             (name_not_listed("x", "m", s).code, "E0058"),
             (raw_byte_range(300, s).code, "E0037"),
             (bad_clobber("rsp", s).code, "E0038"),

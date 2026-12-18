@@ -163,6 +163,8 @@ enum Seen {
     NotListed(usize),
     /// A private name of another file (module).
     Private(usize),
+    /// Step 4.5: the same bare name is exported by several `use`d files (§1.6); the files, in file order.
+    Ambiguous(Vec<usize>),
     /// Not in any file (or built in); stays as it is, `lower` decides.
     Unknown,
 }
@@ -179,9 +181,54 @@ struct Merger<'a> {
     /// built by the expanded code carry the position of the word; the names at that position see the `pub` names of these files
     /// without a `use`. Code written by the user carries its own position and does not see them.
     generated: Vec<(Span, HashSet<usize>)>,
+    /// Step 4.5 (§1.6): `pub` names defined in more than one file. Such a name keeps no bare form in the merged program
+    /// (it is `$<module>$<name>` like a private one), so two libraries may export the same name.
+    shared_pub: HashSet<String>,
+    /// `pub` contract declarations (`pub struct P`) of each file, by name: what `lib.Type` may name.
+    decl_names: Vec<HashSet<String>>,
 }
 
 impl Merger<'_> {
+    /// The name in the merged program of the definition `name` of `file`.
+    fn def_name(&self, file: usize, name: &str, public: bool) -> String {
+        if public && !self.shared_pub.contains(name) {
+            name.to_string()
+        } else {
+            self.private_name(file, name)
+        }
+    }
+
+    /// The `use`d file whose module name is `qual` (the part before the dot of `qual.name`).
+    fn lib_file(&self, file: usize, qual: &str) -> Option<usize> {
+        self.uses[file].iter().copied().find(|&j| self.files[j].module == qual)
+    }
+
+    /// `qual.name` in a value position: the name in the merged program, under the `use` list rules of `file`.
+    fn qualified(&self, file: usize, qual: &str, name: &str, span: Span) -> Result<String, Diagnostic> {
+        let Some(j) = self.lib_file(file, qual) else {
+            return Err(diag::not_in_core_yet(".", span));
+        };
+        let module = &self.files[j].module;
+        match self.defs.get(name).and_then(|ds| ds.iter().find(|d| d.file == j)) {
+            Some(d) if d.public && self.sees(file, j, name) => Ok(self.def_name(j, name, true)),
+            Some(d) if d.public => Err(diag::name_not_listed(name, module, span)),
+            Some(_) => Err(diag::name_private(name, module, span)),
+            None => Err(diag::qualified_unknown(name, module, span)),
+        }
+    }
+
+    /// `qual.Type` in a type position.
+    fn qualified_type(&self, file: usize, qual: &str, name: &str, span: Span) -> Result<String, Diagnostic> {
+        let Some(j) = self.lib_file(file, qual) else {
+            return Err(diag::not_in_core_yet(".", span));
+        };
+        if self.decl_names[j].contains(name) {
+            Ok(name.to_string())
+        } else {
+            Err(diag::qualified_unknown(name, &self.files[j].module, span))
+        }
+    }
+
     /// Name of a file-private name in the merged program; the `main` of the entry file does not change.
     fn private_name(&self, file: usize, name: &str) -> String {
         if file == 0 && name == "main" {
@@ -202,15 +249,18 @@ impl Merger<'_> {
         }
         let Some(defs) = self.defs.get(name) else { return Seen::Unknown };
         if let Some(d) = defs.iter().find(|d| d.file == file) {
-            return Seen::Visible(if d.public { name.to_string() } else { self.private_name(file, name) });
+            return Seen::Visible(self.def_name(file, name, d.public));
         }
-        if let Some(d) = defs.iter().find(|d| d.public) {
-            return if self.sees(file, d.file, name) {
-                Seen::Visible(name.to_string())
-            } else if self.uses[file].contains(&d.file) {
-                Seen::NotListed(d.file)
-            } else {
-                Seen::NotUsed(d.file)
+        let pubs: Vec<&Def> = defs.iter().filter(|d| d.public).collect();
+        if !pubs.is_empty() {
+            let seen: Vec<&&Def> = pubs.iter().filter(|d| self.sees(file, d.file, name)).collect();
+            return match seen.len() {
+                0 => match pubs.iter().find(|d| self.uses[file].contains(&d.file)) {
+                    Some(d) => Seen::NotListed(d.file),
+                    None => Seen::NotUsed(pubs[0].file),
+                },
+                1 => Seen::Visible(self.def_name(seen[0].file, name, true)),
+                _ => Seen::Ambiguous(seen.iter().map(|d| d.file).collect()),
             };
         }
         Seen::Private(defs[0].file)
@@ -220,10 +270,14 @@ impl Merger<'_> {
     fn global(&self, file: usize, name: &str, span: Span) -> Result<String, Diagnostic> {
         match self.lookup(file, name) {
             Seen::Visible(n) => Ok(n),
-            Seen::NotUsed(m) | Seen::NotListed(m) if self.generated.iter().any(|(s, libs)| *s == span && libs.contains(&m)) => Ok(name.to_string()),
+            Seen::NotUsed(m) | Seen::NotListed(m) if self.generated.iter().any(|(s, libs)| *s == span && libs.contains(&m)) => Ok(self.def_name(m, name, true)),
             Seen::NotUsed(m) => Err(diag::name_not_used(name, &self.files[m].module, span)),
             Seen::NotListed(m) => Err(diag::name_not_listed(name, &self.files[m].module, span)),
             Seen::Private(m) => Err(diag::name_private(name, &self.files[m].module, span)),
+            Seen::Ambiguous(ms) => {
+                let modules: Vec<&str> = ms.iter().map(|&m| self.files[m].module.as_str()).collect();
+                Err(diag::ambiguous_use(name, &modules, span))
+            }
             Seen::Unknown => Ok(name.to_string()),
         }
     }
@@ -234,7 +288,7 @@ impl Merger<'_> {
     fn local(&self, file: usize, name: &str) -> String {
         match self.lookup(file, name) {
             Seen::Visible(n) => n,
-            Seen::NotUsed(_) | Seen::NotListed(_) => self.private_name(file, name),
+            Seen::NotUsed(_) | Seen::NotListed(_) | Seen::Ambiguous(_) => self.private_name(file, name),
             Seen::Private(_) | Seen::Unknown => name.to_string(),
         }
     }
@@ -256,6 +310,25 @@ fn collect_locals(stmts: &[Stmt], out: &mut HashSet<String>) {
             _ => {}
         }
     }
+}
+
+/// The first `let` of the body (nested blocks included) whose name satisfies `is_lib`, with its position.
+fn first_local_named_like_lib(stmts: &[Stmt], is_lib: &dyn Fn(&str) -> bool) -> Option<(String, Span)> {
+    for s in stmts {
+        match s {
+            Stmt::Let { name, span, .. } | Stmt::LetBuf { name, span, .. } if is_lib(name) => return Some((name.clone(), *span)),
+            Stmt::If { then, els, .. } => {
+                if let Some(r) = first_local_named_like_lib(then, is_lib) {
+                    return Some(r);
+                }
+                if let Some(r) = els.as_deref().and_then(|e| first_local_named_like_lib(e, is_lib)) {
+                    return Some(r);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Translates the names in the bodies of a file into names of the merged program.
@@ -292,9 +365,15 @@ impl Renamer<'_, '_> {
                 self.expr(value)?;
                 self.name(name, *span)
             }
-            Stmt::Set { place, value, .. } => {
+            Stmt::Set { place, value, span } => {
                 self.expr(place)?;
-                self.expr(value)
+                self.expr(value)?;
+                // `lib.total = v`: the place became a plain name, so it is an assignment to that name.
+                if let Expr::Name(name, _) = place {
+                    let (name, value) = (std::mem::take(name), std::mem::replace(value, Expr::Int(0, *span)));
+                    *s = Stmt::Assign { name, value, span: *span };
+                }
+                Ok(())
             }
             Stmt::Return { value, .. } => self.expr(value),
             Stmt::Expr(e) => self.expr(e),
@@ -322,7 +401,11 @@ impl Renamer<'_, '_> {
             // The callee is always a global name (locals cannot be called).
             Expr::Call { name, args, span } => {
                 self.exprs(args)?;
-                *name = self.m.global(self.file, name, *span)?;
+                *name = match name.split_once('.') {
+                    // `lib.name(..)` (the parser only builds it for a `use`d library).
+                    Some((qual, member)) => self.m.qualified(self.file, qual, member, *span)?,
+                    None => self.m.global(self.file, name, *span)?,
+                };
                 Ok(())
             }
             Expr::Unary { expr, .. } => self.expr(expr),
@@ -330,10 +413,27 @@ impl Renamer<'_, '_> {
                 self.expr(lhs)?;
                 self.expr(rhs)
             }
-            Expr::AddrOfPlace { place, .. } => self.expr(place),
+            Expr::AddrOfPlace { place, span } => {
+                self.expr(place)?;
+                // `&lib.name`: the place became a plain name.
+                if let Expr::Name(name, _) = &**place {
+                    *e = Expr::AddrOf(name.clone(), *span);
+                }
+                Ok(())
+            }
             Expr::QualCall { args, .. } => self.exprs(args),
-            // A field name is a field of a struct, not a global name.
-            Expr::Field { base, .. } => self.expr(base),
+            // `lib.name` with `lib` a `use`d library is the name itself (a library name is never also a local or a
+            // global, so it cannot be a struct value); any other field name is a field of a struct, not a global name.
+            Expr::Field { base, name, span } => {
+                if let Expr::Name(qual, _) = &**base {
+                    if self.m.lib_file(self.file, qual).is_some() {
+                        let resolved = self.m.qualified(self.file, qual, name, *span)?;
+                        *e = Expr::Name(resolved, *span);
+                        return Ok(());
+                    }
+                }
+                self.expr(base)
+            }
             Expr::Index { base, index, .. } => {
                 self.expr(base)?;
                 self.expr(index)
@@ -359,7 +459,14 @@ impl Renamer<'_, '_> {
     /// In a type expression only the `[T; N]` size is a name; type names belong to the contract's namespace.
     fn ty(&self, t: &mut TypeExpr) -> Result<(), Diagnostic> {
         match t {
-            TypeExpr::Name(..) | TypeExpr::Array(..) => Ok(()),
+            // `lib.Type` (the parser only builds it for a `use`d library); other type names belong to the contract's namespace.
+            TypeExpr::Name(n, at) => {
+                if let Some((qual, member)) = n.split_once('.') {
+                    *n = self.m.qualified_type(self.file, qual, member, *at)?;
+                }
+                Ok(())
+            }
+            TypeExpr::Array(..) => Ok(()),
             TypeExpr::Ptr(e, _) => self.ty(e),
             TypeExpr::Fn(ps, r, _) => {
                 ps.iter_mut().try_for_each(|p| self.ty(p))?;
@@ -571,7 +678,7 @@ pub fn load_project_sources(
     // Name table. Two definitions in the same file give E0008 in `lower`'s order (statics first);
     // the same `pub` name in two files gives E0060.
     let mut defs: HashMap<String, Vec<Def>> = HashMap::new();
-    let mut public: HashMap<String, Def> = HashMap::new();
+    let mut public: HashMap<String, Vec<Def>> = HashMap::new();
     for &i in &included {
         let prog = progs[i].as_ref().expect("included file was parsed");
         let fail = |d| (files[i].path.clone(), d);
@@ -589,12 +696,15 @@ pub fn load_project_sources(
             let def = Def { file: i, public: is_pub, span };
             list.push(def);
             if is_pub {
-                if let Some(other) = public.get(name) {
+                // Step 4.5 (§1.6): two libraries may export the same name (a user then writes `a.f` / `b.f`). It stays
+                // E0060 when one of the two files `use`s the other: that file would see two definitions of its own scope.
+                let others = public.entry(name.clone()).or_default();
+                if let Some(other) = others.iter().find(|o| uses[i].contains(&o.file) || uses[o.file].contains(&i)) {
                     let op = &files[other.file].path;
                     let shown = op.strip_prefix(root).unwrap_or(op).display().to_string();
                     return Err(fail(diag::pub_duplicate(name, span, &shown, other.span)));
                 }
-                public.insert(name.clone(), def);
+                others.push(def);
             }
         }
     }
@@ -612,11 +722,30 @@ pub fn load_project_sources(
     }
     // A listed name must be a `pub` name of the library (E0083).
     for (i, j, name, span) in &list_spans {
-        if public.get(name).map_or(true, |p| p.file != *j) {
+        if public.get(name).map_or(true, |ps| ps.iter().all(|p| p.file != *j)) {
             return Err((files[*i].path.clone(), diag::use_name_not_exported(name, &files[*j].module, *span)));
         }
     }
-    let merger = Merger { files: &files, defs, uses, listed, generated };
+    let shared_pub: HashSet<String> = public.iter().filter(|(_, ps)| ps.len() > 1).map(|(n, _)| n.clone()).collect();
+    // The `pub` declarations (`pub struct P`) of each file: the names `lib.Type` may use. A declaration's name is the
+    // first name of its form (what the contract's `parse` reads first).
+    let decl_names: Vec<HashSet<String>> = progs
+        .iter()
+        .map(|p| {
+            let decls = p.iter().flat_map(|p| p.decls.iter()).filter(|d| d.public);
+            decls
+                .filter_map(|d| match &d.form {
+                    Form::Name(n, _) => Some(n.clone()),
+                    Form::List(v, _) => match v.first() {
+                        Some(Form::Name(n, _)) => Some(n.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    let merger = Merger { files: &files, defs, uses, listed, generated, shared_pub, decl_names };
 
     // Ambiguity: a private name of the file equals a `pub` name of a file it `use`s.
     for &i in &included {
@@ -631,8 +760,24 @@ pub fn load_project_sources(
             if is_pub {
                 continue;
             }
-            if let Some(p) = public.get(name).filter(|p| merger.sees(i, p.file, name)) {
+            if let Some(p) = public.get(name).and_then(|ps| ps.iter().find(|p| merger.sees(i, p.file, name))) {
                 return Err((files[i].path.clone(), diag::ambiguous_name(name, &files[p.file].module, span)));
+            }
+        }
+    }
+
+    // Step 4.5 (§1.6): a top-level name equal to a library the file `use`s would make `name.x` ambiguous.
+    for &i in &included {
+        let prog = progs[i].as_ref().expect("included file was parsed");
+        let tops = prog
+            .statics
+            .iter()
+            .map(|s| (&s.name, "a static", s.span))
+            .chain(prog.functions.iter().map(|f| (&f.name, "a function", f.span)))
+            .chain(prog.consts.iter().map(|c| (&c.name, "a constant", c.name_span)));
+        for (name, what, span) in tops {
+            if merger.lib_file(i, name).is_some() {
+                return Err((files[i].path.clone(), diag::library_name_taken(name, what, span)));
             }
         }
     }
@@ -660,17 +805,13 @@ pub fn load_project_sources(
         };
         infos.push(FileInfo { module: src.module.clone(), path: shown, layer: file_layer(&prog).map_err(fail)? });
         for c in &mut prog.consts {
-            if !c.public {
-                c.name = merger.private_name(i, &c.name);
-            }
+            c.name = merger.def_name(i, &c.name, c.public);
             if let ConstValue::Name(n, at) = &mut c.value {
                 *n = merger.global(i, n, *at).map_err(fail)?;
             }
         }
         for s in &mut prog.statics {
-            if !s.public {
-                s.name = merger.private_name(i, &s.name);
-            }
+            s.name = merger.def_name(i, &s.name, s.public);
             let r = Renamer { m: &merger, file: i, locals: HashSet::new() };
             r.size(&mut s.size_const).map_err(fail)?;
             r.opt_ty(&mut s.ty).map_err(fail)?;
@@ -683,6 +824,15 @@ pub fn load_project_sources(
         for f in &mut prog.functions {
             let mut locals: HashSet<String> = f.params.iter().cloned().collect();
             collect_locals(&f.body, &mut locals);
+            // A parameter or local named like a library the file `use`s (§1.6).
+            for (p, at) in f.params.iter().zip(&f.param_spans) {
+                if merger.lib_file(i, p).is_some() {
+                    return Err(fail(diag::library_name_taken(p, "a parameter", *at)));
+                }
+            }
+            if let Some((n, at)) = first_local_named_like_lib(&f.body, &|n| merger.lib_file(i, n).is_some()) {
+                return Err(fail(diag::library_name_taken(&n, "a local variable", at)));
+            }
             let r = Renamer { m: &merger, file: i, locals };
             for p in &mut f.params {
                 *p = merger.local(i, p);
@@ -692,9 +842,7 @@ pub fn load_project_sources(
             }
             r.opt_ty(&mut f.ret).map_err(fail)?;
             r.stmts(&mut f.body).map_err(fail)?;
-            if !f.public {
-                f.name = merger.private_name(i, &f.name);
-            }
+            f.name = merger.def_name(i, &f.name, f.public);
         }
         for d in &mut prog.decls {
             let r = Renamer { m: &merger, file: i, locals: HashSet::new() };

@@ -242,6 +242,27 @@ is the name in the list); an empty list `use math { }` is **E0084**; a `pub` nam
 the unknown-name diagnostic **E0058** with the hint "`math` exports it, but the `use math { … }` line does not list
 it". The list is on one line; paths (`use a/b { x }`) take the same form.
 
+**Qualified names (Step 4.5).** The library's name may prefix any of its `pub` names: `math.sqrt(x)`, `math.PI`,
+`math.counter`, `&math.sqrt`, `math.counter = 5`, and in type positions `let p: geom.Point`, `*geom.Point`,
+`e as geom.T`. A reader sees where a name comes from, and two libraries may export the same name.
+
+- `use math` makes both `sqrt(x)` and `math.sqrt(x)` valid. `use math { sqrt }` makes `sqrt` and `math.sqrt` valid and
+  nothing else of `math`: `math.sin` is the same E0058 as bare `sin` (with the hint that `math` exports it).
+- `lib.name` where `lib` exports no such `pub` name is **E0085**; a private name of `lib` is E0059 as before. `lib` must
+  be a single-segment module name from this file's own `use` line (a library brought in only by another library is
+  not qualifiable, and neither is a `use a/b` path: there `x.f(..)` is the ordinary E0006 and `x.n` an unknown name).
+- **Ambiguity:** two files that do not `use` each other may both export `pub fn f`. A file that `use`s both and writes
+  the bare `f` gets **E0086**, naming both libraries and suggesting `a.f` / `b.f`; the qualified forms work. (Two
+  `pub` names in files that `use` each other stay E0060.) A name exported by two files has no bare form in the merged
+  program, like a private name.
+- **Collision with field access:** a local, parameter, static, function or constant with the same name as a library
+  the file `use`s is **E0087**, so `x.y` is never ambiguous between a library and a struct value; struct field access
+  `p.x` is unchanged.
+- Qualified names are resolved while the files are merged, before any contract sees the program, so a program written
+  with `math.sqrt` compiles to exactly the same bytes as the one written with `sqrt`. `lib.Type` names a `pub`
+  contract declaration (`pub struct`) of `lib`; the contract applies its own visibility rules to the bare name.
+  `const` values (`const K = lib.N`) and array sizes (`[T; lib.N]`) are not qualified yet.
+
 **Library search (B1, "like in CI4").** A `use` path is searched in order; the first match wins:
 
 1. `<project>/src/<path>.erkin`
@@ -272,7 +293,7 @@ E0005.
 |---|---|---|
 | a `pub` name of a file that was not `use`d | E0058, hint *"add `use b`"* | the use |
 | another file's private name | E0059, *"`hidden` is private to file `b`"* | the use |
-| the same `pub` name in two files | E0060, two locations (the second in the message as `src/a.erkin:1:5`) | the second definition |
+| the same `pub` name in two files, one of which `use`s the other | E0060, two locations (the second in the message as `src/a.erkin:1:5`); two files that do not `use` each other may export the same name (see *Qualified names*) | the second definition |
 | a file's own private name equal to a `pub` name of a `use`d file | E0061 (ambiguous) | the private definition |
 | `main` outside the entry file, or `pub main` | E0062 | the definition |
 
@@ -1202,7 +1223,7 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0057 | a file `use`s itself |
 | E0058 | a `pub` name of a file that was not `use`d; hint "add `use <file>`"; or, with `use lib { … }`, a `pub` name that the list does not name |
 | E0059 | another file's private name: "`<name>` is private to file `<file>`" |
-| E0060 | the same `pub` name in two files; two locations |
+| E0060 | the same `pub` name in two files that `use` each other; two locations (unrelated files may share a `pub` name since step 4.5) |
 | E0061 | ambiguous name: a file's own private name equals a `pub` name of a `use`d file |
 | E0062 | `main` outside the entry file, or `pub main` |
 | E0063 | an unrecognised file or directory under `src/` (except `contracts/` and `config.erkin`); no location, the path is in the message |
@@ -1227,6 +1248,9 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0082 | a core feature (`types while for match enum`) named in a `contracts` list or a profile; remove the entry (Step 4.5) |
 | E0083 | a name listed in `use lib { … }` that `lib` does not export (`pub`) (Step 4.5) |
 | E0084 | an empty list in `use lib { }` (Step 4.5) |
+| E0085 | `lib.name` where the used file `lib` has no `pub` function, static, constant or type `name` (Step 4.5) |
+| E0086 | a bare name exported by two or more used libraries; the message names them and suggests `a.name` / `b.name` (Step 4.5) |
+| E0087 | a local, parameter, static, function or constant named like a library the file `use`s (Step 4.5) |
 
 A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 

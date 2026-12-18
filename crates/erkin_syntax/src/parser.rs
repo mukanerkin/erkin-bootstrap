@@ -200,6 +200,9 @@ struct Parser<'h> {
     expansions: Vec<(Span, String)>,
     /// The names declared so far in the function being opened.
     declared: Vec<String>,
+    /// Step 4.5: the library names of the file's `use` line (single-segment paths): `lib.name(..)` and `lib.Type` are
+    /// qualified names (design §1.6) only when `lib` is one of them; any other `a.f(..)` stays outside the core.
+    libs: Vec<String>,
     /// Source lines: the lexer drops comments; needed to see the empty part in `use a//b`.
     lines: Vec<Vec<char>>,
 }
@@ -320,7 +323,7 @@ impl<'h> Parser<'h> {
             t.span.file = file;
         }
         let lines = src.lines().map(|l| l.chars().collect()).collect();
-        Ok(Parser { toks, pos: 0, mode, host, expansions: Vec::new(), declared: Vec::new(), lines })
+        Ok(Parser { toks, pos: 0, mode, host, expansions: Vec::new(), declared: Vec::new(), libs: Vec::new(), lines })
     }
 
     fn peek(&self) -> &Tok {
@@ -442,6 +445,7 @@ impl<'h> Parser<'h> {
                     self.bump();
                     use_at = Some(span);
                     (uses, use_lists) = self.use_list()?;
+                    self.libs = uses.iter().filter(|(p, _)| !p.contains('/')).map(|(p, _)| p.clone()).collect();
                 }
                 Tok::Ident(w) if w == "pub" => {
                     self.bump();
@@ -896,7 +900,19 @@ impl<'h> Parser<'h> {
                 };
                 Ok(TypeExpr::Fn(params, ret, span))
             }
-            Tok::Ident(_) => Ok(TypeExpr::Name(self.name("a type")?.0, span)),
+            Tok::Ident(_) => {
+                let (name, _) = self.name("a type")?;
+                // `lib.Type`: the dotted name is resolved by `sources`, like a qualified call.
+                if *self.peek() == Tok::Op(".")
+                    && self.libs.contains(&name)
+                    && matches!(self.peek_at(1), Tok::Ident(m) if !KEYWORDS.contains(&m.as_str()))
+                {
+                    self.bump();
+                    let (member, _) = self.name("a type")?;
+                    return Ok(TypeExpr::Name(format!("{name}.{member}"), span));
+                }
+                Ok(TypeExpr::Name(name, span))
+            }
             _ => Err(self.unexpected("a type")),
         }
     }
@@ -1337,6 +1353,19 @@ impl<'h> Parser<'h> {
                 let (name, _) = self.name("an expression")?;
                 if *self.peek() == Tok::Op(".") && (name == "meta" || name == "base") {
                     return self.qualified(name, span);
+                }
+                // `lib.name(..)` with `lib` in the file's `use` line: a qualified call, carried as the dotted name
+                // `lib.name` until `sources` resolves it to the bare name (a dotted name never reaches a contract).
+                if *self.peek() == Tok::Op(".")
+                    && self.libs.contains(&name)
+                    && matches!(self.peek_at(1), Tok::Ident(m) if !KEYWORDS.contains(&m.as_str()))
+                    && *self.peek_at(2) == Tok::LParen
+                {
+                    self.bump(); // `.`
+                    let (member, _) = self.name("a name")?;
+                    self.bump(); // `(`
+                    let args = self.args()?;
+                    return Ok(Expr::Call { name: format!("{name}.{member}"), args, span });
                 }
                 if *self.peek() != Tok::LParen {
                     return Ok(Expr::Name(name, span));

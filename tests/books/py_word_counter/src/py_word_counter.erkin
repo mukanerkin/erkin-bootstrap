@@ -40,13 +40,13 @@ fn main() -> u64 {
         let counts: *Map = map_new()
         let w: *Buf = buf_new()
         let total: u64 = 0
-        let text: *u8 = "\nne ekersen onu biçersin\nne kadar ekersen o kadar biçersin\naz ekersen az biçersin\n"
-        let n: u64 = str_len(text)
+        let sample: *u8 = "\nne ekersen onu biçersin\nne kadar ekersen o kadar biçersin\naz ekersen az biçersin\n"
+        let n: u64 = str_len(sample)
         for i in 0..n {
-            if is_space(text[i]) {
+            if is_space(sample[i]) {
                 total = total + count_word(counts, w)
             } else {
-                buf_push(w, lower(text[i]))
+                buf_push(w, lower(sample[i]))
             }
         }
         total = total + count_word(counts, w)

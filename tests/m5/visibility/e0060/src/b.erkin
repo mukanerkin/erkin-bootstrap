@@ -1,4 +1,6 @@
-// file b
+// file b: it `use`s `a`, so the two `pub` definitions of `same` meet in b's own scope
+use a
+
 pub fn same() {
     return 2
 }

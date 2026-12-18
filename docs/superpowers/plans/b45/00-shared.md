@@ -18,7 +18,7 @@
 | 2 | Everyday contracts embedded and always on; config/profile migration; new diagnostic; selective `use math { … }` | done (`b76c087`) |
 | 3 | The standard library ships inside `uncle` (design §1.4) | done (`0183311`) |
 | 4 | Type inference for locals and results in `@sys`; untyped `@metal` code is `word` (design §1.5) | done (`abc3386`) |
-| 5 | Qualified calls `math.sqrt(x)` (design §1.6) | pending |
+| 5 | Qualified calls `math.sqrt(x)` (design §1.6) | done (``) |
 | 6 | Profiles as bundles, part 1: more keys, official profiles embedded (design §1.7) | pending (keys decided 2026-12-19) |
 
 Stage 4 Task 5 (book ports) follows Task 2, so the ports are written without `contracts` lines.
