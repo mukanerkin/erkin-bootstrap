@@ -17,6 +17,6 @@
 | 1 | Dead-code elimination (reachability from the entry, both targets) | done (`6f207f2`) |
 | 2 | Everyday contracts embedded and always on; config/profile migration; new diagnostic; selective `use math { … }` | done (`b76c087`) |
 | 3 | The standard library ships inside `uncle` (design §1.4) | pending |
-| 4 | Type inference for locals and results in `@sys`; untyped `@metal` code is `word` (design §1.5) | pending (runs before 3) |
+| 4 | Type inference for locals and results in `@sys`; untyped `@metal` code is `word` (design §1.5) | done (commit id filled at merge) |
 
 Stage 4 Task 5 (book ports) follows Task 2, so the ports are written without `contracts` lines.

@@ -135,7 +135,7 @@ fn private_name_e0059() {
         "e59",
         "metal",
         "[]",
-        &[("src/a.erkin", "fn hidden() {\n    return 1\n}\n"), ("src/p.erkin", "use a\n\nfn main() {\n    return hidden()\n}\n")],
+        &[("src/a.erkin", "fn hidden() {\n    let r = hidden()\n    return r\n}\n"), ("src/p.erkin", "use a\n\nfn main() {\n    return hidden()\n}\n")],
     );
     let err = expect_diag(&dir);
     at_position(&err, "E0059", &dir, "p.erkin:4:12");
@@ -305,13 +305,14 @@ fn internal_prefix_not_visible() {
         "sys",
         "[]",
         &[
-            ("src/a.erkin", "pub fn f() -> u64 {\n    return hidden()\n}\n\nfn hidden() {\n    return 1\n}\n"),
+            ("src/a.erkin", "pub fn f() -> u64 {\n    return hidden()\n}\n\nfn hidden() {\n    let r = hidden()\n    return r\n}\n"),
             ("src/p.erkin", "use a\n\nfn main() -> u64 {\n    return f()\n}\n"),
         ],
     );
     let err = expect_diag(&dir);
     assert!(err.contains("`hidden`") && !err.contains('$'), "the internal prefix must not show: {err}");
-    assert!(err.contains(&format!("  --> {}/src/a.erkin:5:1", dir.display())), "{err}");
+    // (an inferred result that cannot be known: the call to itself before the first `return`, 6:13)
+    assert!(err.contains(&format!("  --> {}/src/a.erkin:6:13", dir.display())), "{err}");
 }
 
 #[test]

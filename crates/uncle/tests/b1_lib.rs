@@ -112,7 +112,7 @@ fn text_str_len_eq_cmp() {
         // Each check prints one letter: `1` if true, `0` if false. Ends with ` ` + a number.
     let s = run_ok(
         "str",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn b(c: u64) -> u64 {
@@ -154,7 +154,7 @@ fn main() -> u64 {
 fn text_mem_copy_set_eq() {
     let s = run_ok(
         "mem",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn main() -> u64 {
@@ -190,7 +190,7 @@ fn main() -> u64 {
 fn text_u64_to_dec_limits() {
     let s = run_ok(
         "u64dec",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn show(v: u64) -> u64 {
@@ -225,7 +225,7 @@ fn main() -> u64 {
 fn text_i64_to_dec_limits() {
     let s = run_ok(
         "i64dec",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn show(v: i64) -> u64 {
@@ -260,7 +260,7 @@ fn main() -> u64 {
 fn text_u64_to_base() {
     let s = run_ok(
         "base",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn show(v: u64, base: u64) -> u64 {
@@ -299,7 +299,7 @@ fn main() -> u64 {
 fn text_dec_to_u64() {
     let s = run_ok(
         "decu64",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn try_it(s: *u8) -> u64 {
@@ -346,7 +346,7 @@ fn main() -> u64 {
 fn text_dec_to_i64() {
     let s = run_ok(
         "deci64",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn try_it(s: *u8) -> u64 {
@@ -390,7 +390,7 @@ fn main() -> u64 {
 fn text_fixed_to_dec() {
     let s = run_ok(
         "fixed",
-        r#"@metal
+        r#"@sys
 use io, text
 
 fn show(v: i64, d: u64) -> u64 {
@@ -431,7 +431,7 @@ fn main() -> u64 {
 fn io_print_and_number() {
     let s = run_ok(
         "print",
-        r#"@metal
+        r#"@sys
 use io
 
 fn main() -> u64 {
@@ -472,7 +472,7 @@ fn main() -> u64 {
 fn io_eprint_goes_to_stderr() {
     let p = project(
         "eprint",
-        r#"@metal
+        r#"@sys
 use io
 
 fn main() -> u64 {
@@ -495,7 +495,7 @@ fn main() -> u64 {
 fn io_print_padded() {
     let s = run_ok(
         "padded",
-        r#"@metal
+        r#"@sys
 use io
 
 fn main() -> u64 {
@@ -520,7 +520,7 @@ fn main() -> u64 {
 }
 
 /// Reads stdin line by line; prints each line as `<length>[<line>]`, and the return value at the end.
-const LINE_PROG: &str = r#"@metal
+const LINE_PROG: &str = r#"@sys
 use io
 
 fn main() -> u64 {
@@ -581,7 +581,7 @@ fn io_line_reader_long_line() {
 fn io_file_open_read() {
     let p = project(
         "file",
-        r#"@metal
+        r#"@sys
 use io
 
 fn main() -> u64 {
@@ -615,7 +615,7 @@ fn main() -> u64 {
 // ---------------------------------------------------------------- args
 
 /// A program that queries arguments. Prints `-` when absent.
-const ARGS_PROG: &str = r#"@metal
+const ARGS_PROG: &str = r#"@sys
 use io, args
 
 fn show(s: *u8) -> u64 {
@@ -672,7 +672,7 @@ fn args_same_prefix() {
 fn rand_xorshift_known() {
     let s = run_ok(
         "rand",
-        r#"@metal
+        r#"@sys
 use io, rand
 
 fn main() -> u64 {
@@ -718,7 +718,7 @@ fn main() -> u64 {
 fn rand_below_in_range() {
     let s = run_ok(
         "below",
-        r#"@metal
+        r#"@sys
 use io, rand
 
 fn main() -> u64 {
@@ -762,7 +762,7 @@ fn main() -> u64 {
 fn time_monotonic() {
     let s = run_ok(
         "time",
-        r#"@metal
+        r#"@sys
 use io, time
 
 fn main() -> u64 {

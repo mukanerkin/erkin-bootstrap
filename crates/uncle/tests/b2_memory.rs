@@ -107,7 +107,7 @@ fn region_basic() {
     let s = run_ok(
         "basic",
         REGION,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -131,7 +131,7 @@ fn region_return_closes() {
     // space); on both targets the loop finishes and prints 7. Natively the kernel hands the freed range
     // out again, so two consecutive calls see the same address (the no-leak measure; the vm's
     // bump-style mapping does not reuse addresses, so that part runs on machine code only).
-    let f = r#"@metal
+    let f = r#"@sys
 use io, mem
 
 fn f(k: u64) -> u64 {
@@ -162,7 +162,7 @@ fn region_nested() {
     let s = run_ok(
         "nested",
         REGION,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -192,7 +192,7 @@ fn main() -> u64 {
     );
     assert_eq!(s, "1111");
     // The inner region's memory goes away at its close: natively the next inner region maps the same address.
-    let p = project("nested-addr", REGION, "@metal\nuse io, mem\n\nfn main() -> u64 {\n    let a: u64 = 0\n    let b: u64 = 0\n    region {\n        region {\n            a = mem_alloc(16) as u64\n        }\n        region {\n            b = mem_alloc(16) as u64\n        }\n    }\n    print_u64(a == b)\n    return 0\n}\n");
+    let p = project("nested-addr", REGION, "@sys\nuse io, mem\n\nfn main() -> u64 {\n    let a: u64 = 0\n    let b: u64 = 0\n    region {\n        region {\n            a = mem_alloc(16) as u64\n        }\n        region {\n            b = mem_alloc(16) as u64\n        }\n    }\n    print_u64(a == b)\n    return 0\n}\n");
     let o = run_on(&p, "x86_64-linux-elf");
     assert_eq!(String::from_utf8_lossy(&o.stdout), "1", "{}", out(&o));
 }
@@ -203,7 +203,7 @@ fn region_close_not_innermost_halts() {
     halts(
         "close-order",
         REGION,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -224,7 +224,7 @@ fn main() -> u64 {
 fn region_break_outward_e0045() {
     for (tag, jump) in [("break", "break"), ("continue", "continue")] {
         let src = format!(
-            "@metal\nuse mem\n\nfn main() -> u64 {{\n    let i: u64 = 0\n    while i < 3 {{\n        i = i + 1\n        region {{\n            {jump}\n        }}\n    }}\n    return 0\n}}\n"
+            "@sys\nuse mem\n\nfn main() -> u64 {{\n    let i: u64 = 0\n    while i < 3 {{\n        i = i + 1\n        region {{\n            {jump}\n        }}\n    }}\n    return 0\n}}\n"
         );
         let err = diagnosed(&format!("e45-{tag}"), REGION, &src, "E0045");
         assert!(err.contains("region") && err.contains(jump), "the message must name the region and `{jump}`: {err}");
@@ -233,14 +233,14 @@ fn region_break_outward_e0045() {
     let s = run_ok(
         "break-inside",
         REGION,
-        "@metal\nuse io, mem\n\nfn main() -> u64 {\n    region {\n        let i: u64 = 0\n        while i < 10 {\n            if i == 4 {\n                break\n            }\n            i = i + 1\n        }\n        print_u64(i)\n    }\n    return 0\n}\n",
+        "@sys\nuse io, mem\n\nfn main() -> u64 {\n    region {\n        let i: u64 = 0\n        while i < 10 {\n            if i == 4 {\n                break\n            }\n            i = i + 1\n        }\n        print_u64(i)\n    }\n    return 0\n}\n",
     );
     assert_eq!(s, "4");
 }
 
 #[test]
 fn region_goto_out_e0045() {
-    let src = "@metal\nuse mem\n\nfn main() -> u64 {\n    region {\n        goto out\n    }\n    label out\n    return 0\n}\n";
+    let src = "@sys\nuse mem\n\nfn main() -> u64 {\n    region {\n        goto out\n    }\n    label out\n    return 0\n}\n";
     let err = diagnosed("e45-goto", REGION, src, "E0045");
     assert!(err.contains("region") && err.contains("goto"), "the message must name the region and `goto`: {err}");
 }
@@ -250,7 +250,7 @@ fn region_outside_alloc_halts() {
     halts(
         "outside",
         REGION,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -273,7 +273,7 @@ fn alloc_free_reuse() {
     let s = run_ok(
         "reuse",
         ALLOC,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -302,7 +302,7 @@ fn alloc_double_free_halts() {
     halts(
         "double-free",
         ALLOC,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -324,7 +324,7 @@ fn free_region_memory_halts() {
     halts(
         "free-region",
         REGION_ALLOC,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn main() -> u64 {
@@ -347,7 +347,7 @@ fn mem_grow_two_models() {
     // back, so the next request of its size gets it. Sums: 1+2+...+8 = 36 for both.
     let body = |open: &str, close: &str| {
         format!(
-            r#"@metal
+            r#"@sys
 use io, mem
 
 fn main() -> u64 {{
@@ -388,7 +388,7 @@ fn profile_web_works() {
     let s = run_ok(
         "web",
         "profile = web",
-        r#"@metal
+        r#"@sys
 use io, buf, list, mem
 
 fn main() -> u64 {
@@ -420,12 +420,12 @@ fn profile_aerospace_rejects() {
     let err = diagnosed(
         "aero",
         "profile = aerospace\ncontracts = [region]",
-        "@metal\nfn main() -> u64 {\n    return 0\n}\n",
+        "@sys\nfn main() -> u64 {\n    return 0\n}\n",
         "E0074",
     );
     assert!(err.contains("aerospace") && err.contains("region") && err.contains("heap"), "the message must name profile, contract and capability: {err}");
     // Without the heap contract the profile builds and runs.
-    let s = run_ok("aero-ok", "profile = aerospace", "@metal\nuse io\n\nfn main() -> u64 {\n    print_u64(42)\n    return 0\n}\n");
+    let s = run_ok("aero-ok", "profile = aerospace", "@sys\nuse io\n\nfn main() -> u64 {\n    print_u64(42)\n    return 0\n}\n");
     assert_eq!(s, "42");
 }
 
@@ -435,7 +435,7 @@ fn vm_memory_error_e0067() {
     let p = project(
         "stale",
         REGION,
-        r#"@metal
+        r#"@sys
 use io, mem
 
 fn leak() -> u64 {
@@ -473,7 +473,7 @@ fn containers_with_real_mem() {
     let s = run_ok(
         "real-containers",
         "profile = web",
-        r#"@metal
+        r#"@sys
 use io, text, mem, buf, list, map
 
 fn fill() -> u64 {

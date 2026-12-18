@@ -123,7 +123,7 @@ fn float_literal_bits() {
 
 #[test]
 fn float_literal_as_const_value() {
-    let src = "@metal\nconst HALF = 0.5\nstatic buf[8]\n\nfn main() {\n    store64(buf, HALF)\n    syscall(1, 1, buf, 8)\n    return 0\n}\n";
+    let src = "@sys\nconst HALF = 0.5\nstatic buf[8]\n\nfn main() {\n    store64(buf, HALF)\n    syscall(1, 1, buf, 8)\n    return 0\n}\n";
     let d = project("const", &[("src/p.erkin", src)]);
     assert_eq!(words_both_targets(&d), vec![0x3FE0_0000_0000_0000]);
 }
@@ -131,7 +131,7 @@ fn float_literal_as_const_value() {
 #[test]
 fn float_literal_malformed_e0080() {
     for lit in ["1.", ".5", "1e5", "1.e5", "1e999", "1.0e999", "1.5e", "1.5e+", "1.5x", "2.5.5"] {
-        let d = project("bad", &[("src/p.erkin", &format!("@metal\nfn main() {{\n    return {lit}\n}}\n"))]);
+        let d = project("bad", &[("src/p.erkin", &format!("@sys\nfn main() {{\n    return {lit}\n}}\n"))]);
         let err = diagnosed(&d, "E0080");
         assert!(err.contains("float literal"), "the message must say it is about a float literal (`{lit}`): {err}");
     }
@@ -140,10 +140,10 @@ fn float_literal_malformed_e0080() {
 #[test]
 fn float_literal_not_here_e0081() {
     // `raw` bytes.
-    let d = project("raw", &[("src/p.erkin", "@metal\nfn main() {\n    raw [1.5]\n    return 0\n}\n")]);
+    let d = project("raw", &[("src/p.erkin", "@sys\nfn main() {\n    raw [1.5]\n    return 0\n}\n")]);
     diagnosed(&d, "E0081");
     // A byte `static` initializer.
-    let d = project("static", &[("src/p.erkin", "@metal\nstatic t[8] = [1.5]\nfn main() {\n    return 0\n}\n")]);
+    let d = project("static", &[("src/p.erkin", "@sys\nstatic t[8] = [1.5]\nfn main() {\n    return 0\n}\n")]);
     diagnosed(&d, "E0081");
 }
 
@@ -268,7 +268,7 @@ fn itof_ftoi() {
 #[test]
 fn builtins_reserved_e0008() {
     for name in ["fadd", "fsub", "fmul", "fdiv", "fsqrt", "flt", "fle", "feq", "itof", "ftoi"] {
-        let d = project("reserved", &[("src/p.erkin", &format!("@metal\nfn {name}() {{\n    return 0\n}}\n\nfn main() {{\n    return 0\n}}\n"))]);
+        let d = project("reserved", &[("src/p.erkin", &format!("@sys\nfn {name}() {{\n    return 0\n}}\n\nfn main() {{\n    return 0\n}}\n"))]);
         diagnosed(&d, "E0008");
     }
 }
@@ -276,7 +276,7 @@ fn builtins_reserved_e0008() {
 #[test]
 fn builtin_arity_e0009() {
     for src in ["fadd(1.0)", "fsqrt(1.0, 2.0)", "itof()", "feq(1.0, 2.0, 3.0)"] {
-        let d = project("arity", &[("src/p.erkin", &format!("@metal\nfn main() {{\n    return {src}\n}}\n"))]);
+        let d = project("arity", &[("src/p.erkin", &format!("@sys\nfn main() {{\n    return {src}\n}}\n"))]);
         diagnosed(&d, "E0009");
     }
 }

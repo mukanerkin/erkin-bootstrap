@@ -493,8 +493,9 @@ fn literal_i64_smallest() {
 
 #[test]
 fn literal_contextless_u64() {
-    // A contextless literal is u64: `let a = 300` → u64, `let b: u8 = a` is a narrowing diagnostic (4:17).
-    rejects("metal", "@metal\nfn main() {\n    let a = 300\n    let b: u8 = a\n    return b\n}\n", "4:17", &["u64", "u8", "as"]);
+    // A contextless literal is u64 in @sys: `let a = 300` → u64, `let b: u8 = a` is a narrowing diagnostic (4:17).
+    // (In @metal `a` is `word`, which goes into `u8` truncated; see `b45_infer.rs`.)
+    rejects("sys", "@sys\nfn main() -> u64 {\n    let a = 300\n    let b: u8 = a\n    return b\n}\n", "4:17", &["u64", "u8", "as"]);
 }
 
 // ───────────────────────── Comparison result ─────────────────────────
@@ -664,13 +665,10 @@ fn layer_untyped_function_in_metal_passes() {
 
 #[test]
 fn layer_untyped_function_in_sys_rejected() {
-    // The same function in @sys: a parameter or a return diagnostic (which comes first is not in the specification).
-    // The contract checks the return first: the position is the function (2:1). The parameter position is now the name itself.
+    // The same function in @sys: the result is inferred (step 4.5), the parameters must still be written; the
+    // diagnostic is at the first parameter's name (2:8).
     let source = format!("@sys\n{UNTYPED_SUM}fn main() -> u64 {{\n    return sum(2, 3)\n}}\n");
-    let e = rejects("sys", &source, "2:1", &[]);
-    let param = (e.contains("first") || e.contains("second")) && e.contains("type");
-    let ret = e.contains("sum") && e.contains("return");
-    assert!(param || ret, "a parameter (name and \"type\") or a return (function name and \"return\") diagnostic: {e}");
+    rejects("sys", &source, "2:8", &["first", "type"]);
 }
 
 #[test]
@@ -682,22 +680,22 @@ fn layer_in_sys_untyped_parameter() {
 }
 
 #[test]
-fn layer_in_sys_untyped_return() {
-    // The parameters are typed, the return is not written: a return diagnostic, the position is the function (2:1).
-    let source = "@sys\nfn sum(a: u64, b: u64) {\n    return a + b\n}\nfn main() -> u64 {\n    sum(2, 3)\n    return 0\n}\n";
-    rejects("sys", source, "2:1", &["sum", "return"]);
+fn layer_in_sys_untyped_return_inferred() {
+    // The parameters are typed, the return is not written: the result is inferred from the returns (step 4.5).
+    let source = "@sys\nfn sum(a: u64, b: u64) {\n    return a + b\n}\nfn main() -> u64 {\n    return sum(2, 3)\n}\n";
+    typed_runs("sys", source, 5, "the result of sum is inferred as u64");
 }
 
 #[test]
-fn layer_in_sys_main_return_required() {
-    // Including `main`: in @sys `fn main()` has an untyped return → a diagnostic (2:1).
-    rejects("sys", "@sys\nfn main() {\n    return 0\n}\n", "2:1", &["main", "return"]);
+fn layer_in_sys_main_return_inferred() {
+    // Including `main`: in @sys `fn main()` has its result inferred from the returns (step 4.5).
+    typed_runs("sys", "@sys\nfn main() {\n    return 3\n}\n", 3, "main's result is inferred as u64");
 }
 
 #[test]
-fn layer_in_app_main_return_required() {
-    // @app is like @sys: the return type is required (2:1).
-    rejects("app", "@app\nfn main() {\n    return 0\n}\n", "2:1", &["main", "return"]);
+fn layer_in_app_main_return_inferred() {
+    // @app is like @sys: the result is inferred (step 4.5).
+    typed_runs("app", "@app\nfn main() {\n    return 4\n}\n", 4, "main's result is inferred as u64");
 }
 
 #[test]

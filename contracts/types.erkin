@@ -18,6 +18,10 @@
 //      The type of every expression is computed bottom-up by `infer`, then checked and lowered
 //      against the target type by `lower_expr` (wrap-around, signed division/comparison/shift,
 //      `as`, field/index addresses and `loadN`/`storeN`, pointer arithmetic).
+//      Missing types are inferred (step 4.5): in `@metal` an unannotated integer `let` is `word`; in `@sys` and
+//      above a function without a result type is walked when its first call needs the result (`result_of`) and
+//      takes it from its `return`s (`return_inferred`), and `let i = 0` takes the type its uses ask for
+//      (`literal_type`, which reads the statements after the `let`; they are not lowered yet).
 //
 // Canonical form: every typed value is kept in 64 bits; unsigned values zero-extended, signed
 // values sign-extended. For a narrow type, `& mask` or `sar(x << k, k)` after every operation.
@@ -43,6 +47,10 @@
 //   tables (file → (name → type code)); a file sees its own structs (private and `pub`)
 //   [64] static name table  [72] `pub` structs (name → type code; unique across the project)
 //   [80] private structs (name → declaration; to diagnose a reference from another file)
+//   [88] inferred results (fn name → type code; set at the first `return`)  [96] body state (fn name → 1 walking, 2 done)
+//   [104] 1 if the inferred result so far came from a literal only (u64 by default)  [112] 1 while walking a fn whose
+//   result type is not written (`@sys` and above)  [120] the fn being walked  [128] fns (name → fn node)
+//   [136] the body block of the fn being walked (the look-ahead of `let i = 0` scans it)
 contract types {
     keywords [struct]
     uses [while, for]
@@ -76,7 +84,7 @@ contract types {
     }
 
     program(p) {
-        let c[88]
+        let c[144]
         let msg[256]
         store64(c, meta.layer())
         store64(c + 8, meta.map())
@@ -86,6 +94,9 @@ contract types {
         store64(c + 64, meta.map())
         store64(c + 72, meta.map())
         store64(c + 80, meta.map())
+        store64(c + 88, meta.map())
+        store64(c + 96, meta.map())
+        store64(c + 128, meta.map())
         let n = meta.child_count(p)
         structs(p, n, c)
         let i = 0
@@ -828,7 +839,7 @@ contract types {
                 // `&f`: a function's address has f's signature type.
                 let sg = meta.map_get(load64(c + 8), h)
                 if sg != 0 {
-                    return intern_fn(sg, c)
+                    return intern_fn(sig_resolved(sg, h, c), c)
                 }
                 return 9
             }
@@ -982,7 +993,7 @@ contract types {
     fn call_type(h, c) {
         let sig = meta.map_get(load64(c + 8), h)
         if sig != 0 {
-            return meta.list_get(sig, 0)
+            return result_of(sig, h, c)
         }
         // `call(p, ..)` through a function pointer: the result of p's type.
         if meta.name_eq(h, "call") && meta.child_count(h) > 0 {
@@ -1669,10 +1680,13 @@ contract types {
             meta.list_push(sig, r)
             meta.set_type(f, 0)
         } else {
+            // Not written: `@metal` takes `word`; `@sys` and above infer it from the `return`s (code 0 = not known yet,
+            // see `result_of`).
             if load64(c) != 0 {
-                meta.error(f, "the return type of function `{name}` must be written (required at `@sys` and above): like `-> u64`")
+                meta.list_push(sig, 0)
+            } else {
+                meta.list_push(sig, 9)
             }
-            meta.list_push(sig, 9)
         }
         let ps = meta.child(f, 0)
         let n = meta.child_count(ps)
@@ -1702,16 +1716,34 @@ contract types {
             i = i + 1
         }
         meta.map_set(load64(c + 8), f, sig)
+        meta.map_set(load64(c + 128), f, f)
         return 0
     }
 
-    // Pass 2: builds the function's name table and walks the body.
+    // Pass 2: builds the function's name table and walks the body. A function whose result type is inferred is walked
+    // when the first call to it needs the type (`result_of`), so each body is walked exactly once; the fn's own
+    // context (layer, names, result, flags) is saved and restored around the walk.
     fn body(f, c) {
+        if meta.map_get(load64(c + 96), f) != 0 {
+            return 0
+        }
+        meta.map_set(load64(c + 96), f, 1)
+        let s0 = load64(c)
+        let s16 = load64(c + 16)
+        let s24 = load64(c + 24)
+        let s104 = load64(c + 104)
+        let s112 = load64(c + 112)
+        let s120 = load64(c + 120)
+        let s136 = load64(c + 136)
         store64(c, meta.layer_of(f))
         let names = meta.map()
         let sig = meta.map_get(load64(c + 8), f)
         store64(c + 16, names)
         store64(c + 24, meta.list_get(sig, 0))
+        store64(c + 104, 0)
+        store64(c + 112, meta.list_get(sig, 0) == 0)
+        store64(c + 120, f)
+        store64(c + 136, meta.child(f, 1))
         let ps = meta.child(f, 0)
         let n = meta.child_count(ps)
         let i = 0
@@ -1720,7 +1752,55 @@ contract types {
             i = i + 1
         }
         stmt(meta.child(f, 1), c)
+        if load64(c + 112) != 0 && load64(c + 24) == 0 {
+            // No `return` with a value: the function has no result (`word`, as an unwritten result always was).
+            meta.map_set(load64(c + 88), f, 9)
+        }
+        meta.map_set(load64(c + 96), f, 2)
+        store64(c, s0)
+        store64(c + 16, s16)
+        store64(c + 24, s24)
+        store64(c + 104, s104)
+        store64(c + 112, s112)
+        store64(c + 120, s120)
+        store64(c + 136, s136)
         return 0
+    }
+
+    // The result type of the function a call node names, whose signature list is `sg`. A written result is in the
+    // list; an inferred one is known once the body has been walked (a call walks it first). A call from inside the
+    // function itself before its first `return` has nothing to go on: a diagnostic that suggests writing the type.
+    fn result_of(sg, h, c) {
+        let r = meta.list_get(sg, 0)
+        if r != 0 {
+            return r
+        }
+        let f = meta.map_get(load64(c + 128), h)
+        if meta.map_get(load64(c + 96), f) == 0 {
+            body(f, c)
+        }
+        r = meta.map_get(load64(c + 88), f)
+        if r == 0 {
+            msg_start(c)
+            msg_str(c, "the result type of function `{name}` is not known at this call: it calls itself before its first `return` with a value (or two functions call each other); write the result type: `fn {name}(..) -> T`")
+            msg_fail(h, c)
+        }
+        return r
+    }
+
+    // The signature list with its result resolved (for the type of `&f`).
+    fn sig_resolved(sg, h, c) {
+        if meta.list_get(sg, 0) != 0 {
+            return sg
+        }
+        let r = meta.list()
+        meta.list_push(r, result_of(sg, h, c))
+        let i = 1
+        while i < meta.list_len(sg) {
+            meta.list_push(r, meta.list_get(sg, i))
+            i = i + 1
+        }
+        return r
     }
 
     // Statement: let/assignment/return values are checked against the target type; conditions are lowered in their own type.
@@ -1749,6 +1829,9 @@ contract types {
             return stmt_set(h, c)
         }
         if k == 12 {
+            if load64(c + 112) != 0 {
+                return return_inferred(h, c)
+            }
             coerce(meta.child(h, 0), load64(c + 24), c)
             return 0
         }
@@ -1771,6 +1854,43 @@ contract types {
             }
             return 0
         }
+        return 0
+    }
+
+    // A `return e` in a function whose result type is not written: the first value decides (a bare literal means u64);
+    // a later value that converts to that type is fine, one of a type this one converts to makes it the wider type
+    // (no value is lost: the canonical form is the same 64 bits), anything else is a diagnostic naming both types.
+    fn return_inferred(h, c) {
+        let e = meta.child(h, 0)
+        let s = infer(e, c)
+        let cur = load64(c + 24)
+        if cur == 0 {
+            let t = concrete(s)
+            store64(c + 24, t)
+            store64(c + 104, s == 10)
+            meta.map_set(load64(c + 88), load64(c + 120), t)
+            coerce(e, t, c)
+            return 0
+        }
+        if s == 10 || conv(s, cur, c) {
+            coerce(e, cur, c)
+            return 0
+        }
+        if load64(c + 104) == 0 && conv(cur, s, c) {
+            store64(c + 24, s)
+            meta.map_set(load64(c + 88), load64(c + 120), s)
+            coerce(e, s, c)
+            return 0
+        }
+        msg_start(c)
+        msg_str(c, "function `")
+        msg_name(c, load64(c + 120))
+        msg_str(c, "` returns values of types ")
+        msg_type(c, cur)
+        msg_str(c, " and ")
+        msg_type(c, s)
+        msg_str(c, ", which have no common type; convert one with `as`, or write the result type: `-> T`")
+        msg_fail(e, c)
         return 0
     }
 
@@ -1823,9 +1943,177 @@ contract types {
                 copy_fail(meta.child(h, 0), s, s, c)
             }
             t = concrete(s)
+            if load64(c) != 0 && is_int_lit(meta.child(h, 0)) {
+                // `@sys` and above: a bare integer literal takes the type its uses ask for.
+                t = literal_type(h, c)
+            } else if load64(c) == 0 && s <= 10 {
+                // `@metal`: an integer that is not written is `word`: raw, no width rules.
+                t = 9
+            }
             lower_expr(meta.child(h, 0), t, c)
         }
         meta.map_set(load64(c + 16), h, t)
+        return 0
+    }
+
+    // ---- the type of `let i = 0` (`@sys` and above) ----
+
+    // `let x = <integer literal>`: the literal alone does not say which integer type `x` is, so the later uses of the
+    // name are read (the statements after the `let` are not lowered yet). A use that pairs `x` with a signed type
+    // (`x < n` with n: i32, `x = m` with m: i64, an argument, a result) decides: the widest such type. No signed use:
+    // u64, as a literal without context always was, which keeps every program that compiled with `x: u64`
+    // unchanged. A signed use together with an unsigned one that does not convert to it is a diagnostic. A negative
+    // literal without a signed use has no type to take: a diagnostic that suggests writing one.
+    fn literal_type(h, c) {
+        let sc[24]
+        store64(sc, 0)
+        store64(sc + 8, 0)
+        store64(sc + 16, 0)
+        scan_uses(load64(c + 136), h, sc, c)
+        let sg = load64(sc + 8)
+        let un = load64(sc + 16)
+        if sg == 0 {
+            let init = meta.child(h, 0)
+            if meta.kind(init) == 23 {
+                meta.error(h, "the type of `{name}` cannot be decided from `-literal`: no later use gives it a signed type; write it: `let {name}: i64 = -1`")
+            }
+            return 4
+        }
+        if un != 0 && conv(un, sg, c) == 0 {
+            msg_start(c)
+            msg_str(c, "the type of `{name}` cannot be decided: it is used with ")
+            msg_type(c, un)
+            msg_str(c, " and with ")
+            msg_type(c, sg)
+            msg_str(c, ", which have no common type; write it: `let {name}: T = ..`")
+            msg_fail(h, c)
+        }
+        return sg
+    }
+
+    // Walks the tree in source order; after the `let` node `x` is met, every node is examined.
+    fn scan_uses(n, x, sc, c) {
+        if n == x {
+            store64(sc, 1)
+            return 0
+        }
+        if load64(sc) != 0 {
+            use_of(n, x, sc, c)
+        }
+        let k = meta.child_count(n)
+        let i = 0
+        while i < k {
+            scan_uses(meta.child(n, i), x, sc, c)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Is `e` a reference to the variable `x` (a `let` node)?
+    fn is_var(e, x) {
+        return meta.kind(e) == 20 && meta.name_eq(e, x)
+    }
+
+    // What node `n` says about the type of `x`, if it pairs `x` with something whose type is known.
+    fn use_of(n, x, sc, c) {
+        let k = meta.kind(n)
+        if k == 24 {
+            let o = meta.op(n)
+            if o == 7 || o == 8 || o == 17 || o == 18 {
+                return 0
+            }
+            if is_var(meta.child(n, 0), x) {
+                known_use(meta.child(n, 1), sc, c)
+            } else if is_var(meta.child(n, 1), x) {
+                known_use(meta.child(n, 0), sc, c)
+            }
+            return 0
+        }
+        if k == 10 {
+            if meta.name_eq(n, x) {
+                known_use(meta.child(n, 0), sc, c)
+            } else if is_var(meta.child(n, 0), x) {
+                let v = ninfo(n, c)
+                if v != 0 {
+                    note_use(ntype(v), sc)
+                }
+            }
+            return 0
+        }
+        if k == 8 {
+            if meta.type_of(n) != 0 && meta.child_count(n) > 0 && is_var(meta.child(n, 0), x) {
+                note_use(type_code(meta.type_of(n), c), sc)
+            }
+            return 0
+        }
+        if k == 12 {
+            if meta.child_count(n) > 0 && is_var(meta.child(n, 0), x) && load64(c + 24) != 0 {
+                note_use(load64(c + 24), sc)
+            }
+            return 0
+        }
+        if k == 22 {
+            let sg = meta.map_get(load64(c + 8), n)
+            if sg != 0 {
+                let j = 0
+                while j < meta.child_count(n) {
+                    if is_var(meta.child(n, j), x) && j + 1 < meta.list_len(sg) {
+                        note_use(meta.list_get(sg, j + 1), sc)
+                    }
+                    j = j + 1
+                }
+            }
+            return 0
+        }
+        return 0
+    }
+
+    // The other side of a pairing with `x`: its type counts if every name in it is already known.
+    fn known_use(e, sc, c) {
+        if known(e, c) {
+            note_use(infer(e, c), sc)
+        }
+        return 0
+    }
+
+    // Can `infer` give the type of `e` now: every name already has a type, no call waits for an inferred result?
+    fn known(e, c) {
+        let k = meta.kind(e)
+        if k == 20 && ninfo(e, c) == 0 {
+            return 0
+        }
+        if k == 22 {
+            let sg = meta.map_get(load64(c + 8), e)
+            if sg != 0 && meta.list_get(sg, 0) == 0 {
+                return 0
+            }
+        }
+        let n = meta.child_count(e)
+        let i = 0
+        while i < n {
+            if known(meta.child(e, i), c) == 0 {
+                return 0
+            }
+            i = i + 1
+        }
+        return 1
+    }
+
+    // Records a type the variable is used with: the widest signed one, the widest unsigned one (words, pointers,
+    // floats and literals say nothing).
+    fn note_use(t, sc) {
+        let signed_so_far = load64(sc + 8)
+        let unsigned_so_far = load64(sc + 16)
+        if t > 4 && t < 9 {
+            if signed_so_far == 0 || bits(t) > bits(signed_so_far) {
+                store64(sc + 8, t)
+            }
+        }
+        if t >= 1 && t <= 4 {
+            if unsigned_so_far == 0 || bits(t) > bits(unsigned_so_far) {
+                store64(sc + 16, t)
+            }
+        }
         return 0
     }
 

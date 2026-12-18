@@ -160,7 +160,7 @@ fn bad_program_is_in_expansion_e0045() {
 fn error_position_in_code_built_by_program_hook() {
     // The `current_layer` contract replaces only the `current_layer()` call; the undefined `missing` stays on the user's line.
     let dir = copy_project("layer");
-    std::fs::write(dir.join("src/layer.erkin"), "@metal\nfn main() {\n    let a = current_layer()\n    return missing\n}\n").unwrap();
+    std::fs::write(dir.join("src/layer.erkin"), "@sys\nfn main() {\n    let a = current_layer()\n    return missing\n}\n").unwrap();
     let e = expect_diag(&command("check", &dir), &dir);
     assert!(e.contains("E0007") && e.contains("layer.erkin:4:12"), "the undefined name at its own position: {e}");
 }
