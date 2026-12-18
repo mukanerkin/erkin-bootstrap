@@ -1,5 +1,5 @@
 // Naive recursive Fibonacci: computes fib(35) and prints it.
-// Not measured on the reference machine (zig was not installed); written against Zig 0.13.
+// Written against Zig 0.16 (std.Io: stdout is written through the process's Io instance).
 const std = @import("std");
 
 fn fib(n: u64) u64 {
@@ -7,6 +7,10 @@ fn fib(n: u64) u64 {
     return fib(n - 1) + fib(n - 2);
 }
 
-pub fn main() !void {
-    try std.io.getStdOut().writer().print("{d}\n", .{fib(35)});
+pub fn main(init: std.process.Init) !void {
+    const result = fib(35);
+    var buf: [64]u8 = undefined;
+    var out = std.Io.File.stdout().writerStreaming(init.io, &buf);
+    try out.interface.print("{d}\n", .{result});
+    try out.interface.flush();
 }

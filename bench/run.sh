@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Erkin benchmark: builds the same two programs in Erkin, C, C++, assembly, Rust and Zig,
-# checks that every binary prints the same result, then measures run time and file size.
+# Erkin benchmark: builds the same two programs in Erkin, C, C++, assembly, Rust, Zig and Go,
+# checks that every binary prints the same result, then measures run time, file size and peak memory.
 #
 # Usage: bash bench/run.sh            (from anywhere; RUNS=5 by default)
 #        RUNS=9 bash bench/run.sh
@@ -80,6 +80,13 @@ build_all() {
     else
         add "$p" "Zig (ReleaseFast)" -
         add "$p" "Zig (ReleaseSmall)" -
+    fi
+
+    if have go; then
+        (cd "$d/go" && GOTOOLCHAIN=local GO111MODULE=off go build -ldflags="-s -w" -o "$o/go" "$p.go")
+        add "$p" "Go (go build, stripped)" "$o/go"
+    else
+        add "$p" "Go (go build)" -
     fi
 }
 
@@ -199,3 +206,4 @@ have g++   && echo "- $(g++ --version | head -1)"
 have nasm  && echo "- $(nasm --version | head -1); $(LC_ALL=C ld --version | head -1)"
 have rustc && echo "- $(rustc --version)"
 if have zig; then echo "- zig $(zig version)"; else echo "- zig: not installed"; fi
+if have go; then echo "- $(go version)"; else echo "- go: not installed"; fi
