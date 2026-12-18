@@ -617,9 +617,27 @@ pub fn profile_not_found(name: &str, searched: &[String], span: Option<Span>) ->
     Diagnostic { code: "E0075", message: format!("profile not found: `{name}`; searched paths: {}", searched.join(", ")), span }
 }
 
-/// Profile file syntax: `profile <name> { contracts [..]  forbid [..] }`.
+/// Profile file syntax: `profile <name> { contracts [..]  forbid [..]  target <name>  layer <name>  memory <name>  rules [] }`.
 pub fn profile_syntax(what: &str, span: Span) -> Diagnostic {
-    at("E0075", format!("profile file: {what}; form `profile <name> {{ contracts [..]  forbid [..] }}`"), span)
+    at(
+        "E0075",
+        format!("profile file: {what}; form `profile <name> {{ contracts [..]  forbid [..]  target <name>  layer <name>  memory <name>  rules [] }}`"),
+        span,
+    )
+}
+
+/// Step 4.5: a profile's `rules` list is not empty. The key exists, but no rule sets are defined yet.
+pub fn profile_rules_not_empty(rule: &str, span: Span) -> Diagnostic {
+    at(
+        "E0088",
+        format!("profile file: the rule set `{rule}` is not defined; `rules` accepts only an empty list `rules []` until rule sets exist"),
+        span,
+    )
+}
+
+/// Step 4.5: `memory <name>` in a profile or in `config.erkin` names no memory model (`region`, `alloc`).
+pub fn unknown_memory_model(name: &str, span: Option<Span>) -> Diagnostic {
+    Diagnostic { code: "E0021", message: format!("`{name}` is not a memory model (`memory` takes `region` or `alloc`)"), span }
 }
 
 /// The profile file's name differs from the `profile <name>` inside it.
@@ -828,6 +846,8 @@ mod tests {
             (profile_not_found("p", &[], None).code, "E0075"),
             (profile_syntax("x", s).code, "E0075"),
             (profile_name_mismatch("p.erkin", "p", "q", s).code, "E0075"),
+            (profile_rules_not_empty("r", s).code, "E0088"),
+            (unknown_memory_model("heap", None).code, "E0021"),
             (unexpected_char('#', s).code, "E0001"),
             (unterminated_string(s).code, "E0002"),
             (unknown_escape('q', s).code, "E0003"),

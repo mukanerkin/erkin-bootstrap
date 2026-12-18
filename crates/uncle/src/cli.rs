@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 /// The `with` keys that override config (`profile < config < command`).
-pub const CONFIG_KEYS: [&str; 4] = ["layer", "target", "profile", "contracts"];
+pub const CONFIG_KEYS: [&str; 5] = ["layer", "target", "profile", "contracts", "memory"];
 
 /// Splits a multi-part value at commas and trims the blanks around each item. Blanks inside an item
 /// are kept. `{{ … }}` is a literal group: its inside (commas, blanks, leading/trailing blanks included)
@@ -197,7 +197,7 @@ fn parse_with(items: &[String], out: &mut BuildArgs) -> Result<bool, String> {
         }
         if key != "args" && !CONFIG_KEYS.contains(&key) {
             return Err(format!(
-                "unknown key for `with`: `{key}` (keys: layer, target, profile, contracts, args)"
+                "unknown key for `with`: `{key}` (keys: layer, target, profile, contracts, memory, args)"
             ));
         }
         if seen.iter().any(|k| k == key) {
