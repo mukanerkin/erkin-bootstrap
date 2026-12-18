@@ -3,6 +3,12 @@
 Goal (user, 2026-12-18): nothing that mainstream languages can do should be impossible in Erkin — reached through
 the core or through contracts/libraries, and written with Python-like ease, not in a robotic assembly style.
 
+Vision (user, 2026-12-19): every language holds its own throne — each one focuses on some things and neglects
+others. Erkin answers every demand of technology without trouble, so it takes each of those thrones and sits on
+all of them. Every language is a rival, the ones we use as references included. This matrix (what is possible)
+and `bench/` (how fast, how small, how little memory, with and without optimisation) are how the claim is
+measured.
+
 Legend: ✅ natively / in the standard toolchain · 🟡 partly, through an extension, an external library or an unsafe
 escape hatch · ❌ no. "Erkin path" says how Erkin gets there: **core**, **contract**, **library** (`erkin-contracts`),
 and the roadmap step (`docs/superpowers/specs/uncle-design/08-roadmap.md`). State as of 2026-12-18 (main `0bb74e0`).
