@@ -1079,6 +1079,43 @@ contract types {
         return 0
     }
 
+    // 1 for the `if` that `while` and `for` generate for their exit test: `if <cond> == 0 { goto $label }`. The label name
+    // contains `$`, which the user cannot write, so a user's own `if x == 0 { ... }` is never taken for it.
+    fn is_generated_exit(h, c) {
+        let cond = meta.child(h, 0)
+        if meta.kind(cond) != 24 || meta.op(cond) != 9 || meta.kind(meta.child(cond, 1)) != 18 || meta.int_value(meta.child(cond, 1)) != 0 {
+            return 0
+        }
+        let then = meta.child(h, 1)
+        if meta.kind(then) == 6 && meta.child_count(then) == 1 {
+            then = meta.child(then, 0)
+        }
+        if meta.kind(then) != 16 {
+            return 0
+        }
+        let buf = load64(c + 32)
+        let n = meta.name_text(then, buf, 64)
+        let i = 0
+        while i < n {
+            if load8(buf + i) == 36 {
+                return 1
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // A condition (`if`, and so `while`): an `f64` is a diagnostic, because "non-zero" is not what a float test means
+    // (NaN is non-zero, -0.0 is zero); the comparison is written out.
+    fn cond_not_f64(h, c) {
+        if infer(h, c) == 11 {
+            msg_start(c)
+            msg_str(c, "a condition of type f64 is not allowed; compare it explicitly, for example `x != 0.0`")
+            msg_fail(h, c)
+        }
+        return 0
+    }
+
     // Assignment/argument/return: a diagnostic if S → T does not convert implicitly, then lowering.
     fn coerce(h, t, c) {
         let s = infer(h, c)
@@ -1720,6 +1757,13 @@ contract types {
             return 0
         }
         if k == 14 {
+            // `while x` reaches here as `if x == 0 { goto $end }` (the `while` contract runs first): the real
+            // condition is the left side of that generated comparison.
+            let cond = meta.child(h, 0)
+            if is_generated_exit(h, c) {
+                cond = meta.child(cond, 0)
+            }
+            cond_not_f64(cond, c)
             lower_own(meta.child(h, 0), c)
             stmt(meta.child(h, 1), c)
             if meta.child_count(h) > 2 {

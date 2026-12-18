@@ -588,6 +588,7 @@ contract uses to run a statement on every `return` path of a block.
 | `contracts/alloc.erkin` (`provides [heap]`, `libs [mem]`) | the manual model: `mem_alloc(n)` / `mem_free(p)` outside regions |
 | `lib/mem.erkin` | `mem_alloc` (zeroed, 8-aligned; from the active region if any), `mem_free`, `mem_grow`, `mem_region_open/close`; built on `mmap`/`munmap`, no libc |
 | `lib/buf.erkin`, `lib/list.erkin`, `lib/map.erkin` | containers: growable text/bytes, list of 8-byte items, dictionary with text or number keys (insertion order, SipHash-1-3 with a random key) |
+| `lib/math.erkin`, `lib/fmt_f64.erkin`, `lib/mt19937.erkin` (B4) | `f64` maths (`sqrt floor ceil trunc fmod sin cos tan atan atan2 exp log tanh pow_int`, `PI`; pure Erkin, at most 1 ulp), exact fixed-point text (`f64_to_fixed` = `printf("%.*f")`), and CPython's `random.seed(n)` / `random()` / `uniform()`; each is its own file, so a program that does not `use` it keeps a byte-identical binary. See `f64` (B4) below |
 
 Memory misuse stops the program **by name on stderr with exit 134**, identically on both targets: allocating with no
 model (no `region` and no `alloc`), a double free, freeing region memory, closing a region that is not the innermost,
@@ -909,6 +910,20 @@ turns every operation into the core's `f*` built-ins (SSE2 natively, bit-identic
   take `f64` and give a 0/1 result (like a comparison); `ftoi` takes `f64` and gives `i64`; `itof` takes an integer
   (not `f64`) and gives `f64`. An argument of another type is the usual "does not convert implicitly" diagnostic.
 - `const PI = 3.141592653589793` works through the core's `const` and has type `f64` where it is used.
+- **Conditions.** An `if` or `while` condition of type `f64` is a diagnostic suggesting `x != 0.0`:
+  "non-zero" is not what a float test means (NaN is non-zero, `-0.0` is zero), so it is written out. A comparison, an
+  integer or a pointer is still a condition. (`&&`, `||` and `!` on `f64` were already diagnostics; there is no `!`.)
+- **Libraries (`erkin-contracts`, B4).** `use math` gives `PI`, `sqrt` (= `fsqrt`), `f64_abs floor ceil trunc fmod sin cos
+  tan atan atan2 exp log tanh pow_int(x: f64, n: i64)` and the bit helpers `f64_to_bits`/`f64_from_bits`: the fdlibm
+  algorithms in Erkin, no libm, no x87; `fmod floor ceil trunc` are exact, `sqrt` is correctly rounded, the others are
+  below 1 ulp (checked at 1 ulp against CPython/glibc on thousands of points). `sin cos tan` return NaN for
+  `|x| >= 2^20 * pi/2` (about 1.65e6): the Cody-Waite reduction ends there and Payne-Hanek is not implemented. `use
+  fmt_f64` gives `f64_to_fixed(x, digits, buf) -> u64`, the exact decimal value rounded ties-to-even, byte for byte
+  `printf("%.*f")` and Python `format(x, ".Nf")` (`-0.00`, `inf`, `-inf`, `nan`, 1e21 and 1.8e308 included), plus
+  `f64_to_fixed_plus` (`%+.*f`), `f64_pad_left(buf, n, width)` and `f64_fmt(x, digits, width, plus, buf)` (`%+W.Nf`).
+  `use mt19937` gives `struct Mt`, `mt_seed_u32(m, seed)` (= `random.seed(seed)` for 0 <= seed < 2^32), `mt_random(m)`
+  (53-bit, as `random.random()`), `mt_uniform(m, a, b)` and `mt_next32(m)`. Signatures and accuracy per function:
+  `lib/README.md` of `erkin-contracts`; tests: `crates/uncle/tests/b4_libs.rs`.
 
 ### Errors in expanded code
 
