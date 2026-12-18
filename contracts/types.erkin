@@ -51,6 +51,7 @@
 //   [104] 1 if the inferred result so far came from a literal only (u64 by default)  [112] 1 while walking a fn whose
 //   result type is not written (`@sys` and above)  [120] the fn being walked  [128] fns (name → fn node)
 //   [136] the body block of the fn being walked (the look-ahead of `let i = 0` scans it)
+//   [144] 1 while the literal of the first `return` of a fn with an inferred result is being fitted (adds a hint)
 contract types {
     keywords [struct]
     uses [while, for]
@@ -84,8 +85,9 @@ contract types {
     }
 
     program(p) {
-        let c[144]
+        let c[152]
         let msg[256]
+        store64(c + 144, 0)
         store64(c, meta.layer())
         store64(c + 8, meta.map())
         store64(c + 32, msg)
@@ -1655,6 +1657,9 @@ contract types {
         msg_num(c, v)
         msg_str(c, "` does not fit type ")
         msg_type(c, t)
+        if load64(c + 144) != 0 {
+            msg_str(c, " (the result type is inferred from this `return`; hint: write the result type, e.g. `-> i64`)")
+        }
         msg_fail(h, c)
         return 0
     }
@@ -1869,7 +1874,9 @@ contract types {
             store64(c + 24, t)
             store64(c + 104, s == 10)
             meta.map_set(load64(c + 88), load64(c + 120), t)
+            store64(c + 144, s == 10)
             coerce(e, t, c)
+            store64(c + 144, 0)
             return 0
         }
         if s == 10 || conv(s, cur, c) {
