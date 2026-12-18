@@ -303,6 +303,8 @@ fn emit_bin(a: &mut Asm, op: BinOp) {
 
 /// Turns the module into executable ELF64 bytes.
 pub fn compile(module: &Module) -> Vec<u8> {
+    // Only what the entry reaches is emitted (Step 4.5).
+    let module = &erkin_core::dce::prune(module);
     // Layout: initialised statics in the data segment, uninitialised ones in BSS; each in
     // definition order, 8-aligned. With `uses_args`, an 8-byte slot at the end of BSS.
     let mut static_offsets = Vec::new();
@@ -704,7 +706,9 @@ mod tests {
 
     #[test]
     fn with_args_start_saves_rsp() {
-        let elf = compile(&module_of(vec![Inst::PushInt(0), Inst::Return], 0, 0, vec![], true));
+        // Step 4.5: `uses_args` counts only if reachable code reads `argc`/`argv`, so the body now does (it used to
+        // be set by hand with nothing reading the arguments).
+        let elf = compile(&module_of(vec![Inst::Argc, Inst::Drop, Inst::PushInt(0), Inst::Return], 0, 0, vec![], true));
         let at = 0xB0; // text + BSS (the rsp slot): two program headers
         assert_eq!(&elf[at..at + 3], &[0x48, 0x89, 0xE0], "the first instruction must be mov rax, rsp");
         assert_eq!(&elf[at + 3..at + 5], &[0x48, 0x8D], "the second instruction must be lea rcx, [rip+d]");

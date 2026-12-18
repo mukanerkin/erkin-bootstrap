@@ -236,6 +236,11 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
         }
     }
 
+    // Only what the entry reaches is loaded, like the native target (Step 4.5). `raw` was rejected above even in dead code.
+    let module = &erkin_core::dce::prune(module);
+    let funcs: &[Function] = &module.functions;
+    let loc = |f: FuncId, idx: usize| -> (&str, Option<Span>) { (user_name(&funcs[f].name), funcs[f].spans.get(idx).copied()) };
+
     // Rodata: every string ends with NUL (like the code generator).
     let mut rodata = Vec::new();
     let mut str_addrs = Vec::new();

@@ -2,6 +2,7 @@
 //! lowering from the AST to the IR.
 
 pub mod config;
+pub mod dce;
 pub mod float;
 pub mod ir;
 pub mod lower;

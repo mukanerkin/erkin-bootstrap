@@ -974,6 +974,23 @@ location (E0041), the contract file is written in the message.
   data (absent if none), BSS (absent if none). In the meta-VM the initial values are written to memory as well
   (contract code can use the same form).
 
+### What goes into the output (Step 4.5)
+
+The binary (and the program the `vm` target runs) holds only what is **reachable from the entry** `main`, on both
+targets, whichever file the code came from (the project's files, `use`d libraries, code produced by contracts):
+
+- a function is kept if reachable code calls it directly or takes its address (`&f`, wherever the `&f` is: in a
+  function, stored into a `static` table at run time, passed along);
+- a `static` and a string literal are kept if kept code mentions them;
+- everything else is **not emitted**: an unused function, the statics and strings only it used, and what only
+  such code reaches. `use math` for one `sqrt` therefore costs a few hundred bytes, not the whole library.
+- `argc()`/`argv()` make `_start` save `rsp` only if kept code reads them.
+
+Kept items keep their order, so a program with no dead code is byte-identical to what it was before the pass.
+Nothing else is optimised (no merging, no removal of parts of a function). Dead code is not type-checked any less:
+diagnostics are given for every function as before; only the output is pruned. (On `vm`, `raw` is still E0065 even
+in a function that is never reached.) Contract (meta-VM) code is never part of the user binary and is unaffected.
+
 ## Running in the meta-VM (B0, `target = vm`)
 
 `uncle run <source> with target:vm` (or `target = vm` in config; `with` overrides config) runs the program in
