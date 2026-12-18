@@ -61,6 +61,18 @@ the language today [docs/spec.md](../../spec.md).
   hint that it exists in `math`. Several libraries in one line keep today's comma form: `use io, math { sqrt }`.
 - Paths (`use math/decimal`) are not part of this step.
 
+### 1.4 The standard library ships inside `uncle` (user decision, 2026-12-18)
+
+- The libraries of `erkin-contracts/lib` (`io text math fmt_f64 mt19937 decimal mem memmodel buf list map rand time
+  args` …) are the Erkin standard library. They are embedded in the `uncle` binary, so `use math` works with no
+  copying and no `~/.erkin/lib`.
+- Search order for `use name`: the project's own `src/name.erkin` first (a project may shadow a standard library on
+  purpose), then the user's `~/.erkin/lib`, then the embedded standard library. The diagnostic for a missing
+  library lists all three.
+- Dead-code elimination (§1.1) keeps this free: an embedded library costs a program nothing unless it calls into it.
+- `erkin-contracts` stays the source of truth (its files are what gets embedded; a build-time check fails if the
+  embedded copy and the submodule differ).
+
 ## 2. Acceptance
 
 - `use math` + one `sqrt`: the binary is under 1 KB; a function reachable only through `&f` is kept; an unused
@@ -69,6 +81,8 @@ the language today [docs/spec.md](../../spec.md).
   one of them is the new diagnostic.
 - `use math { sqrt }` makes `sqrt` visible and `sin` an unknown name (with the hint); a listed name `math` does
   not export is the new diagnostic.
+- A fresh project with only `use math` and no library files anywhere compiles and runs; a project file named
+  `math.erkin` in `src/` shadows the embedded one.
 - Every existing test, book port and the bench pass after the config migration; stdout of every book port is
   unchanged; existing binaries are identical except where dead code was removed.
 
