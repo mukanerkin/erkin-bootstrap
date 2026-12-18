@@ -87,6 +87,29 @@ The type system is always on (§1.2), so the rule for code without annotations h
   written explicitly in `@sys` to opt one name out of width checks.
 - Deeper inference (generic parameters, closures) belongs to step 5.
 
+### 1.6 Qualified calls: `math.sqrt(x)` (user decision, 2026-12-19)
+
+Python-like: the library's name can prefix any of its names, so a reader sees where a function comes from and two
+libraries may export the same name.
+
+- `use math` makes both `sqrt(x)` and `math.sqrt(x)` valid. `use math { sqrt }` makes `sqrt` and `math.sqrt`
+  valid and nothing else of `math` (selective `use` stays the naming-hygiene tool) *(main session's call)*.
+- `lib.name` works for functions, constants, statics and types the library exports; an unexported or unknown name
+  is the existing unknown-name diagnostic with a hint naming the library.
+- **Ambiguity:** when two used libraries export the same name, the bare name is a diagnostic naming both libraries
+  and suggesting `a.name` / `b.name`; the qualified forms work *(main session's call)*.
+- **Collision with field access:** a local, parameter, static or function with the same name as a used library is
+  a diagnostic (so `x.y` is never ambiguous between a library and a struct value) *(main session's call)*.
+- Qualified names are resolved before contracts and types see the program: the tree they see is the same as for
+  the bare name, so generated code is byte-identical to the bare-name form.
+
+### 1.7 Profiles as bundles, part 1 (user decision, 2026-12-19)
+
+A profile may carry more than `contracts` and `forbid`; the official profiles are embedded in `uncle` like the
+standard library (lookup: project `src/profiles/`, `~/.erkin/profiles`, install dir, embedded copy last). The keys
+are decided with the user before the task starts (see the roadmap row *Profiles as shareable bundles*). Inheritance
+and fetching an organisation's profiles are part 2, with the package manager.
+
 ## 2. Acceptance
 
 - `use math` + one `sqrt`: the binary is under 1 KB; a function reachable only through `&f` is kept; an unused
