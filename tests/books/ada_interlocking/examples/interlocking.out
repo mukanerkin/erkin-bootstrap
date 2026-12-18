@@ -1,0 +1,24 @@
+Baslangic durumu:
+  ROTA_1: kilitli=FALSE, sinyal=KIRMIZI, makas=DUZ
+  ROTA_2: kilitli=FALSE, sinyal=KIRMIZI, makas=SAPMA
+  ROTA_3: kilitli=FALSE, sinyal=KIRMIZI, makas=DUZ
+  ROTA_4: kilitli=FALSE, sinyal=KIRMIZI, makas=SAPMA
+
+Rota_1 talep ediliyor...
+  Basarili: TRUE
+  ROTA_1: kilitli=TRUE, sinyal=YESIL, makas=DUZ
+
+Rota_2 talep ediliyor (Rota_1 ile cakisir, reddedilmeli)...
+  Basarili: FALSE
+  ROTA_2: kilitli=FALSE, sinyal=KIRMIZI, makas=SAPMA
+
+Rota_3 talep ediliyor (cakismiyor, kabul edilmeli)...
+  Basarili: TRUE
+  ROTA_3: kilitli=TRUE, sinyal=YESIL, makas=DUZ
+
+Rota_1 serbest birakiliyor...
+  ROTA_1: kilitli=FALSE, sinyal=KIRMIZI, makas=DUZ
+
+Rota_2 tekrar talep ediliyor (artik cakisan yok)...
+  Basarili: TRUE
+  ROTA_2: kilitli=TRUE, sinyal=YESIL, makas=SAPMA

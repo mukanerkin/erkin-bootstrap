@@ -1,0 +1,110 @@
+// ada_binary_search — an Erkin port of the Ada book's `ikiliarama` project (package `Arama` +
+// `main.adb`): a binary search whose precondition (sorted input) and postcondition are contracts,
+// with a loop invariant on both loops.
+//
+// The printed texts are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation:
+// - `Dizi_Tipi` (Positive range <>, 1-based, at most 1_000 elements) → `d: *i32` + the element
+//   count `n`; Ada index `I` is `d[I - 1]` in Erkin. The position is 1-based as in Ada.
+// - `Siralanmis_Mi` (a ghost function in SPARK) is an ordinary function here, because `dbc`
+//   checks contracts at run time; it is only used inside contracts.
+// - `out` parameters (`Bulundu`, `Konum`) → pointers.
+// - `Loop_Invariant` → `invariant`; the `for all` quantifier is the helper `prefix_sorted`.
+//   `Loop_Variant` has no counterpart (it is a proof obligation only) and is left out.
+// - `Integer'Image` puts a space before a non-negative number (`write_image`);
+//   `Boolean'Image` → `TRUE`/`FALSE`.
+@sys
+use io
+
+// Ada: for all K in D'First .. I => D (K) <= D (K + 1), with I as a 0-based count of pairs
+fn prefix_sorted(d: *i32, pairs: u64) -> u64 {
+    let k: u64 = 0
+    while k < pairs {
+        if d[k] > d[k + 1] {
+            return 0
+        }
+        k = k + 1
+    }
+    return 1
+}
+
+fn is_sorted(d: *i32, n: u64) -> u64 {
+    if n <= 1 {
+        return 1
+    }
+    let i: u64 = 0
+    while i < n - 1 {
+        if d[i] > d[i + 1] {
+            return 0
+        }
+        invariant prefix_sorted(d, i + 1)
+        i = i + 1
+    }
+    return 1
+}
+
+fn binary_search(d: *i32, n: u64, value: i32, found: *u64, position: *u64) -> u64 {
+    pre is_sorted(d, n)
+    post found[0] == 0 || (position[0] >= 1 && position[0] <= n && d[position[0] - 1] == value)
+    let lo: i64 = 1
+    let hi: i64 = n as i64
+    found[0] = 0
+    position[0] = 0
+    while lo <= hi {
+        invariant lo >= 1 && hi <= n as i64
+        let mid: i64 = lo + (hi - lo) / 2
+        let v: i32 = d[mid - 1]
+        if v == value {
+            found[0] = 1
+            position[0] = mid as u64
+            return 0
+        } else if v < value {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return 0
+}
+
+// Integer'Image
+fn write_image(v: i64) -> u64 {
+    if v >= 0 {
+        print(" ")
+    }
+    return print_i64(v)
+}
+
+fn bool_image(b: u64) -> *u8 {
+    if b {
+        return "TRUE"
+    }
+    return "FALSE"
+}
+
+fn main() -> u64 {
+    let d: [i32; 7]
+    d[0] = 5
+    d[1] = 11
+    d[2] = 12
+    d[3] = 22
+    d[4] = 25
+    d[5] = 64
+    d[6] = 90
+    let found: u64 = 0
+    let position: u64 = 0
+
+    binary_search(&d, 7, 22, &found, &position)
+    print("22 arandi - Bulundu: ")
+    print(bool_image(found))
+    print(", Konum: ")
+    write_image(position as i64)
+    newline()
+
+    binary_search(&d, 7, 99, &found, &position)
+    print("99 arandi - Bulundu: ")
+    print(bool_image(found))
+    newline()
+    return 0
+}

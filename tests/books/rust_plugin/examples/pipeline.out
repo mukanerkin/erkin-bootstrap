@@ -1,0 +1,7 @@
+Hat çalışıyor:
+  [BüyükHarf] -> MERHABA
+  [Tekrarla] -> MERHABAMERHABA
+  [ÜnlemEkle] -> MERHABAMERHABA!!!
+  [TersÇevir] -> !!!ABAHREMABAHREM
+
+Sonuç: !!!ABAHREMABAHREM

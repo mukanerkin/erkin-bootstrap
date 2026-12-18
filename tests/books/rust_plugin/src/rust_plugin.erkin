@@ -1,0 +1,132 @@
+// rust_plugin — an Erkin port of the Part 8 mini-project of the Rust book: a text-processing
+// pipeline of pluggable transformers. Every step is a (name, function pointer, parameter) triple and
+// the pipeline calls the steps through `call`, so different transformers live in one pipeline: the
+// dynamic dispatch of the book's `Vec<Box<dyn Donusturucu>>`.
+//
+// The printed texts (the step names `BüyükHarf`, `Tekrarla`, `ÜnlemEkle`, `TersÇevir`, the headings)
+// are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation:
+// - `trait Donusturucu` + `Box<dyn Donusturucu>` → `struct Transformer { name, apply, param }` where
+//   `apply` is a function pointer `fn(*Transformer, *u8, *u8) -> u64` (`&f`, called with `call`).
+//   The trait's `ad()` is the `name` field; `uygula(&self, girdi)` is `apply(self, input, output)`,
+//   writing the result into a caller-supplied buffer instead of returning a `String`.
+// - The struct-with-a-field `Tekrarla { kez }` → the `param` field (the repeat count).
+// - The closure-based transformer `ClosureDonusturucu` → a plain function `append_exclamations`;
+//   Erkin has no closures, and the book's closure captures nothing, so a named function is the same
+//   plugin.
+// - `Hat` (a `Vec` of boxed steps with a fluent `ekle`) → `struct Pipeline` with a fixed array of
+//   eight steps and `add`, which returns the pipeline's step count.
+// - Strings are NUL-terminated byte buffers of 256 bytes; no heap. `to_uppercase` and
+//   `chars().rev()` work on ASCII bytes only (the pipeline's input `merhaba` is ASCII); the book's
+//   Unicode-correct reversal is not needed for it.
+@sys
+use io, text
+
+struct Transformer {
+    name: *u8,
+    apply: fn(*Transformer, *u8, *u8) -> u64,
+    param: u64
+}
+
+struct Pipeline {
+    steps: [Transformer; 8],
+    count: u64
+}
+
+// BuyukHarf
+fn to_upper(t: *Transformer, input: *u8, output: *u8) -> u64 {
+    let i: u64 = 0
+    while input[i] != 0 {
+        let c: u8 = input[i]
+        if c >= 97 && c <= 122 {
+            c = c - 32
+        }
+        output[i] = c
+        i = i + 1
+    }
+    output[i] = 0
+    return i
+}
+
+// TersCevir
+fn reverse(t: *Transformer, input: *u8, output: *u8) -> u64 {
+    let n: u64 = str_len(input)
+    for i in 0..n {
+        output[i] = input[n - 1 - i]
+    }
+    output[n] = 0
+    return n
+}
+
+// Tekrarla { kez }
+fn repeat(t: *Transformer, input: *u8, output: *u8) -> u64 {
+    let n: u64 = str_len(input)
+    let pos: u64 = 0
+    for k in 0..t.param {
+        mem_copy(output + pos, input, n)
+        pos = pos + n
+    }
+    output[pos] = 0
+    return pos
+}
+
+// ClosureDonusturucu: |s| format!("{s}!!!")
+fn append_exclamations(t: *Transformer, input: *u8, output: *u8) -> u64 {
+    let n: u64 = str_len(input)
+    mem_copy(output, input, n)
+    output[n] = 33
+    output[n + 1] = 33
+    output[n + 2] = 33
+    output[n + 3] = 0
+    return n + 3
+}
+
+fn pipeline_new(p: *Pipeline) -> u64 {
+    p.count = 0
+    return 0
+}
+
+fn add(p: *Pipeline, name: *u8, apply: fn(*Transformer, *u8, *u8) -> u64, param: u64) -> u64 {
+    let k: u64 = p.count
+    p.steps[k].name = name
+    p.steps[k].apply = apply
+    p.steps[k].param = param
+    p.count = k + 1
+    return p.count
+}
+
+// Hat::calistir: applies every step in order and prints each intermediate result; the final text
+// is left in `result`.
+fn run(p: *Pipeline, input: *u8, result: *u8) -> u64 {
+    let scratch: [u8; 256]
+    let n: u64 = str_len(input)
+    mem_copy(result, input, n + 1)
+    for i in 0..p.count {
+        call(p.steps[i].apply, &p.steps[i], result, &scratch)
+        mem_copy(result, &scratch, str_len(&scratch) + 1)
+        print("  [")
+        print(p.steps[i].name)
+        print("] -> ")
+        print(result)
+        newline()
+    }
+    return 0
+}
+
+fn main() -> u64 {
+    let pipeline: Pipeline
+    pipeline_new(&pipeline)
+    add(&pipeline, "BüyükHarf", &to_upper, 0)
+    add(&pipeline, "Tekrarla", &repeat, 2)
+    add(&pipeline, "ÜnlemEkle", &append_exclamations, 0)
+    add(&pipeline, "TersÇevir", &reverse, 0)
+
+    let result: [u8; 256]
+    print("Hat çalışıyor:\n")
+    run(&pipeline, "merhaba", &result)
+    print("\nSonuç: ")
+    print(&result)
+    newline()
+    return 0
+}

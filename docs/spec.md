@@ -159,10 +159,18 @@ static FONT: [u8; FONT_SIZE] = [
 ### Built-in names
 
 They are not keywords, but cannot be defined as a user function or variable (E0008):
-`syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv`.
+`syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv call`.
 
 - `syscall(nr, a0..a5)`: a Linux syscall, returns `rax` (at most 6 arguments, E0014).
 - `len("…")`: the **byte** count of a string literal (`len("ü")` = 2). Takes only a string literal (E0013).
+- `&f` (B3), where `f` is a function name (own file, or a `pub fn` of a file that was `use`d): the function's
+  address (`u64`), not assignable.
+- `call(p, a0, …, an)` (B3): an indirect call of the function at address `p` with the arguments; the result is
+  the callee's result. At most 6 arguments (E0014), like a direct call. The core is untyped and does not know
+  the callee's arity: **native** code with a wrong address or a wrong argument count is undefined (usually exit
+  139); on `target = vm` a `call` to an address that is not a function start is **E0076** and one with n
+  arguments to a function that takes m is **E0077**. Native code is `call r64` (`FF /2`); W^X is unaffected.
+  The `types` contract type-checks it (below).
 - `argc()`: the number of command-line arguments (including the program name; 1 for an empty call).
 - `argv(i)`: the address of the NUL-terminated string of argument `i`.
 - `raw [b, …] clobbers [r, …]`: the bytes are embedded as they are (0..=255, otherwise E0037). The clobbered
@@ -607,6 +615,39 @@ has not been cloned they fail with an error suggesting `git submodule update --i
   only a statement (it produces no value). An empty `match`, the same pattern twice (a literal with the same value
   as a `const` clashes too), `_` not at the end, `_` written together with another pattern, or a non-constant
   pattern is E0045. If used with `types`, `match` is listed before `types`.
+- `contracts/dbc.erkin` (B3, `keywords [pre, post, assert, invariant]`): design by contract, checked at run time.
+
+  ```
+  fn find(a: *u64, n: u64, x: u64) -> u64 {
+      pre n > 0                              // on entry, in the order written
+      post result == n || a[result] == x     // before every return and on falling off the end
+      let i: u64 = 0
+      while i < n {
+          invariant i <= n                   // checked where it stands, on every iteration
+          if a[i] == x { return i }
+          i = i + 1
+      }
+      assert i == n                          // checked where it stands
+      return n
+  }
+  ```
+
+  `pre` and `post` must come at the very start of the function body (**E0078**). Inside `post`, `result` is
+  the value being returned; in a function with no result, or with a local or parameter named `result`, it is
+  **E0079**. Both codes come from `dbc` through `meta.error`, so the engine reports them as E0045 with the code
+  at the start of the message. A **violation** writes `contract violation: <pre|post|assert|invariant> failed in
+  <function> at <file>:<line>: <source text of the condition>` to stderr and exits **134**, the same on both
+  targets (`input` stands for the file in a single-file program). `invariant` is checked wherever it stands;
+  once `while` is lowered it is no longer visible, so "inside a loop" is a convention. Ada's `Type_Invariant`
+  is written as `post`/`assert` on the functions that change the type. `dbc` uses the meta functions `line` and
+  `source_text`. List `dbc` before `types`: `contracts = [dbc, types, while, for]`. The `aerospace` profile
+  includes it. Checks are always on; switching them off and static proof are later work.
+- `lib/memmodel.erkin` (B3): the memory-model record `MemModel { alloc: fn(u64) -> *u8, grow: fn(*u8, u64,
+  u64) -> *u8, free: fn(*u8) -> u64 }`, built from function pointers. `mem_use_model(m)` makes the containers
+  allocate through it; `mem_region_model()` and `mem_manual_model()` are ready records, and a user's own
+  record makes the ready-made containers work on a custom memory model. It is a separate file (not in
+  `lib/mem`) because uncle does not drop unused functions, and adding it to `mem` would change the binary of
+  programs that only use `mem`.
 - `contracts/enum.erkin` (B1.5, `keywords [enum]`): named integer constants, a top-level declaration.
 
   ```
@@ -806,6 +847,19 @@ arrived in M5 (above); struct and string initial values still do not exist.
 `uncle check` takes ≈65 ms in debug and ≈10 ms in release (process start-up included). `tests/m42/conversion`
 (49 lines) is 40 268 steps in M4-2 and 57 212 in M4-3 (compound type checks). The `m43` suite (81 tests) takes
 ≈0.7 s in debug.
+
+#### Function types (B3)
+
+`types` gives function pointers a type: `fn(T1, …, Tn) -> R`, or `fn(T1, …, Tn)` for a function with no
+result. It is used for locals, parameters, struct fields and array elements.
+
+- `&f` has the type of `f`'s signature; `let p = &f` takes it. A mismatch (count or types of parameters,
+  result) is an error naming both types: `fn(u64, u64) -> u64` against `fn(u64) -> u64`.
+- `call(p, …)` is checked like a direct call: the argument count and each argument's type against `p`'s type;
+  the result has `p`'s result type.
+- Sugar: when `p` is a **local or parameter** of function type, `p(x)` is `call(p, x)`. A field or an element
+  is called with `call(s.f, x)` / `call(t[i], x)`; `s.f(x)` would need a call on an arbitrary expression in the
+  core, which is new syntax and is not added. Without `types`, `p(x)` stays an unknown function.
 
 ### Errors in expanded code
 
@@ -1012,6 +1066,10 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0073 | `break`/`continue` outside a loop (left over after the hooks); hint: is `while`/`for` in config (B1.5) |
 | E0074 | a contract that `provides` a capability the profile `forbid`s entered the project (profile, contract and capability named) (B2) |
 | E0075 | profile not found (searched paths listed), or a syntax error / name mismatch in the profile file (B2) |
+| E0076 | vm: `call` to an address that is not the start of a function (the address is in the message) (B3) |
+| E0077 | vm: `call` passes n arguments to a function that takes m (function name, n and m in the message) (B3) |
+| E0078 | `dbc`: `pre`/`post` is not at the start of the function body (reported as E0045 with `E0078` at the start of the message) (B3) |
+| E0079 | `dbc`: `result` in a function with no result, or a local/parameter named `result` hides it (same reporting) (B3) |
 
 A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 

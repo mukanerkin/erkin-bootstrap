@@ -1,0 +1,216 @@
+// ada_interlocking — an Erkin port of the Ada book's `raykilit` capstone (packages `Kilitleme`,
+// `Makas`, `Sinyal` + `main.adb`): a railway interlocking. Four routes; two routes that cross may
+// never be locked at the same time. The safety property is a type invariant of the system record,
+// and every mutator promises its effect in a postcondition.
+//
+// The printed texts are reference output from the (Turkish) book; they are kept verbatim.
+//
+// Adaptation:
+// - `Rota_No` (Rota_1 .. Rota_4) → the numbers 0..3; `Rota_No'Image` is written by `route_image`;
+//   `Sinyal_Durumu'Image` and `Makas_Konumu'Image` by `signal_image` and `switch_image`.
+// - The conflict table `Cakisir` (a constant 2-D array aggregate) → the function `conflicts`
+//   (route 0 <-> 1, route 2 <-> 3).
+// - The private record with `Type_Invariant => Guvenli_Mi (Durum)` → `struct Interlocking` plus
+//   `check_safe`. `dbc` has no type invariant of its own, so the invariant is stated as an
+//   `assert is_safe(s)` at the end of every mutator (the places where Ada checks it: on return
+//   from a primitive operation that changes the object) and, as in the book's `main.adb`, after
+//   every step in `main`. `pragma Assert (Emniyetli_Sinyaller (S))` → `assert`.
+// - `Rota_Kur`'s `out Basarili` → pointer; `in out S` → pointer. The 4-element `Boolean` array
+//   `Durum` → four `u8` fields in an array `locked`.
+// - The ghost function `Emniyetli_Sinyaller` is an ordinary function here (see `ada_binary_search`).
+// - `Boolean'Image` → `TRUE`/`FALSE`.
+@sys
+use io
+
+struct Interlocking {
+    locked: [u8; 4]
+}
+
+// Cakisir (R1, R2)
+fn conflicts(a: u64, b: u64) -> u64 {
+    if a == 0 {
+        return b == 1
+    }
+    if a == 1 {
+        return b == 0
+    }
+    if a == 2 {
+        return b == 3
+    }
+    return b == 2
+}
+
+fn is_locked(s: *Interlocking, r: u64) -> u64 {
+    return s.locked[r] != 0
+}
+
+// Guvenli_Mi: no two conflicting routes are locked together
+fn is_safe(s: *Interlocking) -> u64 {
+    for a in 0..4 {
+        for b in 0..4 {
+            if conflicts(a, b) && is_locked(s, a) && is_locked(s, b) {
+                return 0
+            }
+        }
+    }
+    return 1
+}
+
+// Sinyal.Goster: 1 = Yesil (green), 0 = Kirmizi (red)
+fn show_signal(s: *Interlocking, r: u64) -> u64 {
+    return is_locked(s, r)
+}
+
+// Sinyal.Emniyetli_Sinyaller: conflicting routes never both show green
+fn safe_signals(s: *Interlocking) -> u64 {
+    for a in 0..4 {
+        for b in 0..4 {
+            if conflicts(a, b) && show_signal(s, a) == 1 && show_signal(s, b) == 1 {
+                return 0
+            }
+        }
+    }
+    return 1
+}
+
+// Makas.Gereken_Konum: 0 = Duz (straight), 1 = Sapma (diverging)
+fn needed_switch(r: u64) -> u64 {
+    if r == 0 || r == 2 {
+        return 0
+    }
+    return 1
+}
+
+fn initial(s: *Interlocking) -> u64 {
+    for r in 0..4 {
+        s.locked[r] = 0
+    }
+    return 0
+}
+
+fn set_route(s: *Interlocking, r: u64, ok: *u64) -> u64 {
+    post ok[0] == 0 || is_locked(s, r) == 1
+    let conflicting: u64 = 0
+    for other in 0..4 {
+        if conflicts(r, other) && is_locked(s, other) {
+            conflicting = 1
+        }
+    }
+    if conflicting {
+        ok[0] = 0
+    } else {
+        s.locked[r] = 1
+        ok[0] = 1
+    }
+    assert is_safe(s) == 1
+    return 0
+}
+
+fn release_route(s: *Interlocking, r: u64) -> u64 {
+    post is_locked(s, r) == 0
+    s.locked[r] = 0
+    assert is_safe(s) == 1
+    return 0
+}
+
+fn route_image(r: u64) -> *u8 {
+    if r == 0 {
+        return "ROTA_1"
+    }
+    if r == 1 {
+        return "ROTA_2"
+    }
+    if r == 2 {
+        return "ROTA_3"
+    }
+    return "ROTA_4"
+}
+
+fn bool_image(b: u64) -> *u8 {
+    if b {
+        return "TRUE"
+    }
+    return "FALSE"
+}
+
+fn signal_image(v: u64) -> *u8 {
+    if v {
+        return "YESIL"
+    }
+    return "KIRMIZI"
+}
+
+fn switch_image(v: u64) -> *u8 {
+    if v {
+        return "SAPMA"
+    }
+    return "DUZ"
+}
+
+fn report(s: *Interlocking, r: u64) -> u64 {
+    print("  ")
+    print(route_image(r))
+    print(": kilitli=")
+    print(bool_image(is_locked(s, r)))
+    print(", sinyal=")
+    print(signal_image(show_signal(s, r)))
+    print(", makas=")
+    print(switch_image(needed_switch(r)))
+    newline()
+    return 0
+}
+
+fn main() -> u64 {
+    let s: Interlocking
+    let ok: u64 = 0
+    initial(&s)
+
+    print("Baslangic durumu:\n")
+    for r in 0..4 {
+        report(&s, r)
+    }
+    assert safe_signals(&s) == 1
+
+    newline()
+    print("Rota_1 talep ediliyor...\n")
+    set_route(&s, 0, &ok)
+    print("  Basarili: ")
+    print(bool_image(ok))
+    newline()
+    report(&s, 0)
+    assert safe_signals(&s) == 1
+
+    newline()
+    print("Rota_2 talep ediliyor (Rota_1 ile cakisir, reddedilmeli)...\n")
+    set_route(&s, 1, &ok)
+    print("  Basarili: ")
+    print(bool_image(ok))
+    newline()
+    report(&s, 1)
+    assert safe_signals(&s) == 1
+
+    newline()
+    print("Rota_3 talep ediliyor (cakismiyor, kabul edilmeli)...\n")
+    set_route(&s, 2, &ok)
+    print("  Basarili: ")
+    print(bool_image(ok))
+    newline()
+    report(&s, 2)
+    assert safe_signals(&s) == 1
+
+    newline()
+    print("Rota_1 serbest birakiliyor...\n")
+    release_route(&s, 0)
+    report(&s, 0)
+    assert safe_signals(&s) == 1
+
+    newline()
+    print("Rota_2 tekrar talep ediliyor (artik cakisan yok)...\n")
+    set_route(&s, 1, &ok)
+    print("  Basarili: ")
+    print(bool_image(ok))
+    newline()
+    report(&s, 1)
+    assert safe_signals(&s) == 1
+    return 0
+}

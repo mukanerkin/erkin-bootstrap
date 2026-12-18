@@ -1,0 +1,94 @@
+// ada_state_machine — an Erkin port of the Ada book's `durummakinesi` project (package `Sinyal` +
+// `main.adb`): a traffic-light state machine whose transition is guarded by a contract.
+//
+// The printed texts are reference output from the (Turkish) book; they are kept verbatim. The book's
+// program ends on purpose with a violated precondition (Kirmizi -> Sari); here `dbc`'s `pre` stops
+// the program with exit 134 and writes the violation to stderr (Ada: exit 1, `ASSERTION_ERROR`).
+//
+// Adaptation:
+// - `type Durum is (Kirmizi, Sari, Yesil)` → integer constants (`RED`/`YELLOW`/`GREEN`) and
+//   `state_image`, which writes the `Durum'Image` names by hand.
+// - The private record `Sinyal_Tipi` → `struct Signal`; `in out` parameter → pointer.
+// - `Gecerli_Gecis` (an expression function with a `case`) → an `if` chain.
+// - `with Pre => ...`, `with Post => ...` → `pre` / `post` of the `dbc` contract.
+@sys
+use io
+
+fn RED() -> u64 {
+    return 0
+}
+fn YELLOW() -> u64 {
+    return 1
+}
+fn GREEN() -> u64 {
+    return 2
+}
+
+struct Signal {
+    current: u64
+}
+
+// Durum'Image
+fn state_image(d: u64) -> *u8 {
+    if d == 0 {
+        return "KIRMIZI"
+    }
+    if d == 1 {
+        return "SARI"
+    }
+    return "YESIL"
+}
+
+// Gecerli_Gecis: Red -> Green -> Yellow -> Red
+fn valid_transition(from: u64, to: u64) -> u64 {
+    if from == 0 {
+        return to == 2
+    }
+    if from == 2 {
+        return to == 1
+    }
+    return to == 0
+}
+
+fn initial_signal(s: *Signal) -> u64 {
+    s.current = 0
+    return 0
+}
+
+fn current_state(s: *Signal) -> u64 {
+    return s.current
+}
+
+fn make_transition(s: *Signal, new_state: u64) -> u64 {
+    pre valid_transition(current_state(s), new_state)
+    post current_state(s) == new_state
+    s.current = new_state
+    return 0
+}
+
+fn show(text: *u8, s: *Signal) -> u64 {
+    print(text)
+    print(state_image(current_state(s)))
+    newline()
+    return 0
+}
+
+fn main() -> u64 {
+    let s: Signal
+    initial_signal(&s)
+    show("Baslangic: ", &s)
+
+    make_transition(&s, GREEN())
+    show("Sonra: ", &s)
+
+    make_transition(&s, YELLOW())
+    show("Sonra: ", &s)
+
+    make_transition(&s, RED())
+    show("Sonra: ", &s)
+
+    print("Simdi gecersiz bir gecis deniyoruz (Kirmizi -> Sari)...\n")
+    make_transition(&s, YELLOW())
+    print("Buraya ulasilmamali.\n")
+    return 0
+}
