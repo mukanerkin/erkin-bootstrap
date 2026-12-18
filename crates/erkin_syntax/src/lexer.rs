@@ -10,6 +10,8 @@ use crate::span::Span;
 pub enum Tok {
     Ident(String),
     Int(u64),
+    /// A float literal: the binary64 bit pattern, correctly rounded (B4).
+    Float(u64),
     /// String contents: UTF-8 bytes with escapes resolved.
     Str(Vec<u8>),
     At,
@@ -89,6 +91,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
             '"' => out.push(Token { tok: lex_string(&mut cur)?, span }),
             '\'' => out.push(Token { tok: lex_char(&mut cur)?, span }),
             '0'..='9' => out.push(Token { tok: lex_number(&mut cur)?, span }),
+            // `.5` is a malformed float; `..` and a field dot are handled below.
+            '.' if cur.chars.get(cur.pos + 1).is_some_and(|d| d.is_ascii_digit()) => {
+                return Err(diag::float_malformed(".5", "digits are needed before the dot", span));
+            }
             'A'..='Z' | 'a'..='z' | '_' => {
                 let mut name = String::new();
                 while let Some(c) = cur.peek() {
@@ -293,6 +299,16 @@ fn lex_number(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
             break;
         }
     }
+    // B4 floats: decimal digits followed by `.digit` (not `..`) are a float literal; `1e5` (no dot) and `1.` are malformed.
+    if text.bytes().all(|b| b.is_ascii_digit()) && cur.peek() == Some('.') && cur.chars.get(cur.pos + 1) != Some(&'.') {
+        return lex_float(cur, text, start);
+    }
+    if text.starts_with(|c: char| c.is_ascii_digit()) && text.contains(['e', 'E']) && !text.starts_with("0x") && !text.starts_with("0b") {
+        let digits = text.trim_end_matches(|c: char| c.is_ascii_digit()).trim_start_matches(|c: char| c.is_ascii_digit());
+        if digits == "e" || digits == "E" {
+            return Err(diag::float_malformed(&text, "a float literal needs a dot before the exponent", start));
+        }
+    }
     let (radix, digits, skip) = if let Some(r) = text.strip_prefix("0x") {
         (16, r, 2)
     } else if let Some(r) = text.strip_prefix("0b") {
@@ -318,6 +334,48 @@ fn lex_number(cur: &mut Cursor) -> Result<Tok, Diagnostic> {
         return Err(diag::number_overflow(&text, start));
     }
     Ok(Tok::Int(value))
+}
+
+/// `int` (decimal digits) consumed and the cursor is on the `.`: the fraction and the exponent.
+fn lex_float(cur: &mut Cursor, int: String, start: Span) -> Result<Tok, Diagnostic> {
+    let mut text = int;
+    cur.bump(); // `.`
+    text.push('.');
+    let mut frac = 0;
+    while let Some(c) = cur.peek().filter(char::is_ascii_digit) {
+        text.push(c);
+        cur.bump();
+        frac += 1;
+    }
+    if frac == 0 {
+        return Err(diag::float_malformed(&text, "digits are needed after the dot", start));
+    }
+    if matches!(cur.peek(), Some('e' | 'E')) {
+        text.push(cur.bump().unwrap());
+        if let Some(sign @ ('+' | '-')) = cur.peek() {
+            text.push(sign);
+            cur.bump();
+        }
+        let mut exp = 0;
+        while let Some(c) = cur.peek().filter(char::is_ascii_digit) {
+            text.push(c);
+            cur.bump();
+            exp += 1;
+        }
+        if exp == 0 {
+            return Err(diag::float_malformed(&text, "digits are needed in the exponent", start));
+        }
+    }
+    // Anything alphanumeric glued to the literal (`1.5x`) is not silently split off.
+    if let Some(c) = cur.peek().filter(|c| c.is_alphanumeric() || *c == '_') {
+        text.push(c);
+        return Err(diag::float_malformed(&text, "unexpected character after the literal", start));
+    }
+    let v: f64 = text.parse().map_err(|_| diag::float_malformed(&text, "not a number", start))?;
+    if v.is_infinite() {
+        return Err(diag::float_malformed(&text, "the value is out of range for binary64", start));
+    }
+    Ok(Tok::Float(v.to_bits()))
 }
 
 #[cfg(test)]
@@ -558,5 +616,25 @@ mod tests {
             "`0..10` must be three tokens"
         );
         assert_eq!(toks("a.b"), vec![Tok::Ident("a".into()), Tok::Op("."), Tok::Ident("b".into()), Tok::Eof]);
+    }
+
+    #[test]
+    fn float_literal_tokens() {
+        // Bit patterns from the IEEE 754 binary64 layout: 1.5 = sign 0, exponent 1023 (0x3FF), fraction .5 (top bit).
+        assert_eq!(toks("1.5"), vec![Tok::Float(0x3FF8_0000_0000_0000), Tok::Eof]);
+        assert_eq!(toks("0.25"), vec![Tok::Float(0x3FD0_0000_0000_0000), Tok::Eof]);
+        // 0.1 rounds to nearest even: mantissa ...999A (Python `struct.pack('<d', 0.1)`).
+        assert_eq!(toks("0.1"), vec![Tok::Float(0x3FB9_9999_9999_999A), Tok::Eof]);
+        assert_eq!(toks("1.0e-3"), vec![Tok::Float(0x3F50_624D_D2F1_A9FC), Tok::Eof]);
+        assert_eq!(toks("2.5E+1"), vec![Tok::Float(0x4039_0000_0000_0000), Tok::Eof], "25.0");
+        // A range and a field access stay apart from floats.
+        assert_eq!(toks("0..10"), vec![Tok::Int(0), Tok::Op(".."), Tok::Int(10), Tok::Eof]);
+    }
+
+    #[test]
+    fn float_literal_malformed() {
+        for src in ["1.", ".5", "1e5", "1.e5", "1e999", "1.0e999", "1.5e", "1.5e+", "1.5e-x", "1.5x"] {
+            assert_eq!(lex(src).unwrap_err().code, "E0080", "`{src}` must be E0080");
+        }
     }
 }

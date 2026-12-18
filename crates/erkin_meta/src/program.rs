@@ -57,10 +57,12 @@ pub enum Kind {
     Continue,
     /// `fn(T, ..) -> R`: children = parameter types then the result type (if `int` is 1).
     TypeFn,
+    /// B4: a float literal; `int` holds the binary64 bit pattern. Last, so every older kind code stays as it was.
+    Float,
 }
 
 /// The node kind table: `is`, `kind` and `kind_code` use only this.
-const KINDS: [(Kind, &str); 33] = [
+const KINDS: [(Kind, &str); 34] = [
     (Kind::Program, "program"),
     (Kind::Fn, "fn"),
     (Kind::Param, "param"),
@@ -94,6 +96,7 @@ const KINDS: [(Kind, &str); 33] = [
     (Kind::Break, "break"),
     (Kind::Continue, "continue"),
     (Kind::TypeFn, "type_fn"),
+    (Kind::Float, "float"),
 ];
 
 /// Operator codes (plan 00-shared): `op(h)` and `op_code("name")` are the name's position in this
@@ -155,7 +158,7 @@ impl Kind {
     fn group(self) -> Group {
         use Kind::*;
         match self {
-            Int | Str | Name | Addr | Call | Unary | Binary | Field | Index | Cast => Group::Expr,
+            Int | Float | Str | Name | Addr | Call | Unary | Binary | Field | Index | Cast => Group::Expr,
             Block | Let | LetBuf | Assign | Set | Return | ExprStmt | If | Label | Goto | Raw | Break | Continue => Group::Stmt,
             Decl | Static | Fn => Group::Top,
             TypeName | TypePtr | TypeArray | TypeFn => Group::Type,
@@ -205,6 +208,7 @@ fn item_kind(item: &Item) -> Option<Kind> {
         Item::Node(n) => n.kind,
         Item::Expr(e) => match e {
             Expr::Int(..) => Kind::Int,
+            Expr::Float(..) => Kind::Float,
             Expr::Str(..) => Kind::Str,
             Expr::Name(..) => Kind::Name,
             Expr::AddrOf(..) | Expr::AddrOfPlace { .. } => Kind::Addr,
@@ -484,6 +488,11 @@ impl Build<'_, '_, '_, '_> {
                 n.int = Some(*v);
                 self.put(n, *s)
             }
+            Expr::Float(v, s) => {
+                let mut n = Node::new(Kind::Float);
+                n.int = Some(*v);
+                self.put(n, *s)
+            }
             Expr::Str(b, s) => {
                 let mut n = Node::new(Kind::Str);
                 n.extra = Extra::Bytes(b.clone());
@@ -701,6 +710,7 @@ pub(crate) fn node_expr(host: &Host, h: u64) -> Result<Expr, Diagnostic> {
     let k = |i| kid(host, n, h, i).and_then(|x| node_expr(host, x)).map(Box::new);
     Ok(match n.kind {
         Kind::Int => Expr::Int(n.int.unwrap_or(0), sp),
+        Kind::Float => Expr::Float(n.int.unwrap_or(0), sp),
         Kind::Str => match &n.extra {
             Extra::Bytes(b) => Expr::Str(b.clone(), sp),
             _ => Expr::Str(Vec::new(), sp),
@@ -1039,7 +1049,7 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
         MetaFn::IntValue => {
             let n = node(host, a[0])?;
             match n.kind {
-                Kind::Int | Kind::LetBuf | Kind::Static | Kind::TypeArray | Kind::TypeFn => Ok(n.int.unwrap_or(0)),
+                Kind::Int | Kind::Float | Kind::LetBuf | Kind::Static | Kind::TypeArray | Kind::TypeFn => Ok(n.int.unwrap_or(0)),
                 _ => Err(host.bad(fname, "an int, let_buf, static or type_array node", a[0])),
             }
         }

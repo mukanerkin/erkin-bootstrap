@@ -72,6 +72,15 @@ pub enum BinOp {
     Urem,
     Sdiv,
     Srem,
+    /// B4: binary64 arithmetic on words holding IEEE bit patterns (`fadd fsub fmul fdiv`).
+    Fadd,
+    Fsub,
+    Fmul,
+    Fdiv,
+    /// B4: `flt fle feq`: 0 or 1, 0 if either operand is NaN.
+    Flt,
+    Fle,
+    Feq,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +111,12 @@ pub enum Inst {
     Neg,
     /// a → bitwise not
     Not,
+    /// a → sqrt(a) (binary64 bits)
+    Fsqrt,
+    /// i → binary64 bits of the signed integer
+    Itof,
+    /// x → signed integer, truncating; NaN/out of range → 0x8000000000000000
+    Ftoi,
     /// addr → value (zero-extended)
     Load(Width),
     /// addr v → (leaves no value)

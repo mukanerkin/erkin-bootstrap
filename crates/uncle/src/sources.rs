@@ -286,7 +286,7 @@ impl Renamer<'_, '_> {
 
     fn expr(&self, e: &mut Expr) -> Result<(), Diagnostic> {
         match e {
-            Expr::Int(..) | Expr::Str(..) => Ok(()),
+            Expr::Int(..) | Expr::Float(..) | Expr::Str(..) => Ok(()),
             Expr::Name(name, span) | Expr::AddrOf(name, span) => self.name(name, *span),
             // The callee is always a global name (locals cannot be called).
             Expr::Call { name, args, span } => {
@@ -672,6 +672,8 @@ pub fn load_project_sources(
 struct ConstVal {
     neg: bool,
     value: u64,
+    /// B4: `value` is a binary64 bit pattern (a float literal).
+    float: bool,
 }
 
 /// Replaces the `const` definitions (with the names of the merged program) by their values and empties the list.
@@ -698,8 +700,9 @@ fn resolve_consts(prog: &mut Program) -> Result<(), Diagnostic> {
         let mut cur = c;
         let v = loop {
             match &cur.value {
-                ConstValue::Int(v, _) => break ConstVal { neg: false, value: *v },
-                ConstValue::Neg(v, _) => break ConstVal { neg: true, value: *v },
+                ConstValue::Int(v, _) => break ConstVal { neg: false, value: *v, float: false },
+                ConstValue::Float(v, _) => break ConstVal { neg: false, value: *v, float: true },
+                ConstValue::Neg(v, _) => break ConstVal { neg: true, value: *v, float: false },
                 ConstValue::Name(n, at) => {
                     let Some(&j) = index.get(n.as_str()) else {
                         return Err(diag::const_bad_value(&cur.name, *at));
@@ -759,6 +762,9 @@ struct ConstSubst<'t> {
 impl ConstSubst<'_> {
     /// The expression form of the value, with the position of the reference: `-literal` stays `-literal` as written.
     fn value(&self, v: ConstVal, at: Span) -> Expr {
+        if v.float {
+            return Expr::Float(v.value, at);
+        }
         let int = Expr::Int(v.value, at);
         if v.neg {
             Expr::Unary { op: UnOp::Neg, expr: Box::new(int), span: at }
@@ -770,7 +776,7 @@ impl ConstSubst<'_> {
     /// Size: a `const` value that is greater than zero and not negative.
     fn size(&self, name: &str, at: Span) -> Result<u64, Diagnostic> {
         match self.table.get(name) {
-            Some(v) if !v.neg && v.value > 0 => Ok(v.value),
+            Some(v) if !v.neg && !v.float && v.value > 0 => Ok(v.value),
             _ => Err(diag::size_needs_const(name, at)),
         }
     }
@@ -846,7 +852,7 @@ impl ConstSubst<'_> {
 
     fn expr(&self, e: &mut Expr) -> Result<(), Diagnostic> {
         match e {
-            Expr::Int(..) | Expr::Str(..) => Ok(()),
+            Expr::Int(..) | Expr::Float(..) | Expr::Str(..) => Ok(()),
             Expr::Name(n, at) => {
                 if let Some(&v) = self.table.get(n.as_str()) {
                     *e = self.value(v, *at);

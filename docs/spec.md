@@ -159,7 +159,7 @@ static FONT: [u8; FONT_SIZE] = [
 ### Built-in names
 
 They are not keywords, but cannot be defined as a user function or variable (E0008):
-`syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv call`.
+`syscall len load8 load16 load32 load64 store8 store16 store32 store64 udiv urem sdiv srem sar slt sle argc argv call fadd fsub fmul fdiv fsqrt flt fle feq itof ftoi`.
 
 - `syscall(nr, a0..a5)`: a Linux syscall, returns `rax` (at most 6 arguments, E0014).
 - `len("…")`: the **byte** count of a string literal (`len("ü")` = 2). Takes only a string literal (E0013).
@@ -171,6 +171,19 @@ They are not keywords, but cannot be defined as a user function or variable (E00
   139); on `target = vm` a `call` to an address that is not a function start is **E0076** and one with n
   arguments to a function that takes m is **E0077**. Native code is `call r64` (`FF /2`); W^X is unaffected.
   The `types` contract type-checks it (below).
+- **Floats (B4).** A float literal is `digits.digits[e|E[+|-]digits]` (`1.5`, `6.02e23`, `1.0e-3`); its value is
+  the correctly rounded binary64 bit pattern, held in an ordinary 64-bit word (the core stays untyped). `1.`,
+  `.5`, `1e5`, `1.e5` and a literal that overflows to infinity are **E0080**; a float literal in `raw`, a byte
+  `static` initializer or a `match` pattern is **E0081** (`match` reports it through `meta.error`, so it shows as
+  E0045 with `E0081:` at the start of the message). It is valid in expressions and as a `const` value; contracts
+  see it as node kind `float` (code 34, `int_value` is the bit pattern). The built-ins work on such words:
+  `fadd fsub fmul fdiv(a, b)`, `fsqrt(a)` (IEEE, round to nearest even), `flt fle feq(a, b)` (1 or 0; a NaN
+  operand gives 0; `feq(0.0, -0.0)` is 1), `itof(i)` (signed 64-bit integer → binary64) and `ftoi(x)` (truncates
+  toward zero; NaN or out of range gives `0x8000000000000000`). Native code uses SSE2 (`movq`, `addsd`, `subsd`,
+  `mulsd`, `divsd`, `sqrtsd`, `ucomisd`, `cvtsi2sd`, `cvttsd2si`) with the default MXCSR, so division by zero
+  gives ±infinity and never traps. `target = vm` gives the same bits, NaNs included: a NaN made from non-NaN
+  operands is `0xFFF8000000000000`, and a NaN operand is returned quieted (first NaN operand first). `-1.5` is
+  the core's unary minus on a word, so it is only meaningful with the `f64` type of the `types` contract.
 - `argc()`: the number of command-line arguments (including the program name; 1 for an empty call).
 - `argv(i)`: the address of the NUL-terminated string of argument `i`.
 - `raw [b, …] clobbers [r, …]`: the bytes are embedded as they are (0..=255, otherwise E0037). The clobbered
@@ -1070,6 +1083,8 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0077 | vm: `call` passes n arguments to a function that takes m (function name, n and m in the message) (B3) |
 | E0078 | `dbc`: `pre`/`post` is not at the start of the function body (reported as E0045 with `E0078` at the start of the message) (B3) |
 | E0079 | `dbc`: `result` in a function with no result, or a local/parameter named `result` hides it (same reporting) (B3) |
+| E0080 | malformed or out-of-range float literal (`1.` `.5` `1e5` `1.e5` `1e999`) (B4) |
+| E0081 | float literal where only integers are allowed: `raw`, a byte `static` initializer, a `match` pattern (B4) |
 
 A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 

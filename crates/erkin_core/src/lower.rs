@@ -8,9 +8,10 @@ use erkin_syntax::span::Span;
 use std::collections::HashMap;
 
 /// Built-ins that the user cannot define in any form (function, static, variable).
-pub const BUILTINS: [&str; 20] = [
+pub const BUILTINS: [&str; 30] = [
     "syscall", "len", "load8", "load16", "load32", "load64", "store8", "store16", "store32", "store64",
     "udiv", "urem", "sdiv", "srem", "sar", "slt", "sle", "argc", "argv", "call",
+    "fadd", "fsub", "fmul", "fdiv", "fsqrt", "flt", "fle", "feq", "itof", "ftoi",
 ];
 
 /// Registers allowed in `raw ... clobbers [..]` (`rsp`/`rbp` are left out for the frame).
@@ -324,6 +325,13 @@ fn named_binop(name: &str) -> Option<BinOp> {
         "srem" => Some(BinOp::Srem),
         "sar" => Some(BinOp::Sar),
         "slt" => Some(BinOp::Slt),
+        "fadd" => Some(BinOp::Fadd),
+        "fsub" => Some(BinOp::Fsub),
+        "fmul" => Some(BinOp::Fmul),
+        "fdiv" => Some(BinOp::Fdiv),
+        "flt" => Some(BinOp::Flt),
+        "fle" => Some(BinOp::Fle),
+        "feq" => Some(BinOp::Feq),
         "sle" => Some(BinOp::Sle),
         _ => None,
     }
@@ -348,7 +356,7 @@ fn stmt_span(s: &Stmt) -> Span {
 
 fn expr_span(e: &Expr) -> Span {
     match e {
-        Expr::Int(_, span) | Expr::Str(_, span) | Expr::Name(_, span) | Expr::AddrOf(_, span) => *span,
+        Expr::Int(_, span) | Expr::Float(_, span) | Expr::Str(_, span) | Expr::Name(_, span) | Expr::AddrOf(_, span) => *span,
         Expr::Call { span, .. }
         | Expr::Unary { span, .. }
         | Expr::Binary { span, .. }
@@ -555,7 +563,7 @@ impl FnCx<'_> {
 
     fn expr_inner(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         match e {
-            Expr::Int(v, _) => self.emit(Inst::PushInt(*v)),
+            Expr::Int(v, _) | Expr::Float(v, _) => self.emit(Inst::PushInt(*v)),
             Expr::Str(bytes, _) => {
                 let id = self.intern(bytes);
                 self.emit(Inst::PushStr(id));
@@ -695,6 +703,14 @@ impl FnCx<'_> {
                     self.expr(a)?;
                 }
                 self.emit(Inst::CallIndirect { args: args.len() as u32 - 1 });
+            }
+            "fsqrt" | "itof" | "ftoi" => {
+                self.args(name, 1, args, span)?;
+                self.emit(match name {
+                    "fsqrt" => Inst::Fsqrt,
+                    "itof" => Inst::Itof,
+                    _ => Inst::Ftoi,
+                });
             }
             "argc" => {
                 self.args(name, 0, args, span)?;

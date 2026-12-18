@@ -45,7 +45,7 @@ lib/decimal.erkin   Dec = i64 count of 1/10000; dec_parse(s: *u8, n: u64, out: *
 
 | Task | Content | Status |
 |---|---|---|
-| 1 | Core: float literal, `f*` built-ins, IR, x86 SSE2, VM bit-identity, E0080/E0081 | pending |
+| 1 | Core: float literal, `f*` built-ins, IR, x86 SSE2, VM bit-identity, E0080/E0081 | done (commit: filled in by the main session) |
 | 2 | `types`: `f64` type, literals, translation, `as` | pending (after 1) |
 | 3 | `lib/math`, `lib/fmt_f64`, `lib/mt19937` | pending (after 2) |
 | 4 | `lib/decimal` | pending (after 2; independent of 3) |

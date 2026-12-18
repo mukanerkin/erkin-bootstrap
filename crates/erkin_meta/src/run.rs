@@ -18,6 +18,7 @@
 
 use crate::host::user_name;
 use crate::vm::{arith, width_bytes, ArithError, GUARD};
+use erkin_core::float;
 use erkin_core::ir::{FuncId, Function, Inst, Module, Width};
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_syntax::span::Span;
@@ -404,6 +405,18 @@ pub fn run_program(module: &Module, args: &[Vec<u8>], io: &mut dyn ProgramIo) ->
             Inst::Not => {
                 let a = pop(&mut stack);
                 stack.push(!a);
+            }
+            Inst::Fsqrt => {
+                let a = pop(&mut stack);
+                stack.push(float::fsqrt(a));
+            }
+            Inst::Itof => {
+                let a = pop(&mut stack);
+                stack.push(float::itof(a));
+            }
+            Inst::Ftoi => {
+                let a = pop(&mut stack);
+                stack.push(float::ftoi(a));
             }
             Inst::Load(w) => {
                 let a = pop(&mut stack);

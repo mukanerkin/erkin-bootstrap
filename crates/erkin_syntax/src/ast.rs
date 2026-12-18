@@ -38,6 +38,8 @@ pub struct ConstDef {
 pub enum ConstValue {
     /// An integer literal or a character literal.
     Int(u64, Span),
+    /// A float literal: the binary64 bit pattern (B4).
+    Float(u64, Span),
     /// `-literal`; when substituted it stays `-literal` (for the type contract's literal rule).
     Neg(u64, Span),
     /// Another `const` name.
@@ -242,6 +244,8 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Int(u64, Span),
+    /// A float literal: the binary64 bit pattern (B4). The core treats it as that word; the `types` contract gives it type `f64`.
+    Float(u64, Span),
     Str(Vec<u8>, Span),
     Name(String, Span),
     Call { name: String, args: Vec<Expr>, span: Span },

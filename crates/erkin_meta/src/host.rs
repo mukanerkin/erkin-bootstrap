@@ -87,6 +87,7 @@ const BINOPS: [(&str, BinOp); 16] = [
 pub(crate) fn expr_span(e: &Expr) -> Span {
     match e {
         Expr::Int(_, s)
+        | Expr::Float(_, s)
         | Expr::Str(_, s)
         | Expr::Name(_, s)
         | Expr::AddrOf(_, s)

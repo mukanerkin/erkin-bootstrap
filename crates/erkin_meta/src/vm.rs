@@ -10,6 +10,7 @@
 //! `AddrLocal`/`AddrParam` work. The frame layout is the same as the code generator's:
 //! local `j` → `fp - 8(j+1)`, parameter `i` → `fp + 16 + 8(n-1-i)`.
 
+use erkin_core::float;
 use erkin_core::ir::{BinOp, FuncId, Function, Inst, MetaFn, Module, Width};
 use erkin_syntax::diag::{self, Diagnostic};
 
@@ -153,6 +154,13 @@ pub(crate) fn arith(op: BinOp, a: u64, b: u64) -> Result<u64, ArithError> {
         BinOp::Sdiv | BinOp::Srem if sa == i64::MIN && sb == -1 => return Err(ArithError::SignedOverflow),
         BinOp::Sdiv => (sa / sb) as u64,
         BinOp::Srem => (sa % sb) as u64,
+        BinOp::Fadd => float::fadd(a, b),
+        BinOp::Fsub => float::fsub(a, b),
+        BinOp::Fmul => float::fmul(a, b),
+        BinOp::Fdiv => float::fdiv(a, b),
+        BinOp::Flt => float::flt(a, b),
+        BinOp::Fle => float::fle(a, b),
+        BinOp::Feq => float::feq(a, b),
     })
 }
 
@@ -332,6 +340,18 @@ impl Vm {
                 Inst::Not => {
                     let a = pop(&mut stack, contract)?;
                     stack.push(!a);
+                }
+                Inst::Fsqrt => {
+                    let a = pop(&mut stack, contract)?;
+                    stack.push(float::fsqrt(a));
+                }
+                Inst::Itof => {
+                    let a = pop(&mut stack, contract)?;
+                    stack.push(float::itof(a));
+                }
+                Inst::Ftoi => {
+                    let a = pop(&mut stack, contract)?;
+                    stack.push(float::ftoi(a));
                 }
                 Inst::Load(w) => {
                     let a = pop(&mut stack, contract)?;

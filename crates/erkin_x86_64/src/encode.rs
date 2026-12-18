@@ -52,6 +52,18 @@ pub enum Cond {
     Ae,
     L,
     Le,
+    /// Parity clear (PF = 0): "ordered" after `ucomisd`.
+    Np,
+}
+
+/// Scalar double-precision SSE2 operations (`F2 0F op /r`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sse {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Sqrt,
 }
 
 /// Instruction emitter: bytes accumulate in `code`.
@@ -297,8 +309,66 @@ impl Asm {
             Cond::Ae => 0x3,
             Cond::L => 0xC,
             Cond::Le => 0xE,
+            Cond::Np => 0xB,
         };
         self.code.extend_from_slice(&[0x0F, 0x90 + cc, 0xC0]);
+    }
+
+    /// `setCC cl`: 0F 90+cc /0, rm = cl (ModRM C1).
+    pub fn setcc_cl(&mut self, c: Cond) {
+        self.setcc(c);
+        let n = self.code.len();
+        self.code[n - 1] = 0xC1;
+    }
+
+    /// `and al, cl`: 20 /r (AND r/m8, r8), reg = cl, rm = al.
+    pub fn and_al_cl(&mut self) {
+        self.code.extend_from_slice(&[0x20, 0xC8]);
+    }
+
+    /// `movq xmm, r64`: 66 REX.W 0F 6E /r (reg = xmm0..7, rm = the general register).
+    pub fn movq_xmm_r64(&mut self, x: u8, r: Reg) {
+        self.code.push(0x66);
+        self.rex_w(false, r.ext());
+        self.code.extend_from_slice(&[0x0F, 0x6E, 0xC0 | (x << 3) | r.low()]);
+    }
+
+    /// `movq r64, xmm`: 66 REX.W 0F 7E /r (reg = xmm0..7, rm = the general register).
+    pub fn movq_r64_xmm(&mut self, r: Reg, x: u8) {
+        self.code.push(0x66);
+        self.rex_w(false, r.ext());
+        self.code.extend_from_slice(&[0x0F, 0x7E, 0xC0 | (x << 3) | r.low()]);
+    }
+
+    /// `addsd/subsd/mulsd/divsd/sqrtsd dst, src` (xmm0..7): F2 0F 58/5C/59/5E/51 /r.
+    pub fn sse_sd(&mut self, op: Sse, dst: u8, src: u8) {
+        let opc = match op {
+            Sse::Add => 0x58,
+            Sse::Sub => 0x5C,
+            Sse::Mul => 0x59,
+            Sse::Div => 0x5E,
+            Sse::Sqrt => 0x51,
+        };
+        self.code.extend_from_slice(&[0xF2, 0x0F, opc, 0xC0 | (dst << 3) | src]);
+    }
+
+    /// `ucomisd a, b` (xmm0..7): 66 0F 2E /r.
+    pub fn ucomisd(&mut self, a: u8, b: u8) {
+        self.code.extend_from_slice(&[0x66, 0x0F, 0x2E, 0xC0 | (a << 3) | b]);
+    }
+
+    /// `cvtsi2sd xmm, r64`: F2 REX.W 0F 2A /r.
+    pub fn cvtsi2sd(&mut self, x: u8, r: Reg) {
+        self.code.push(0xF2);
+        self.rex_w(false, r.ext());
+        self.code.extend_from_slice(&[0x0F, 0x2A, 0xC0 | (x << 3) | r.low()]);
+    }
+
+    /// `cvttsd2si r64, xmm`: F2 REX.W 0F 2C /r (reg = the general register).
+    pub fn cvttsd2si(&mut self, r: Reg, x: u8) {
+        self.code.push(0xF2);
+        self.rex_w(r.ext(), false);
+        self.code.extend_from_slice(&[0x0F, 0x2C, 0xC0 | (r.low() << 3) | x]);
     }
 
     /// `movzx eax, al`: 0F B6 /r (a 32-bit write zeroes the upper half of rax).
@@ -517,6 +587,45 @@ mod tests {
         let off = a.call_rel32();
         assert_eq!(a.code, [0x50, 0xE8, 0, 0, 0, 0], "wrong bytes for call rel32");
         assert_eq!(off, 2, "the offset of the disp32 field must be 2");
+    }
+
+    #[test]
+    fn encode_sse2() {
+        // Intel SDM vol. 2. MOVQ xmm, r/m64 = 66 REX.W 0F 6E /r (reg = xmm, rm = gpr); MOVQ r/m64, xmm = 66 REX.W 0F 7E /r.
+        // movq xmm0, rax: ModRM 11 000 000 = C0. movq xmm1, rcx: 11 001 001 = C9. r9 needs REX.B: 49.
+        let enc = |f: &dyn Fn(&mut Asm)| {
+            let mut a = Asm::new();
+            f(&mut a);
+            a.code
+        };
+        assert_eq!(enc(&|a| a.movq_xmm_r64(0, Reg::Rax)), [0x66, 0x48, 0x0F, 0x6E, 0xC0], "movq xmm0, rax");
+        assert_eq!(enc(&|a| a.movq_xmm_r64(1, Reg::Rcx)), [0x66, 0x48, 0x0F, 0x6E, 0xC9], "movq xmm1, rcx");
+        assert_eq!(enc(&|a| a.movq_xmm_r64(1, Reg::R9)), [0x66, 0x49, 0x0F, 0x6E, 0xC9], "movq xmm1, r9");
+        // movq rax, xmm0: 11 000 000 = C0. movq rcx, xmm1: reg = xmm1 (001), rm = rcx (001) = C9. movq r9, xmm0: rm = r9 low bits 001 = C1, REX.B.
+        assert_eq!(enc(&|a| a.movq_r64_xmm(Reg::Rax, 0)), [0x66, 0x48, 0x0F, 0x7E, 0xC0], "movq rax, xmm0");
+        assert_eq!(enc(&|a| a.movq_r64_xmm(Reg::Rcx, 1)), [0x66, 0x48, 0x0F, 0x7E, 0xC9], "movq rcx, xmm1");
+        assert_eq!(enc(&|a| a.movq_r64_xmm(Reg::R9, 0)), [0x66, 0x49, 0x0F, 0x7E, 0xC1], "movq r9, xmm0");
+        // ADDSD F2 0F 58, SUBSD 5C, MULSD 59, DIVSD 5E, SQRTSD 51, all /r (reg = destination xmm, rm = source xmm).
+        // xmm0, xmm1: 11 000 001 = C1. xmm1, xmm0: 11 001 000 = C8. sqrtsd xmm0, xmm0: C0.
+        assert_eq!(enc(&|a| a.sse_sd(Sse::Add, 0, 1)), [0xF2, 0x0F, 0x58, 0xC1], "addsd xmm0, xmm1");
+        assert_eq!(enc(&|a| a.sse_sd(Sse::Sub, 0, 1)), [0xF2, 0x0F, 0x5C, 0xC1], "subsd xmm0, xmm1");
+        assert_eq!(enc(&|a| a.sse_sd(Sse::Mul, 0, 1)), [0xF2, 0x0F, 0x59, 0xC1], "mulsd xmm0, xmm1");
+        assert_eq!(enc(&|a| a.sse_sd(Sse::Div, 0, 1)), [0xF2, 0x0F, 0x5E, 0xC1], "divsd xmm0, xmm1");
+        assert_eq!(enc(&|a| a.sse_sd(Sse::Sqrt, 0, 0)), [0xF2, 0x0F, 0x51, 0xC0], "sqrtsd xmm0, xmm0");
+        assert_eq!(enc(&|a| a.sse_sd(Sse::Add, 1, 0)), [0xF2, 0x0F, 0x58, 0xC8], "addsd xmm1, xmm0");
+        // UCOMISD xmm1, xmm2/m64 = 66 0F 2E /r.
+        assert_eq!(enc(&|a| a.ucomisd(0, 1)), [0x66, 0x0F, 0x2E, 0xC1], "ucomisd xmm0, xmm1");
+        assert_eq!(enc(&|a| a.ucomisd(1, 0)), [0x66, 0x0F, 0x2E, 0xC8], "ucomisd xmm1, xmm0");
+        // CVTSI2SD xmm, r/m64 = F2 REX.W 0F 2A /r (reg = xmm, rm = gpr).
+        assert_eq!(enc(&|a| a.cvtsi2sd(0, Reg::Rax)), [0xF2, 0x48, 0x0F, 0x2A, 0xC0], "cvtsi2sd xmm0, rax");
+        assert_eq!(enc(&|a| a.cvtsi2sd(1, Reg::R9)), [0xF2, 0x49, 0x0F, 0x2A, 0xC9], "cvtsi2sd xmm1, r9");
+        // CVTTSD2SI r64, xmm/m64 = F2 REX.W 0F 2C /r (reg = gpr, rm = xmm); r9 as the reg needs REX.R: 4C.
+        assert_eq!(enc(&|a| a.cvttsd2si(Reg::Rax, 0)), [0xF2, 0x48, 0x0F, 0x2C, 0xC0], "cvttsd2si rax, xmm0");
+        assert_eq!(enc(&|a| a.cvttsd2si(Reg::R9, 1)), [0xF2, 0x4C, 0x0F, 0x2C, 0xC9], "cvttsd2si r9, xmm1");
+        // SETNP 0F 9B, SETE 0F 94 (rm = al: C0, cl: C1); AND r/m8, r8 = 20 /r: and al, cl: 11 001 000 = C8.
+        assert_eq!(enc(&|a| a.setcc(Cond::Np)), [0x0F, 0x9B, 0xC0], "setnp al");
+        assert_eq!(enc(&|a| a.setcc_cl(Cond::E)), [0x0F, 0x94, 0xC1], "sete cl");
+        assert_eq!(enc(&|a| a.and_al_cl()), [0x20, 0xC8], "and al, cl");
     }
 
     #[test]

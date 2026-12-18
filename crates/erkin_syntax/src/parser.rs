@@ -496,6 +496,10 @@ impl<'h> Parser<'h> {
                 self.bump();
                 ConstValue::Int(v, at)
             }
+            Tok::Float(v) => {
+                self.bump();
+                ConstValue::Float(v, at)
+            }
             Tok::Op("-") => {
                 self.bump();
                 match self.peek().clone() {
@@ -915,6 +919,7 @@ impl<'h> Parser<'h> {
                     p.bump();
                     Ok((v, at))
                 }
+                Tok::Float(_) => Err(diag::float_not_allowed("`raw` or a byte `static` initializer (they hold bytes)", at)),
                 _ => Err(p.unexpected("a byte (an integer)")),
             }
         })
@@ -1282,6 +1287,10 @@ impl<'h> Parser<'h> {
                 self.bump();
                 Ok(Expr::Int(v, span))
             }
+            Tok::Float(v) => {
+                self.bump();
+                Ok(Expr::Float(v, span))
+            }
             Tok::Str(b) => {
                 self.bump();
                 Ok(Expr::Str(b, span))
@@ -1415,6 +1424,7 @@ mod tests {
     fn show(e: &Expr) -> String {
         match e {
             Expr::Int(v, _) => v.to_string(),
+            Expr::Float(v, _) => format!("f{v:#x}"),
             Expr::Str(..) => "str".into(),
             Expr::Name(n, _) => n.clone(),
             Expr::AddrOf(n, _) => format!("&{n}"),
@@ -1735,7 +1745,7 @@ mod tests {
     fn dot_is_a_field_in_applications() {
         // M4: `a.b` is now a `Field`; a leading `.` is still outside the core.
         assert_eq!(show(&ret("a.b")), "a.b");
-        assert_eq!(parse("fn main() { return .5 }").unwrap_err().code, "E0006");
+        assert_eq!(parse("fn main() { return .x }").unwrap_err().code, "E0006");
     }
 
     #[test]

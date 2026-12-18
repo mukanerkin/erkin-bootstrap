@@ -5,7 +5,7 @@
 //! `[rbp + 16 + 8*(n-1-i)]`, local `j` at `[rbp - 8*(j+1)]`.
 
 use crate::elf::{layout_data, write_elf_data};
-use crate::encode::{Asm, Cond, Reg};
+use crate::encode::{Asm, Cond, Reg, Sse};
 use erkin_core::ir::{BinOp, Function, Inst, Module};
 
 /// Syscall argument registers (`a0..a5`).
@@ -136,6 +136,25 @@ fn emit_function(
                 a.not(Reg::Rax);
                 a.push(Reg::Rax);
             }
+            Inst::Fsqrt => {
+                a.pop(Reg::Rax);
+                a.movq_xmm_r64(0, Reg::Rax);
+                a.sse_sd(Sse::Sqrt, 0, 0);
+                a.movq_r64_xmm(Reg::Rax, 0);
+                a.push(Reg::Rax);
+            }
+            Inst::Itof => {
+                a.pop(Reg::Rax);
+                a.cvtsi2sd(0, Reg::Rax);
+                a.movq_r64_xmm(Reg::Rax, 0);
+                a.push(Reg::Rax);
+            }
+            Inst::Ftoi => {
+                a.pop(Reg::Rax);
+                a.movq_xmm_r64(0, Reg::Rax);
+                a.cvttsd2si(Reg::Rax, 0);
+                a.push(Reg::Rax);
+            }
             Inst::Load(w) => {
                 a.pop(Reg::Rax);
                 a.load_rax(*w);
@@ -231,6 +250,40 @@ fn emit_bin(a: &mut Asm, op: BinOp) {
         BinOp::Uge => cmp(a, Cond::Ae),
         BinOp::Slt => cmp(a, Cond::L),
         BinOp::Sle => cmp(a, Cond::Le),
+        // B4: a in xmm0 (the first operand, so SSE2 NaN propagation matches the vm), b in xmm1.
+        BinOp::Fadd | BinOp::Fsub | BinOp::Fmul | BinOp::Fdiv => {
+            a.movq_xmm_r64(0, Reg::Rax);
+            a.movq_xmm_r64(1, Reg::Rcx);
+            a.sse_sd(
+                match op {
+                    BinOp::Fadd => Sse::Add,
+                    BinOp::Fsub => Sse::Sub,
+                    BinOp::Fmul => Sse::Mul,
+                    _ => Sse::Div,
+                },
+                0,
+                1,
+            );
+            a.movq_r64_xmm(Reg::Rax, 0);
+        }
+        // `ucomisd b, a` then `seta`/`setae`: CF = 1 when unordered, so a NaN operand gives 0.
+        BinOp::Flt | BinOp::Fle => {
+            a.movq_xmm_r64(0, Reg::Rax);
+            a.movq_xmm_r64(1, Reg::Rcx);
+            a.ucomisd(1, 0);
+            a.setcc(if op == BinOp::Flt { Cond::A } else { Cond::Ae });
+            a.movzx_eax_al();
+        }
+        // ZF = 1 and PF = 0 (PF = 1 means unordered).
+        BinOp::Feq => {
+            a.movq_xmm_r64(0, Reg::Rax);
+            a.movq_xmm_r64(1, Reg::Rcx);
+            a.ucomisd(0, 1);
+            a.setcc_cl(Cond::E);
+            a.setcc(Cond::Np);
+            a.and_al_cl();
+            a.movzx_eax_al();
+        }
         BinOp::Udiv | BinOp::Urem => {
             a.xor_edx_edx();
             a.div(Reg::Rcx);

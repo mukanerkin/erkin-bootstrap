@@ -27,7 +27,7 @@ impl Diagnostic {
 pub fn describe(tok: &Tok) -> String {
     match tok {
         Tok::Ident(n) => format!("`{n}`"),
-        Tok::Int(_) => "a number".to_string(),
+        Tok::Int(_) | Tok::Float(_) => "a number".to_string(),
         Tok::Str(_) => "a string".to_string(),
         Tok::At => "`@`".to_string(),
         Tok::LParen => "`(`".to_string(),
@@ -721,6 +721,16 @@ pub fn vm_call_arity(callee: &str, given: u64, want: u64, func: &str, span: Opti
     maybe_at("E0077", format!("vm: `call` passes {given} arguments to `{callee}`, which takes {want}{}", in_fn(func)), span)
 }
 
+/// B4: a float literal that is not `digits.digits[e[+-]digits]` or that overflows binary64.
+pub fn float_malformed(text: &str, why: &str, span: Span) -> Diagnostic {
+    at("E0080", format!("malformed float literal `{text}`: {why} (a float literal is `digits.digits` with an optional exponent, e.g. `1.5`, `6.02e23`)"), span)
+}
+
+/// B4: a float literal where only integers may be written (`what`: `raw`, a byte `static` initializer, a `match` pattern).
+pub fn float_not_allowed(what: &str, span: Span) -> Diagnostic {
+    at("E0081", format!("a float literal is not allowed in {what}"), span)
+}
+
 pub fn vm_compile_only() -> Diagnostic {
     bare("E0070", "the `vm` target works only with `run` and `test`; `compile` needs a machine-code target".to_string())
 }
@@ -793,6 +803,8 @@ mod tests {
             (function_is_address("f", s).code, "E0036"),
             (vm_call_bad_address(12345, "main", None).code, "E0076"),
             (vm_call_arity("add", 1, 2, "main", None).code, "E0077"),
+            (float_malformed("1.", "digits are needed after the dot", s).code, "E0080"),
+            (float_not_allowed("`raw`", s).code, "E0081"),
             (raw_byte_range(300, s).code, "E0037"),
             (bad_clobber("rsp", s).code, "E0038"),
             (static_size_zero("buf", s).code, "E0039"),
