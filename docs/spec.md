@@ -694,7 +694,7 @@ declaration, and to `e.f`, `e[i]` and `&e.f`/`&e[i]`; it turns the typed program
 the annotations. It is written entirely in Erkin, in the `program` hook (`uses [while, for]`). An `@metal` program
 without type annotations gives a byte-identical binary with `contracts = []` and with `[types]`.
 
-**Types:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, pointer `*T`, array `[T; N]` (N > 0) and `struct` names. The
+**Types:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, `f64` (B4, below), pointer `*T`, array `[T; N]` (N > 0) and `struct` names. The
 `word` type is everything left unannotated (64 bits, behaves as unsigned). `T` can be any type. An unknown name is
 a diagnostic.
 
@@ -873,6 +873,42 @@ result. It is used for locals, parameters, struct fields and array elements.
 - Sugar: when `p` is a **local or parameter** of function type, `p(x)` is `call(p, x)`. A field or an element
   is called with `call(s.f, x)` / `call(t[i], x)`; `s.f(x)` would need a call on an arbitrary expression in the
   core, which is new syntax and is not added. Without `types`, `p(x)` stays an unknown function.
+
+#### `f64` (B4)
+
+`types` gives binary64 a type: `f64` (8 bytes; locals, parameters, results, struct fields, arrays, pointers, typed
+scalar statics). The core stays untyped: an `f64` value is the 64-bit word holding its IEEE bits, and the contract
+turns every operation into the core's `f*` built-ins (SSE2 natively, bit-identical on `vm`).
+
+- **Literals.** A float literal (`1.5`) has type `f64`; it does not convert to an integer type (`let n: u64 = 1.5`
+  names `f64` and `u64`). An integer literal or `-literal` in an `f64` context is converted at compile time when
+  `|v| <= 2^53` (`let x: f64 = 2` is `2.0`, `x + 1` is `x + 1.0`); a larger one is a diagnostic. Only literals
+  convert: `2 + 3`, a comparison or a `&&` result in an `f64` context is a diagnostic (write `2.0 + 3.0` or `as f64`).
+- **No implicit integer ↔ `f64`.** `u64`, `i32`, … never convert to `f64` or back, and `n + x`, `n < x` are not
+  unified (the message suggests `as f64`). `f64 → word` is implicit like every type (that is how a library reads
+  the bits: `let w: word = x`); `word → f64` only in `@metal`. A static with an `f64` initial value (`static k: f64
+  = 2`) is a diagnostic (assign at run time); `static g: f64` without a value works.
+- **Translation:**
+
+| Operation on `f64` | Becomes |
+|---|---|
+| `a + b`, `a - b`, `a * b`, `a / b` | `fadd`, `fsub`, `fmul`, `fdiv` |
+| unary `-x` | `x ^ 0x8000000000000000` (exact on `-0.0` and NaN; a literal is folded) |
+| `a < b`, `a <= b` | `flt(a, b)`, `fle(a, b)` |
+| `a > b`, `a >= b` | `flt(b, a)`, `fle(b, a)` |
+| `a == b`, `a != b` | `feq(a, b)`, `feq(a, b) == 0` (so `NaN != NaN` is 1, `NaN == NaN` is 0) |
+
+  `% & | ^ ~ << >> && ||` on `f64` are diagnostics naming the operator and the operand types.
+- **`e as T`.** Integer → `f64`: `itof`, correctly rounded; a `u64`/`word` source is converted so that values ≥ 2^63
+  are still correctly rounded (the shifted-out bit is folded in as a sticky bit, then the exact scale by 2.0). That
+  form reads its source several times, so a source that calls a function (other than `load8/16/32/64`) is a
+  diagnostic: store it in a `let` first. `f64` → integer: `ftoi` (truncates toward zero; NaN or out of range gives
+  `0x8000000000000000`), then the usual narrowing (`300.7 as u8` is 44). A program that must catch the out-of-range
+  case checks first (with `dbc`). `as` between a pointer or function type and `f64` is a diagnostic.
+- **Types of the `f` built-ins.** `fadd fsub fmul fdiv fsqrt` take `f64` arguments and give `f64`; `flt fle feq`
+  take `f64` and give a 0/1 result (like a comparison); `ftoi` takes `f64` and gives `i64`; `itof` takes an integer
+  (not `f64`) and gives `f64`. An argument of another type is the usual "does not convert implicitly" diagnostic.
+- `const PI = 3.141592653589793` works through the core's `const` and has type `f64` where it is used.
 
 ### Errors in expanded code
 

@@ -23,7 +23,8 @@
 // values sign-extended. For a narrow type, `& mask` or `sar(x << k, k)` after every operation.
 //
 // Type codes: 1 u8, 2 u16, 3 u32, 4 u64, 5 i8, 6 i16, 7 i32, 8 i64, 9 word,
-// 10 literal (not bound yet: it is bound with a range check once the context is known).
+// 10 literal (not bound yet: it is bound with a range check once the context is known),
+// 11 f64 (B4: a scalar of 8 bytes holding the IEEE binary64 bits; operations become the core's `f*` built-ins).
 // 100 and above are composite types: entry `code - 100` of the type table is `[class, a, b]`;
 // class 1 pointer (a = element type), 2 array (a = element, b = N), 3 struct (a = struct definition),
 // 4 function pointer (a = the signature list `[result, param1, ..]`, as in the `sigs` table; 8 bytes, a scalar).
@@ -152,6 +153,7 @@ contract types {
         if t == 7 { return "i32" }
         if t == 8 { return "i64" }
         if t == 9 { return "word" }
+        if t == 11 { return "f64" }
         return "literal"
     }
 
@@ -168,11 +170,12 @@ contract types {
             if meta.name_eq(tn, "i32") { return 7 }
             if meta.name_eq(tn, "i64") { return 8 }
             if meta.name_eq(tn, "word") { return 9 }
+            if meta.name_eq(tn, "f64") { return 11 }
             let st = struct_code(tn, c)
             if st != 0 {
                 return st
             }
-            meta.error(tn, "unknown type name `{name}`; integer types: u8 u16 u32 u64 i8 i16 i32 i64 word, or a `struct` name")
+            meta.error(tn, "unknown type name `{name}`; integer types: u8 u16 u32 u64 i8 i16 i32 i64 word, the float type f64, or a `struct` name")
         }
         if k == 33 {
             return fn_type(tn, c)
@@ -469,7 +472,7 @@ contract types {
     }
 
     fn is_builtin_type(h) {
-        return meta.name_eq(h, "u8") || meta.name_eq(h, "u16") || meta.name_eq(h, "u32") || meta.name_eq(h, "u64") || meta.name_eq(h, "i8") || meta.name_eq(h, "i16") || meta.name_eq(h, "i32") || meta.name_eq(h, "i64") || meta.name_eq(h, "word")
+        return meta.name_eq(h, "u8") || meta.name_eq(h, "u16") || meta.name_eq(h, "u32") || meta.name_eq(h, "u64") || meta.name_eq(h, "i8") || meta.name_eq(h, "i16") || meta.name_eq(h, "i32") || meta.name_eq(h, "i64") || meta.name_eq(h, "word") || meta.name_eq(h, "f64")
     }
 
     // C layout: every field is rounded up to its own alignment; the size is a multiple of the largest alignment.
@@ -694,6 +697,9 @@ contract types {
     // An initial value item: `literal` or `-literal`, must fit T. As many bytes as T's size
     // (two's complement, little-endian) are appended to the `bytes` list.
     fn init_elem(s, h, t, bytes, c) {
+        if t == 11 {
+            init_fail(s, h, "` has type f64: a typed static cannot have an f64 initial value; assign it at run time", c)
+        }
         let v = 0
         let neg = 0
         let lit = h
@@ -754,6 +760,10 @@ contract types {
             }
             return 0
         }
+        // f64 and the integers never convert implicitly (`as` does it).
+        if s == 11 || t == 11 {
+            return 0
+        }
         if bits(s) >= bits(t) {
             return 0
         }
@@ -771,6 +781,9 @@ contract types {
         if load64(c) == 0 {
             if a == 9 { return b }
             if b == 9 { return a }
+        }
+        if a == 11 || b == 11 {
+            return 0
         }
         if conv(a, b, c) {
             return b
@@ -796,6 +809,9 @@ contract types {
         let k = meta.kind(h)
         if k == 18 {
             return 10
+        }
+        if k == 34 {
+            return 11
         }
         if k == 20 {
             return ntype(ninfo(h, c))
@@ -823,6 +839,12 @@ contract types {
         }
         if k == 23 {
             let t = infer(meta.child(h, 0), c)
+            if t == 11 {
+                if meta.op(h) != 2 {
+                    f64_op_fail(h, meta.op(h), t, t, c)
+                }
+                return 11
+            }
             if t > 10 {
                 msg_start(c)
                 msg_str(c, "a unary operator cannot be used on type ")
@@ -850,6 +872,11 @@ contract types {
     fn binary_type(h, c) {
         let o = meta.op(h)
         if o == 17 || o == 18 {
+            let la = infer(meta.child(h, 0), c)
+            let lb = infer(meta.child(h, 1), c)
+            if la == 11 || lb == 11 {
+                f64_op_fail(h, o, la, lb, c)
+            }
             return 10
         }
         let a = infer(meta.child(h, 0), c)
@@ -866,6 +893,9 @@ contract types {
         if is_ptr(a, c) && (o == 1 || o == 2) && b <= 10 {
             ptr_arith_layer(h, c)
             return a
+        }
+        if (o == 7 || o == 8) && (a == 11 || b == 11) {
+            f64_op_fail(h, o, a, b, c)
         }
         if o == 7 || o == 8 {
             if a > 10 || b > 10 {
@@ -885,10 +915,47 @@ contract types {
             msg_str(c, " cannot be unified; convert one of them with `as`")
             msg_fail(h, c)
         }
+        if u == 11 && (o == 4 || o == 5 || o == 6 || o == 16) {
+            f64_op_fail(h, o, a, b, c)
+        }
         if o >= 9 && o <= 14 {
             return 10
         }
         return u
+    }
+
+    // The operator's text, for messages (codes as in `meta.op`).
+    fn opstr(o) {
+        if o == 1 { return "+" }
+        if o == 2 { return "-" }
+        if o == 3 { return "*" }
+        if o == 4 { return "&" }
+        if o == 5 { return "|" }
+        if o == 6 { return "^" }
+        if o == 7 { return "<<" }
+        if o == 8 { return ">>" }
+        if o == 15 { return "/" }
+        if o == 16 { return "%" }
+        if o == 17 { return "&&" }
+        if o == 18 { return "||" }
+        if o == 19 { return "~" }
+        return "?"
+    }
+
+    // An operator that f64 does not have (`% & | ^ ~ << >> && ||`): names the operator and the operand types.
+    fn f64_op_fail(h, o, a, b, c) {
+        msg_start(c)
+        msg_str(c, "the operator `")
+        msg_str(c, opstr(o))
+        msg_str(c, "` does not exist for f64 (operand types ")
+        msg_type(c, a)
+        if o != 19 {
+            msg_str(c, " and ")
+            msg_type(c, b)
+        }
+        msg_str(c, "); f64 has `+ - * /`, unary `-` and the comparisons")
+        msg_fail(h, c)
+        return 0
     }
 
     // Pointer arithmetic is forbidden in `@app`/`@script` (`p[i]` is allowed).
@@ -935,6 +1002,9 @@ contract types {
         if meta.name_eq(h, "load32") { return 3 }
         if meta.name_eq(h, "load64") { return 4 }
         if meta.name_eq(h, "syscall") { return 8 }
+        if f_builtin(h) == 3 { return 10 }
+        if f_builtin(h) == 4 { return 8 }
+        if f_builtin(h) != 0 { return 11 }
         if meta.name_eq(h, "argc") { return 4 }
         if meta.name_eq(h, "len") { return 4 }
         if meta.name_eq(h, "argv") { return intern(1, 1, 0, c) }
@@ -947,6 +1017,11 @@ contract types {
     fn lower_expr(h, t, c) {
         let s = infer(h, c)
         if s == 10 {
+            if t == 11 && is_int_lit(h) == 0 {
+                msg_start(c)
+                msg_str(c, "only an integer literal (`2`, `-3`) converts to f64 implicitly; write a float literal (`2.0`) or `as f64` for this expression")
+                msg_fail(h, c)
+            }
             lower_at(h, t, c)
             return 0
         }
@@ -956,6 +1031,46 @@ contract types {
             wrap(h, t)
         }
         return 0
+    }
+
+    // An integer literal or `-literal` (the only expressions that convert to f64 implicitly).
+    fn is_int_lit(h) {
+        let k = meta.kind(h)
+        if k == 18 {
+            return 1
+        }
+        return k == 23 && meta.op(h) == 2 && meta.kind(meta.child(h, 0)) == 18
+    }
+
+    // The sign bit of a binary64 value.
+    fn sign_bit() {
+        return 0x8000000000000000
+    }
+
+    // The f built-ins of the core: 1 `fadd fsub fmul fdiv fsqrt` (f64 arguments, f64 result), 2 `itof` (integer
+    // argument, f64 result), 3 `flt fle feq` (f64 arguments, 0/1), 4 `ftoi` (f64 argument, i64 result); 0 otherwise.
+    fn f_builtin(h) {
+        if meta.name_eq(h, "fadd") || meta.name_eq(h, "fsub") || meta.name_eq(h, "fmul") || meta.name_eq(h, "fdiv") || meta.name_eq(h, "fsqrt") {
+            return 1
+        }
+        if meta.name_eq(h, "itof") {
+            return 2
+        }
+        if meta.name_eq(h, "flt") || meta.name_eq(h, "fle") || meta.name_eq(h, "feq") {
+            return 3
+        }
+        if meta.name_eq(h, "ftoi") {
+            return 4
+        }
+        return 0
+    }
+
+    // `u64 → f64` bits at compile time, correctly rounded (the same steps as the code generated for `as`).
+    fn u2f(v) {
+        if v >> 63 == 0 {
+            return itof(v)
+        }
+        return fmul(itof((v >> 1) | (v & 1)), 0x4000000000000000)
     }
 
     // Lowers expression `h` in its own type (a literal without context is u64).
@@ -1073,6 +1188,15 @@ contract types {
                 return 0
             }
             lower_expr(a, t, c)
+            if t == 11 {
+                // A sign flip is exact, also on -0.0 and NaN.
+                if meta.kind(a) == 34 {
+                    meta.replace(h, meta.int(meta.int_value(a) ^ sign_bit()))
+                    return 0
+                }
+                meta.replace(h, meta.binary("^", a, meta.int(sign_bit())))
+                return 0
+            }
             wrap(h, t)
             return 0
         }
@@ -1112,6 +1236,17 @@ contract types {
         }
         lower_expr(a, t, c)
         lower_expr(b, t, c)
+        if t == 11 {
+            let fargs = meta.list()
+            meta.list_push(fargs, a)
+            meta.list_push(fargs, b)
+            let fname = "fadd"
+            if o == 2 { fname = "fsub" }
+            if o == 3 { fname = "fmul" }
+            if o == 15 { fname = "fdiv" }
+            meta.replace(h, meta.call(fname, fargs))
+            return 0
+        }
         if o == 15 || o == 16 {
             return lower_div(h, o, a, b, t)
         }
@@ -1149,6 +1284,9 @@ contract types {
         let u = concrete(unify(infer(a, c), infer(b, c), c))
         lower_expr(a, u, c)
         lower_expr(b, u, c)
+        if u == 11 {
+            return lower_fcompare(h, o, a, b)
+        }
         if signed(u) == 0 || o <= 10 {
             return 0
         }
@@ -1164,6 +1302,29 @@ contract types {
             meta.replace(h, meta.call("slt", args))
         } else {
             meta.replace(h, meta.call("sle", args))
+        }
+        return 0
+    }
+
+    // f64 comparison: `feq flt fle` (a NaN operand gives 0); `a > b` is `flt(b, a)`, `a >= b` is `fle(b, a)`;
+    // `a != b` is `feq(a, b) == 0`, so `NaN != NaN` is 1.
+    fn lower_fcompare(h, o, a, b) {
+        let args = meta.list()
+        if o <= 12 {
+            meta.list_push(args, a)
+            meta.list_push(args, b)
+        } else {
+            meta.list_push(args, b)
+            meta.list_push(args, a)
+        }
+        if o == 9 {
+            meta.replace(h, meta.call("feq", args))
+        } else if o == 10 {
+            meta.replace(h, meta.binary("==", meta.call("feq", args), meta.int(0)))
+        } else if o == 11 || o == 13 {
+            meta.replace(h, meta.call("flt", args))
+        } else {
+            meta.replace(h, meta.call("fle", args))
         }
         return 0
     }
@@ -1206,6 +1367,9 @@ contract types {
             msg_str(c, " with `as`; structs and arrays are not converted, their pointers are")
             msg_fail(h, c)
         }
+        if (s == 11 || t == 11) && s != t {
+            return lower_f64_cast(h, a, s, t, c)
+        }
         if is_ptr(s, c) != is_ptr(t, c) && load64(c) >= 2 {
             meta.error(h, "an integer ↔ pointer `as` conversion is forbidden in the `@app` and `@script` layers")
         }
@@ -1215,6 +1379,84 @@ contract types {
             wrap(h, t)
         }
         return 0
+    }
+
+    // `as` between f64 and an integer (s != t, one of them is f64). f64 → integer: `ftoi` (truncates toward
+    // zero; NaN or out of range gives 0x8000000000000000), then the usual narrowing. Integer → f64: `itof`;
+    // a `u64`/`word` source is converted so that values >= 2^63 are still correctly rounded.
+    fn lower_f64_cast(h, a, s, t, c) {
+        if s >= 100 || t >= 100 {
+            msg_start(c)
+            msg_str(c, "a value of type ")
+            msg_type(c, s)
+            msg_str(c, " does not convert to ")
+            msg_type(c, t)
+            msg_str(c, " with `as`; f64 converts only to and from integers")
+            msg_fail(h, c)
+        }
+        let args = meta.list()
+        if t != 11 {
+            lower_expr(a, s, c)
+            meta.list_push(args, a)
+            meta.replace(h, meta.call("ftoi", args))
+            wrap(h, t)
+            return 0
+        }
+        if s == 4 || s == 9 {
+            if meta.kind(a) == 18 {
+                meta.replace(h, meta.int(u2f(meta.int_value(a))))
+                return 0
+            }
+            if is_pure(a) == 0 {
+                msg_start(c)
+                msg_str(c, "the conversion of a `")
+                type_text(c, s)
+                msg_str(c, "` value to f64 reads its source more than once (it must be correctly rounded above 2^63); store the source in a `let` first")
+                msg_fail(h, c)
+            }
+            lower_expr(a, s, c)
+            // With top = a >> 63 (0 or 1): y = (a >> top) | (a & top) folds the shifted-out bit in as a sticky
+            // bit, itof(y) rounds once, and the result is multiplied by 1.0 or 2.0 (exact): bits(1.0) + (top << 52).
+            let top = meta.binary(">>", a, meta.int(63))
+            let y = meta.binary("|", meta.binary(">>", a, top), meta.binary("&", a, top))
+            let ya = meta.list()
+            meta.list_push(ya, y)
+            let scale = meta.binary("+", meta.int(0x3FF0000000000000), meta.binary("<<", top, meta.int(52)))
+            let fa = meta.list()
+            meta.list_push(fa, meta.call("itof", ya))
+            meta.list_push(fa, scale)
+            meta.replace(h, meta.call("fmul", fa))
+            return 0
+        }
+        lower_expr(a, s, c)
+        meta.list_push(args, a)
+        meta.replace(h, meta.call("itof", args))
+        return 0
+    }
+
+    // An expression whose evaluation has no side effect and can be repeated: names, literals, operators,
+    // fields, indexes, `&`, `as` and the `loadN` reads over such operands. Checked before lowering.
+    fn is_pure(h) {
+        let k = meta.kind(h)
+        if k == 18 || k == 19 || k == 20 || k == 34 {
+            return 1
+        }
+        if k == 22 {
+            if meta.name_eq(h, "load8") == 0 && meta.name_eq(h, "load16") == 0 && meta.name_eq(h, "load32") == 0 && meta.name_eq(h, "load64") == 0 {
+                return 0
+            }
+        } else if k != 21 && k != 23 && k != 24 && k != 25 && k != 26 && k != 27 {
+            return 0
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            if is_pure(meta.child(h, i)) == 0 {
+                return 0
+            }
+            i = i + 1
+        }
+        return 1
     }
 
     // Call: for a user function the arguments are checked against the parameter types; built-ins
@@ -1247,9 +1489,24 @@ contract types {
         }
         let n = meta.child_count(h)
         let i = 0
+        let fb = f_builtin(h)
         while i < n {
             let a = meta.child(h, i)
-            if sig != 0 && i + 1 < meta.list_len(sig) {
+            if sig == 0 && fb != 0 {
+                // The f built-ins: f64 arguments (`itof` takes an integer).
+                if fb == 2 {
+                    if infer(a, c) == 11 {
+                        msg_start(c)
+                        msg_str(c, "`itof` takes an integer, found a value of type ")
+                        msg_type(c, 11)
+                        msg_str(c, "; convert it with `as`")
+                        msg_fail(a, c)
+                    }
+                    lower_own(a, c)
+                } else {
+                    coerce(a, 11, c)
+                }
+            } else if sig != 0 && i + 1 < meta.list_len(sig) {
                 coerce(a, meta.list_get(sig, i + 1), c)
             } else {
                 let at = infer(a, c)
@@ -1306,6 +1563,25 @@ contract types {
     // Literal range: a diagnostic if `v` (`-v` when neg) does not fit T. word takes any literal.
     fn check_lit(h, v, neg, t, c) {
         if t == 9 {
+            return 0
+        }
+        if t == 11 {
+            // An integer literal in an f64 context: exact up to 2^53, replaced by the binary64 bits.
+            if v > 9007199254740992 {
+                msg_start(c)
+                msg_str(c, "the literal `")
+                if neg {
+                    msg_str(c, "-")
+                }
+                msg_num(c, v)
+                msg_str(c, "` is not exactly representable as type `f64` (|value| must be at most 2^53); write it as a float literal or convert with `as`")
+                msg_fail(h, c)
+            }
+            let fv = itof(v)
+            if neg && v != 0 {
+                fv = fv ^ sign_bit()
+            }
+            meta.replace(h, meta.int(fv))
             return 0
         }
         let ok = 0
