@@ -1,0 +1,32 @@
+=== gudum: ates-unut gudum simulasyonu ===
+Sonuc: HEDEF VURULDU
+Sure: 9.67 s (967 adim)
+En yakin mesafe: 3.37 m
+
+                                                               o
+                                                             ##o
+                                                           ### o
+                                                         ###   o
+                                                        ##     o
+                                                      ###      o
+                                                    ###        o
+                                                  ###          o
+                                                 ##            o
+                                               ###             o
+                                             ###               o
+                                           ###                 o
+                                         ###                   o
+                                       ###                     o
+                                     ###                       o
+                                   ###                         o
+                                 ###                           o
+                              ####                             o
+                            ###                                o
+                         ###                                    
+                     #####                                      
+                  ####                                          
+            ######                                              
+#############                                                   
+(# = onleyici, o = hedef)
+
+Yorunge yorunge.csv'ye yazildi (968 nokta).

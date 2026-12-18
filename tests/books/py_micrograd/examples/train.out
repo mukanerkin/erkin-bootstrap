@@ -1,0 +1,13 @@
+parametre sayısı: 41
+adım   0  kayıp 5.278844
+adım  20  kayıp 0.110623
+adım  40  kayıp 0.037652
+adım  60  kayıp 0.021368
+adım  80  kayıp 0.014577
+adım  99  kayıp 0.011071
+
+son tahminler (hedef):
+  +0.965  (+1)
+  -0.937  (-1)
+  -0.956  (-1)
+  +0.938  (+1)

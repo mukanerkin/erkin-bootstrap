@@ -224,6 +224,18 @@ fn book_runner_sample() {
     assert_eq!(count, 4, "sample_hello: two examples must run on two targets");
 }
 
+/// Stage 4 acceptance (design b4 §3): the three float/decimal ports print byte for byte the output frozen from the
+/// book's own toolchain (C `gcc`, Python 3.12, Go 1.27), on both targets. A named test so that a missing or
+/// renamed port cannot pass silently (`book_examples_on_two_targets` only runs what exists).
+#[test]
+fn book_stage4_ports() {
+    for name in ["c_guidance", "py_micrograd", "go_inventory_decimal"] {
+        let (count, errors) = run_books(&root().join("tests/books"), Some(name));
+        assert!(errors.is_empty(), "{name}: {}", errors.join("\n"));
+        assert_eq!(count, 2, "{name}: one example on two targets must run");
+    }
+}
+
 // ---- Layout errors: in a temporary book directory ----
 
 /// Puts a copy of the sample port into a temporary book directory with a single project: (book directory, project).

@@ -1,0 +1,203 @@
+// go_inventory_decimal — an Erkin port of `envanter` (`main.go`), the Part 2 mini-project of the Go book,
+// with prices and values held as exact `lib/decimal` money instead of integer kuruş.
+//
+// Every price is parsed from its text ("450.00") by `dec_parse`; a stock value is `dec_mul(price, qty)`
+// and the total is a `dec_add` sum, so no float is involved (the book divides by 100.0; the printed text
+// is the same). The printed texts and the product names are reference output from the (Turkish) book and
+// are kept verbatim.
+//
+// Adaptation:
+// - `map[string]*Product` → a fixed-capacity `[Product; 16]` array + linear search; removal shifts the rest.
+//   The report order is byte order, like `sort.Strings` (`str_cmp`).
+// - Methods (`e.Ekle(...)`) → functions prefixed `env_`; an `error` return → a function that prints the
+//   error message (`fmt.Println("hata:", err)`) and returns 1.
+// - `%-12s`: Go counts the width in runes ("Monitör" is 7 runes, 8 bytes); `print_rune_padded` does the same.
+// - `%6.2f` / `%8.2f` / `%.2f`: `dec_to_str(d, 2, buf)` then `print_padded` (right-aligned).
+@sys
+use io, text, decimal
+
+struct Product {
+    name: *u8,
+    price: i64,
+    qty: i64
+}
+
+struct Inventory {
+    n: u64,
+    items: [Product; 16]
+}
+
+// A price from its text; a malformed one is a program bug here, so it stops the program.
+fn money(s: *u8) -> i64 {
+    let d: i64 = 0
+    if dec_parse(s, str_len(s), &d) != 0 {
+        eprint("bad price literal\n")
+        syscall(231, 2, 0, 0)
+    }
+    return d
+}
+
+// The rune count of a UTF-8 string (continuation bytes 10xxxxxx are not counted).
+fn rune_count(s: *u8) -> u64 {
+    let n = 0
+    let i = 0
+    while s[i] != 0 {
+        if (s[i] & 192) != 128 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+// Like `print_padded`, but the width is in runes.
+fn print_rune_padded(s: *u8, width: u64) -> u64 {
+    print(s)
+    let r = rune_count(s)
+    while r < width {
+        print(" ")
+        r = r + 1
+    }
+    return 0
+}
+
+// `%W.2f` of a money amount, right-aligned; W = 0 means no padding.
+fn print_money(d: i64, width: u64) -> u64 {
+    let buf: [u8; 32]
+    dec_to_str(d, 2, &buf)
+    return print_padded(&buf, width, 1)
+}
+
+// Product value = price × quantity (a quantity is a whole number: qty × 10000 as a `Dec`).
+fn value(u: *Product) -> i64 {
+    return dec_mul(u.price, u.qty * 10000)
+}
+
+// Product.String() in the book: "%-12s %3d adet x %6.2f TL = %8.2f TL"
+fn print_product(u: *Product) -> u64 {
+    print_rune_padded(u.name, 12)
+    print(" ")
+    let buf: [u8; 24]
+    i64_to_dec(u.qty, &buf)
+    print_padded(&buf, 3, 1)
+    print(" adet x ")
+    print_money(u.price, 6)
+    print(" TL = ")
+    print_money(value(u), 8)
+    print(" TL\n")
+    return 0
+}
+
+fn find(e: *Inventory, name: *u8) -> i64 {
+    for i in 0..e.n {
+        if str_eq(e.items[i].name, name) {
+            return i as i64
+        }
+    }
+    return -1
+}
+
+fn env_add(e: *Inventory, name: *u8, price: *u8, qty: i64) -> u64 {
+    let k = find(e, name)
+    if k >= 0 {
+        e.items[k].qty = e.items[k].qty + qty
+        return 0
+    }
+    let u: *Product = &e.items[e.n]
+    u.name = name
+    u.price = money(price)
+    u.qty = qty
+    e.n = e.n + 1
+    return 0
+}
+
+fn remove_at(e: *Inventory, k: u64) -> u64 {
+    let i = k
+    while i + 1 < e.n {
+        e.items[i].name = e.items[i + 1].name
+        e.items[i].price = e.items[i + 1].price
+        e.items[i].qty = e.items[i + 1].qty
+        i = i + 1
+    }
+    e.n = e.n - 1
+    return 0
+}
+
+// On an error prints "hata: …" and returns 1.
+fn env_remove(e: *Inventory, name: *u8, qty: i64) -> u64 {
+    let k = find(e, name)
+    if k < 0 {
+        print("hata: ürün yok: ")
+        print(name)
+        newline()
+        return 1
+    }
+    let u: *Product = &e.items[k]
+    if qty > u.qty {
+        print("hata: ")
+        print(name)
+        print(" için yetersiz stok: var ")
+        print_i64(u.qty)
+        print(", istenen ")
+        print_i64(qty)
+        newline()
+        return 1
+    }
+    u.qty = u.qty - qty
+    if u.qty == 0 {
+        remove_at(e, k as u64)
+    }
+    return 0
+}
+
+fn total_value(e: *Inventory) -> i64 {
+    let total: i64 = 0
+    for i in 0..e.n {
+        total = dec_add(total, value(&e.items[i]))
+    }
+    return total
+}
+
+// Report: prints the products sorted by name (insertion sort of indices; the inventory is unchanged).
+fn env_report(e: *Inventory) -> u64 {
+    let order: [u64; 16]
+    for i in 0..e.n {
+        order[i] = i
+    }
+    for i in 1..e.n {
+        let x = order[i]
+        let j = i
+        while j > 0 && str_cmp(e.items[order[j - 1]].name, e.items[x].name) > 0 {
+            order[j] = order[j - 1]
+            j = j - 1
+        }
+        order[j] = x
+    }
+    print("=== ENVANTER ===\n")
+    for i in 0..e.n {
+        print_product(&e.items[order[i]])
+    }
+    print("Toplam değer: ")
+    print_money(total_value(e), 0)
+    print(" TL\n")
+    return 0
+}
+
+fn main() {
+    let inv: Inventory
+    env_add(&inv, "Klavye", "450.00", 10)
+    env_add(&inv, "Mouse", "250.00", 20)
+    env_add(&inv, "Monitör", "3200.00", 5)
+    env_add(&inv, "Klavye", "450.00", 5)
+
+    env_report(&inv)
+
+    newline()
+    env_remove(&inv, "Mouse", 8)
+    env_remove(&inv, "Webcam", 1)
+    env_remove(&inv, "Monitör", 99)
+
+    newline()
+    env_report(&inv)
+    return 0
+}

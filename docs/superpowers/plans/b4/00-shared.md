@@ -49,4 +49,4 @@ lib/decimal.erkin   Dec = i64 count of 1/10000; dec_parse(s: *u8, n: u64, out: *
 | 2 | `types`: `f64` type, literals, translation, `as` | done (`fed1d56`) |
 | 3 | `lib/math`, `lib/fmt_f64`, `lib/mt19937` (+ the `f64` condition diagnostic in `types`) | done (`f85aab3`) |
 | 4 | `lib/decimal` | done (`521fa08`) |
-| 5 | Book ports + spec.md — Stage 4 complete | pending (after step 4.5, so ports need no `contracts` line) |
+| 5 | Book ports + spec.md — Stage 4 complete | done (`` ) |

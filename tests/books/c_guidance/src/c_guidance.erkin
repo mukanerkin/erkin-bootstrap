@@ -1,0 +1,331 @@
+// c_guidance — an Erkin port of `gudum`, the Part 5 mini-project of the C book: a fire-and-forget interceptor
+// simulation with a proportional-navigation guidance law and a PID autopilot, then an ASCII plot of the
+// trajectory and a CSV dump (`yorunge.csv`).
+//
+// Everything is `f64`; `use math` gives `sqrt atan2 sin cos PI` and `use fmt_f64` gives `printf("%.2f")`. The
+// order of every floating-point operation is the C order, so the results are bit-identical (the book is built
+// with `gcc -O2`, which does not contract into FMA on x86-64). The texts are reference output from the
+// (Turkish) book and are kept verbatim.
+//
+// Adaptation:
+// - `Vec2` helper functions are written out on the components (`a.x * b.x + a.y * b.y` …); a `Durum`
+//   (state) is a struct passed by pointer, and `durum_ilerlet` updates it in place.
+// - The recorder `Iz` is a struct of arrays (no malloc, as in the book) kept in a local of `main`.
+// - `printf` → `print` + `f64_to_fixed` / `i64_to_dec`; `fopen`/`fprintf` → `open`/`write` system calls.
+@sys
+use io, text, math, fmt_f64
+
+const MAX_TRACE = 4000
+
+struct State {
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64
+}
+
+// The PID autopilot state (tracks the commanded acceleration).
+struct Pid {
+    kp: f64,
+    ki: f64,
+    kd: f64,
+    integral: f64,
+    previous_error: f64,
+    a_current: f64,
+    a_max: f64
+}
+
+// The trajectory recorder: fixed memory, no malloc.
+struct Trace {
+    ix: [f64; 4000],
+    iy: [f64; 4000],
+    tx: [f64; 4000],
+    ty: [f64; 4000],
+    count: u64
+}
+
+fn pid_init(pid: *Pid, kp: f64, ki: f64, kd: f64, a_max: f64) -> u64 {
+    pid.kp = kp
+    pid.ki = ki
+    pid.kd = kd
+    pid.integral = 0.0
+    pid.previous_error = 0.0
+    pid.a_current = 0.0
+    pid.a_max = a_max
+    return 0
+}
+
+// The line-of-sight angle (interceptor → target).
+fn los_angle(o: *State, t: *State) -> f64 {
+    return atan2(t.y - o.y, t.x - o.x)
+}
+
+// The range (interceptor → target distance).
+fn range(o: *State, t: *State) -> f64 {
+    let rx = t.x - o.x
+    let ry = t.y - o.y
+    return sqrt(rx * rx + ry * ry)
+}
+
+// Proportional navigation: the commanded lateral acceleration.
+fn pn_command(o: *State, t: *State, previous_los: f64, dt: f64, nav: f64) -> f64 {
+    let rx = t.x - o.x
+    let ry = t.y - o.y
+    let r = sqrt(rx * rx + ry * ry)
+    if r < 1.0e-9 {
+        return 0.0
+    }
+    let los = atan2(ry, rx)
+    // the LOS rotation rate (the angle difference wrapped into [-pi, pi])
+    let dlos = los - previous_los
+    while dlos > PI {
+        dlos = dlos - 2.0 * PI
+    }
+    while dlos < -PI {
+        dlos = dlos + 2.0 * PI
+    }
+    let los_rate = dlos / dt
+    // closing speed Vc = -d(range)/dt = -(r . v_rel) / R
+    let vrx = t.vx - o.vx
+    let vry = t.vy - o.vy
+    let vc = -(rx * vrx + ry * vry) / r
+    return nav * vc * los_rate
+}
+
+// The PID tracks the commanded acceleration (with saturation) and returns the achieved one.
+fn pid_update(pid: *Pid, a_command: f64, dt: f64) -> f64 {
+    let error = a_command - pid.a_current
+    pid.integral = pid.integral + error * dt
+    let derivative = (error - pid.previous_error) / dt
+    pid.previous_error = error
+    let u = pid.kp * error + pid.ki * pid.integral + pid.kd * derivative
+    pid.a_current = pid.a_current + u * dt
+    if pid.a_current > pid.a_max {
+        pid.a_current = pid.a_max
+    }
+    if pid.a_current < -pid.a_max {
+        pid.a_current = -pid.a_max
+    }
+    return pid.a_current
+}
+
+// Advances a state one step with the given lateral acceleration (perpendicular to the velocity).
+fn advance(d: *State, lateral: f64, dt: f64) -> u64 {
+    let speed = sqrt(d.vx * d.vx + d.vy * d.vy)
+    if speed > 1.0e-9 {
+        let heading = atan2(d.vy, d.vx)
+        let turn_rate = lateral / speed
+        heading = heading + turn_rate * dt
+        d.vx = speed * cos(heading)
+        d.vy = speed * sin(heading)
+    }
+    d.x = d.x + d.vx * dt
+    d.y = d.y + d.vy * dt
+    return 0
+}
+
+fn trace_add(z: *Trace, o: *State, t: *State) -> u64 {
+    if z.count >= MAX_TRACE {
+        return 0
+    }
+    z.ix[z.count] = o.x
+    z.iy[z.count] = o.y
+    z.tx[z.count] = t.x
+    z.ty[z.count] = t.y
+    z.count = z.count + 1
+    return 1
+}
+
+// "%.<digits>f" of x to stdout.
+fn print_fixed(x: f64, digits: u64) -> u64 {
+    let buf: [u8; 400]
+    f64_to_fixed(x, digits, &buf)
+    return print(&buf)
+}
+
+// Draws the trajectory on the terminal in a fixed grid: '#' interceptor, 'o' target.
+fn trace_plot(z: *Trace, width: u64, height: u64) -> u64 {
+    if z.count == 0 || width <= 1 || height <= 1 {
+        return 0
+    }
+    let minx = z.ix[0]
+    let maxx = minx
+    let miny = z.iy[0]
+    let maxy = miny
+    for i in 0..z.count {
+        for k in 0..2 {
+            let px = z.ix[i]
+            let py = z.iy[i]
+            if k == 1 {
+                px = z.tx[i]
+                py = z.ty[i]
+            }
+            if px < minx {
+                minx = px
+            }
+            if px > maxx {
+                maxx = px
+            }
+            if py < miny {
+                miny = py
+            }
+            if py > maxy {
+                maxy = py
+            }
+        }
+    }
+    let gx = maxx - minx
+    if gx < 1.0e-9 {
+        gx = 1.0
+    }
+    let gy = maxy - miny
+    if gy < 1.0e-9 {
+        gy = 1.0
+    }
+    if width > 80 {
+        width = 80
+    }
+    if height > 40 {
+        height = 40
+    }
+    let grid: [u8; 3240]
+    for r in 0..height {
+        for c in 0..width {
+            grid[r * 81 + c] = 32
+        }
+        grid[r * 81 + width] = 0
+    }
+    let wf = (width - 1) as f64
+    let hf = (height - 1) as f64
+    for i in 0..z.count {
+        let hc = ftoi((z.tx[i] - minx) / gx * wf) as u64
+        let hr = ftoi((z.ty[i] - miny) / gy * hf) as u64
+        grid[(height - 1 - hr) * 81 + hc] = 111
+    }
+    for i in 0..z.count {
+        let oc = ftoi((z.ix[i] - minx) / gx * wf) as u64
+        let orow = ftoi((z.iy[i] - miny) / gy * hf) as u64
+        grid[(height - 1 - orow) * 81 + oc] = 35
+    }
+    for r in 0..height {
+        print(&grid[r * 81])
+        newline()
+    }
+    print("(# = onleyici, o = hedef)\n")
+    return 0
+}
+
+// Appends the text of `s` to buf at position n; returns the new length.
+fn put(buf: *u8, n: u64, s: *u8) -> u64 {
+    let k = str_len(s)
+    mem_copy(&buf[n], s, k)
+    return n + k
+}
+
+fn put_fixed(buf: *u8, n: u64, x: f64, digits: u64) -> u64 {
+    let tmp: [u8; 400]
+    f64_to_fixed(x, digits, &tmp)
+    return put(buf, n, &tmp)
+}
+
+// Dumps the trace as CSV (t,ox,oy,tx,ty); false (0) if the file cannot be created.
+fn trace_csv(z: *Trace, dt: f64, path: *u8) -> u64 {
+    // O_WRONLY | O_CREAT | O_TRUNC = 0x241, mode 0644
+    let fd = syscall(2, path, 577, 420)
+    if fd < 0 {
+        return 0
+    }
+    syscall(1, fd, "t,ox,oy,tx,ty\n", 14)
+    let line: [u8; 2048]
+    for i in 0..z.count {
+        let n = put_fixed(&line, 0, (i as f64) * dt, 3)
+        n = put(&line, n, ",")
+        n = put_fixed(&line, n, z.ix[i], 3)
+        n = put(&line, n, ",")
+        n = put_fixed(&line, n, z.iy[i], 3)
+        n = put(&line, n, ",")
+        n = put_fixed(&line, n, z.tx[i], 3)
+        n = put(&line, n, ",")
+        n = put_fixed(&line, n, z.ty[i], 3)
+        n = put(&line, n, "\n")
+        syscall(1, fd, &line, n)
+    }
+    syscall(3, fd, 0, 0)
+    return 1
+}
+
+fn main() {
+    let dt = 0.01
+    let nav = 4.0
+    let hit_radius = 5.0
+    let max_steps = 3000
+
+    // Interceptor: from the origin, 300 m/s east. Target: 2000 m ahead, 150 m/s north.
+    let interceptor: State
+    interceptor.x = 0.0
+    interceptor.y = 0.0
+    interceptor.vx = 300.0
+    interceptor.vy = 0.0
+    let target: State
+    target.x = 2000.0
+    target.y = 500.0
+    target.vx = 0.0
+    target.vy = 150.0
+
+    let autopilot: Pid
+    pid_init(&autopilot, 8.0, 2.0, 0.2, 300.0)  // at most 300 m/s^2 (~30 g)
+
+    let trace: Trace
+    trace.count = 0
+
+    let previous_los = los_angle(&interceptor, &target)
+    let hit = 0
+    let step = 0
+    let closest = range(&interceptor, &target)
+
+    while step < max_steps {
+        let r = range(&interceptor, &target)
+        if r < closest {
+            closest = r
+        }
+        trace_add(&trace, &interceptor, &target)
+        if r < hit_radius {
+            hit = 1
+            break
+        }
+        let a_command = pn_command(&interceptor, &target, previous_los, dt, nav)
+        previous_los = los_angle(&interceptor, &target)
+        let a_real = pid_update(&autopilot, a_command, dt)
+
+        advance(&interceptor, a_real, dt)
+        // the target flies straight at constant velocity
+        advance(&target, 0.0, dt)
+        step = step + 1
+    }
+
+    print("=== gudum: ates-unut gudum simulasyonu ===\n")
+    print("Sonuc: ")
+    if hit {
+        print("HEDEF VURULDU\n")
+    } else {
+        print("iskalandi\n")
+    }
+    print("Sure: ")
+    print_fixed((step as f64) * dt, 2)
+    print(" s (")
+    print_i64(step as i64)
+    print(" adim)\n")
+    print("En yakin mesafe: ")
+    print_fixed(closest, 2)
+    print(" m\n\n")
+    trace_plot(&trace, 64, 24)
+    if trace_csv(&trace, dt, "yorunge.csv") {
+        print("\nYorunge yorunge.csv'ye yazildi (")
+        print_u64(trace.count)
+        print(" nokta).\n")
+    }
+    if hit {
+        return 0
+    }
+    return 1
+}

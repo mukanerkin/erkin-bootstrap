@@ -988,6 +988,10 @@ turns every operation into the core's `f*` built-ins (SSE2 natively, bit-identic
   zero, applied once to the exact result (`dec_mul` uses a 128-bit product). Overflow and division by zero print
   `decimal error: <op> overflow|division by zero` and exit 134. Scope: today four places and an `i64` range; a chosen scale (8 for satoshi, 18 for wei…) and a wider range (up to `u256`) come with generics in step 5, so the same `decimal` also serves blockchain work, with today's form as the default. Operators (`a + b`) wait for user-defined operators
   (step 5). Tests: `crates/uncle/tests/b4_decimal.rs`.
+- **Book ports of Stage 4.** `tests/books/c_guidance` (C `gudum`: `f64`, `math`, `fmt_f64`), `tests/books/py_micrograd` (Python
+  `mikrograd`: `math`, `mt19937`, function pointers for `backward`) and `tests/books/go_inventory_decimal` (Go `envanter`:
+  `decimal`) print byte for byte the output of the originals built with their own toolchains (gcc, CPython 3.12, Go 1.27),
+  on both targets; the commands are in each project's `examples/SOURCE.md`.
 
 ### Errors in expanded code
 
