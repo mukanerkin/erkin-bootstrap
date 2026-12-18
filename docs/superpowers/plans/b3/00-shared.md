@@ -28,7 +28,7 @@ E0077         vm: call with n arguments to a function that takes m (function nam
 // types contract (Task 2)
 type          fn(T1, …, Tn) -> R  |  fn(T1, …, Tn)
 check         &f : the type of f's signature; call(p, …) checked like a direct call
-sugar         p(x) → call(p, x) when p is a local/param/field/element of fn type
+sugar         p(x) → call(p, x) when p is a local/param of fn type; fields/elements use call(s.f, x)
 
 // dbc package (Task 3), erkin-contracts/contracts/dbc.erkin
 pre e | post e | assert e | invariant e      // statement words; `result` inside post
@@ -45,7 +45,7 @@ pub fn mem_use_model(m: *MemModel) -> u64     // containers allocate through the
 
 | Task | Content | Status |
 |---|---|---|
-| 1 | Core: `&f`, `call`, IR, x86 `FF /2`, VM + E0076/E0077 | pending |
-| 2 | `types`: function types, checking, `p(x)` sugar | pending (after 1) |
+| 1 | Core: `&f`, `call`, IR, x86 `FF /2`, VM + E0076/E0077 | done (`e7cc2c4`) |
+| 2 | `types`: function types, checking, `p(x)` sugar | done (`a5e3959`) |
 | 3 | `dbc` package, `aerospace` adds `dbc`; `lib/mem` model record | pending (after 2) |
 | 4 | Book ports + spec.md — Stage 3 complete | pending (after 3) |

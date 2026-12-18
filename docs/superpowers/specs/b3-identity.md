@@ -39,8 +39,10 @@ Two things are missing that the books ask for and that Erkin's own idea depends 
 2. **The `types` contract gives function pointers a type.**
    - Type expression `fn(T1, …, Tn) -> R` (and `fn(T1, …)` with no result). `&f` has the type of `f`'s signature.
    - `call(p, …)` is checked against `p`'s type: argument count and argument types as for a direct call.
-   - Sugar: when `p` is a local, parameter, field or element of function type, `p(x)` is rewritten to `call(p, x)`
-     by the `types` `program` hook. Without `types`, `p(x)` stays what it is today (an unknown function).
+   - Sugar: when `p` is a local or parameter of function type, `p(x)` is rewritten to `call(p, x)` by the `types`
+     `program` hook. Without `types`, `p(x)` stays what it is today (an unknown function). A field or element of
+     function type is called with `call(s.f, x)` / `call(t[i], x)` (type-checked): `s.f(x)` would need a call on an
+     arbitrary expression in the core, which is new syntax and is not added (as-built, Task 2).
 3. **Design by contract is an official package, `dbc`, in `erkin-contracts`; no core change.** Statement words at
    the very start of a function body (the core already lets contracts define statement words, as `while`/`match`):
 
