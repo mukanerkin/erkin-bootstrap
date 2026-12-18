@@ -1,6 +1,6 @@
 @metal
 
-contract while extends while {
+contract loopx extends loopx {
     // Prepends `counter = counter + 1` to the body, then hands over to the base.
     lower(form) {
         let cond = meta.list_get(form, 0)

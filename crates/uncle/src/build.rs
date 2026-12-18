@@ -9,7 +9,7 @@ use erkin_core::lower::lower;
 use erkin_syntax::diag::{self, Diagnostic};
 use erkin_meta::contract::{ContractSet, LibRef};
 use erkin_meta::expand::{Expander, ExpanderFactory};
-use erkin_meta::load::{forbidden, load_contracts_from, load_profile, ProfilePaths, SearchPaths};
+use erkin_meta::load::{forbidden, is_core_contract, load_contracts_with_core, load_profile, ProfilePaths, SearchPaths};
 use erkin_meta::program::run_program_hooks;
 use erkin_meta::run::{run_program, ProgramIo, RealIo};
 use erkin_meta::vm::Vm;
@@ -174,7 +174,7 @@ pub fn front_end_full(
     }
 
     let paths = SearchPaths::from_env(&project_src, exe_dir.as_deref());
-    let set = load_contracts_from(&refs, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
+    let set = load_contracts_with_core(&refs, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
         // The position of contract references from the command does not point to the config file; delete the position.
         if overrides.contracts.is_some() && p == config {
             d.span = None;
@@ -339,11 +339,11 @@ fn write_machine_code(args: &BuildArgs, project: &Project, fe: &Frontend, out_di
     write_atomic(&dir, &name, &bytes).map_err(|d| print_diag(&d, &args.source))
 }
 
-/// `uncle check` output: every contract listed in config and its `extends` chain.
+/// `uncle check` output: every contract listed in config (not the always-on core features) and its `extends` chain.
 /// Paths are relative to the project root; those outside the root are written absolute.
 fn print_contracts(project: &Project, contracts: &[(ResolvedContract, bool)]) {
     let shown = |p: &Path| p.strip_prefix(&project.root).unwrap_or(p).display().to_string();
-    let listed: Vec<&ResolvedContract> = contracts.iter().filter(|(_, e)| *e).map(|(c, _)| c).collect();
+    let listed: Vec<&ResolvedContract> = contracts.iter().filter(|(c, e)| *e && !is_core_contract(&c.name)).map(|(c, _)| c).collect();
     let width = listed.iter().map(|c| c.name.chars().count()).max().unwrap_or(0);
     for c in listed {
         let chain: Vec<String> = c.chain.iter().map(|p| shown(p)).collect();

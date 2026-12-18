@@ -1,4 +1,4 @@
-@sys
+@metal
 
 // Deliberately broken (B0): uses the address of a local of a frame that has returned.
 // In machine code, `address_of`'s `x` lands, during the `clobber` call, on the slot of `clobber`'s saved rbp;

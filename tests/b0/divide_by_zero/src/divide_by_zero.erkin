@@ -1,4 +1,4 @@
-@sys
+@metal
 
 // Deliberately broken (B0): divides by zero.
 // vm: E0068 (in function `divide`, line 7); machine code: SIGFPE (136).

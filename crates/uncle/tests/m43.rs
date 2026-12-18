@@ -116,7 +116,7 @@ fn runs_with(dir: &Path, expected: i32, reason: &str) -> String {
 
 /// Runs the inline source with `types`.
 fn typed_runs(layer: &str, source: &str, expected: i32, reason: &str) {
-    runs_with(&new_project(layer, "[types]", source), expected, reason);
+    runs_with(&new_project(layer, "[]", source), expected, reason);
 }
 
 /// Case with many checks: must return 0; any other value is the number of the failed check.
@@ -144,7 +144,7 @@ fn diagnosed(o: &Output, dir: &Path) -> String {
 /// `check` with `types`: the contract's own diagnostic (E0045, `types` in the message) is expected. The position
 /// must be `p.erkin:<position>` and the message must contain every one of `parts`.
 fn rejected(layer: &str, source: &str, position: &str, parts: &[&str]) -> String {
-    let dir = new_project(layer, "[types]", source);
+    let dir = new_project(layer, "[]", source);
     let e = diagnosed(&command("check", &dir), &dir);
         assert!(e.contains("E0045") && e.contains("types"), "E0045 diagnostic of the `types` contract: {e}");
         // The position matches exactly: when looking for "2:1", "2:18" is not accepted.
@@ -702,54 +702,30 @@ fn write_binary(b: &[u8]) -> PathBuf {
     path
 }
 
+/// FNV-1a 64 of the bytes (the pinned digest was measured before step 4.5 task 2, see `m42.rs`).
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
 #[test]
 fn regression_byte_identical_without_contract() {
-        // The M4-2 byte-identity program: `[]` and `[types, while, for]` still give the same binary; exit 36.
-    let a = build(&copy_project("regression"), "[]");
-    let b = build(&copy_project("regression"), "[types, while, for]");
-        assert_eq!(a, b, "`types` must not change the binary of an untyped program");
+    // The M4-2 byte-identity program: the binary is the one built before `types` was always on; exit 36.
+    let b = build(&copy_project("regression"), "[]");
+    assert_eq!((b.len(), fnv(&b)), (1121, 0x8363_28b2_4d59_2ca9), "the always-on type system must not change an untyped program");
     let o = Command::new(write_binary(&b)).output().unwrap();
-        assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 must be 36");
+    assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 must be 36");
 }
 
 #[test]
 fn regression_unused_struct_leaves_binary_unchanged() {
-        // The same program + an unused `struct`: the declaration is dropped, the binary equals the one without the declaration.
-    let a = build(&copy_project("regression"), "[types, while, for]");
-    let b = build(&case("regression", "with_struct_decl"), "[types, while, for]");
-        assert_eq!(a, b, "an unused struct declaration must leave no trace in the binary");
+    // The same program + an unused `struct`: the declaration is dropped, the binary equals the one without the declaration.
+    let a = build(&copy_project("regression"), "[]");
+    let b = build(&case("regression", "with_struct_decl"), "[]");
+    assert_eq!(a, b, "an unused struct declaration must leave no trace in the binary");
 }
 
 #[test]
 fn regression_m42_typed_program() {
         // The same as `tests/m42/wrap/cases/u8.erkin`: the u8 wrap checks still return 0.
     case_passes("regression", "typed_m42");
-}
-
-// ───────────────────────── Without a contract ─────────────────────────
-
-#[test]
-fn no_contract_struct_e0006() {
-        // `contracts = []`: `struct` does not exist in the core; E0006, the position is the word (2:1).
-    let dir = new_project("metal", "[]", "@metal\nstruct S { a: u8 }\nfn main() {\n    return 0\n}\n");
-    let e = diagnosed(&command("check", &dir), &dir);
-        assert!(e.contains("E0006") && e.contains("struct"), "E0006 and `struct`: {e}");
-    assert!(e.contains("p.erkin:2:1\n"), "position 2:1: {e}");
-}
-
-#[test]
-fn no_contract_field_e0053() {
-        // `x.a` without a contract is E0053, the position is the base `x` (4:12), with a `types` hint.
-    let dir = new_project("metal", "[]", "@metal\nfn main() {\n    let x = 1\n    return x.a\n}\n");
-    let e = diagnosed(&command("check", &dir), &dir);
-        assert!(e.contains("E0053") && e.contains("types"), "E0053 and the `types` hint: {e}");
-    assert!(e.contains("p.erkin:4:12\n"), "position 4:12: {e}");
-}
-
-#[test]
-fn no_contract_index_e0053() {
-        // `x[0]` without a contract is E0053, the position is the base `x` (4:12).
-    let dir = new_project("metal", "[]", "@metal\nfn main() {\n    let x = 1\n    return x[0]\n}\n");
-    let e = diagnosed(&command("check", &dir), &dir);
-    assert!(e.contains("E0053") && e.contains("p.erkin:4:12\n"), "E0053, position 4:12: {e}");
 }

@@ -409,6 +409,7 @@ impl<'h> Parser<'h> {
         let mut functions = Vec::new();
         let mut decls = Vec::new();
         let mut uses = Vec::new();
+        let mut use_lists = Vec::new();
         let mut consts = Vec::new();
         // Location of the `use` line; `use` comes only after the layers and before the items.
         let mut use_at: Option<Span> = None;
@@ -440,7 +441,7 @@ impl<'h> Parser<'h> {
                     }
                     self.bump();
                     use_at = Some(span);
-                    uses = self.use_list()?;
+                    (uses, use_lists) = self.use_list()?;
                 }
                 Tok::Ident(w) if w == "pub" => {
                     self.bump();
@@ -474,6 +475,7 @@ impl<'h> Parser<'h> {
             decls,
             expansions: std::mem::take(&mut self.expansions),
             uses,
+            use_lists,
             files: Vec::new(),
             consts,
         })
@@ -539,15 +541,45 @@ impl<'h> Parser<'h> {
     }
 
     /// `use` consumed: `a, b/c` and a line end. Every syntax error is `E0055`.
-    fn use_list(&mut self) -> Result<Vec<(String, Span)>, Diagnostic> {
+    fn use_list(&mut self) -> Result<(Vec<(String, Span)>, Vec<UseList>), Diagnostic> {
         let mut out = Vec::new();
+        let mut lists = Vec::new();
         loop {
-            out.push(self.use_path()?);
+            let (path, at) = self.use_path()?;
+            // Step 4.5: `lib { a, b }` makes only those names of `lib` visible.
+            if matches!(self.peek(), Tok::LBrace) {
+                let open = self.span();
+                self.bump();
+                let mut names: Vec<(String, Span)> = Vec::new();
+                loop {
+                    match self.peek().clone() {
+                        Tok::RBrace if names.is_empty() => return Err(diag::use_empty_list(&path, open)),
+                        Tok::Ident(n) if !KEYWORDS.contains(&n.as_str()) => {
+                            let span = self.span();
+                            self.bump();
+                            names.push((n, span));
+                        }
+                        t => return Err(diag::use_syntax(&diag::describe(&t), self.span())),
+                    }
+                    match self.peek().clone() {
+                        Tok::Comma => {
+                            self.bump();
+                        }
+                        Tok::RBrace => {
+                            self.bump();
+                            break;
+                        }
+                        t => return Err(diag::use_syntax(&diag::describe(&t), self.span())),
+                    }
+                }
+                lists.push(UseList { module: path.clone(), names });
+            }
+            out.push((path, at));
             match self.peek().clone() {
                 Tok::Comma => {
                     self.bump();
                 }
-                Tok::Newline | Tok::Eof => return Ok(out),
+                Tok::Newline | Tok::Eof => return Ok((out, lists)),
                 t => return Err(diag::use_syntax(&diag::describe(&t), self.span())),
             }
         }

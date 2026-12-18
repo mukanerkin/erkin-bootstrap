@@ -177,9 +177,9 @@ fn faulty_source_keeps_old_output() {
 #[test]
 fn with_layer_overrides() {
     let (tmp, p) = new_project("c-layer");
-    std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() {\n    return 0\n}\n").unwrap();
+    std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() -> u64 {\n    return 0\n}\n").unwrap();
     let o = uncle_in(&tmp, &["compile", "p"]);
-    assert_eq!(o.status.code(), Some(2), "metal config'te @sys reddedilmeli");
+    assert_eq!(o.status.code(), Some(2), "a @sys file under a metal config must be rejected");
     assert!(String::from_utf8_lossy(&o.stderr).contains("E0011"));
     let o = uncle_in(&tmp, &["compile", "p", "with", "layer:sys"]);
     assert!(o.status.success(), "must succeed with layer:sys: {}", String::from_utf8_lossy(&o.stderr));
@@ -282,7 +282,7 @@ fn check_rejects_to() {
 #[test]
 fn check_with_layer_works() {
     let (tmp, p) = new_project("c-with");
-    std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() {\n    return 0\n}\n").unwrap();
+    std::fs::write(p.join("src/p.erkin"), "@sys\nfn main() -> u64 {\n    return 0\n}\n").unwrap();
     assert_eq!(uncle_in(&tmp, &["check", "p"]).status.code(), Some(2));
     assert_eq!(uncle_in(&tmp, &["check", "p", "with", "layer:sys"]).status.code(), Some(0));
 }

@@ -93,16 +93,6 @@ fn division_contract_does_udiv_urem() {
 }
 
 #[test]
-fn division_without_contract_e0006_with_hint() {
-    let dir = copy_project("division");
-    let cfg = std::fs::read_to_string(dir.join("src/config.erkin")).unwrap();
-    std::fs::write(dir.join("src/config.erkin"), cfg.replace("[div]", "[]")).unwrap();
-    let e = expect_diag(&command("compile", &dir), &dir);
-    assert!(e.contains("E0006") && e.contains("`/`") && e.contains("types"), "E0006 for `/` and a `types` hint: {e}");
-    assert!(e.contains("division.erkin:5:12"), "the position must be the division expression (left operand): {e}");
-}
-
-#[test]
 fn constant_declaration_forty_two() {
     let o = run("constant");
     assert_eq!(o.status.code(), Some(42), "with `constant X = 42` main must return X: {}", out(&o));
@@ -117,7 +107,7 @@ fn layer_is_the_layer_of_the_file() {
 #[test]
 fn layer_falls_back_to_config() {
     let dir = copy_project("layer");
-    std::fs::write(dir.join("src/layer.erkin"), "fn main() {\n    return current_layer()\n}\n").unwrap();
+    std::fs::write(dir.join("src/layer.erkin"), "fn main() -> u64 {\n    return current_layer()\n}\n").unwrap();
     let o = command("run", &dir);
     assert_eq!(o.status.code(), Some(2), "without a layer line the one in config (app = 2) must be used: {}", out(&o));
     assert!(o.stderr.is_empty(), "there must be no diagnostic: {}", out(&o));
@@ -133,27 +123,6 @@ fn buffer_is_zero_on_every_entry() {
 fn unsigned_check(list: &str, source: &str) -> String {
     let dir = modify("unsigned", list, source);
     expect_diag(&command("check", &dir), &dir)
-}
-
-#[test]
-fn unsigned_type_annotation_e0052() {
-    let e = unsigned_check("[]", "@metal\nfn main() {\n    let x: u32 = 1\n    return x\n}\n");
-    assert!(e.contains("E0052") && e.contains("types"), "E0052 and a `types` hint: {e}");
-    assert!(e.contains("unsigned.erkin:3:"), "the position must be the `let` line: {e}");
-}
-
-#[test]
-fn unsigned_division_e0006() {
-    let e = unsigned_check("[]", "@metal\nfn main() {\n    let a = 6\n    let b = 3\n    return a / b\n}\n");
-    assert!(e.contains("E0006") && e.contains("`/`") && e.contains("types"), "E0006, the operator and a hint: {e}");
-    assert!(e.contains("unsigned.erkin:5:12"), "the position must be the division expression: {e}");
-}
-
-#[test]
-fn unsigned_field_access_e0053() {
-    let e = unsigned_check("[]", "@metal\nfn main() {\n    let h = 0\n    return h.f\n}\n");
-    assert!(e.contains("E0053") && e.contains("field access") && e.contains("types"), "E0053, the form name and a hint: {e}");
-    assert!(e.contains("unsigned.erkin:4:"), "the position must be the `h.f` line: {e}");
 }
 
 #[test]
@@ -191,7 +160,7 @@ fn bad_program_is_in_expansion_e0045() {
 fn error_position_in_code_built_by_program_hook() {
     // The `current_layer` contract replaces only the `current_layer()` call; the undefined `missing` stays on the user's line.
     let dir = copy_project("layer");
-    std::fs::write(dir.join("src/layer.erkin"), "@sys\nfn main() {\n    let a = current_layer()\n    return missing\n}\n").unwrap();
+    std::fs::write(dir.join("src/layer.erkin"), "@metal\nfn main() {\n    let a = current_layer()\n    return missing\n}\n").unwrap();
     let e = expect_diag(&command("check", &dir), &dir);
     assert!(e.contains("E0007") && e.contains("layer.erkin:4:12"), "the undefined name at its own position: {e}");
 }

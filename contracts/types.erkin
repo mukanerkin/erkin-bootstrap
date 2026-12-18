@@ -353,7 +353,7 @@ contract types {
             let d = meta.child(p, i)
             // A declaration that reaches here before the `enum` hook ran: `Name.Member` would be taken for a struct field.
             if meta.kind(d) == 5 && meta.name_eq(d, "enum") {
-                meta.error(d, "the `enum` contract must be listed before `types`: contracts = [enum, types]")
+                meta.error(d, "the `enum` contract must run before `types` (uncle applies the core features in that order)")
             }
             if meta.kind(d) == 5 && meta.name_eq(d, "struct") {
                 let form = meta.child(d, 0)

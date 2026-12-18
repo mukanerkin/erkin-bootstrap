@@ -1,10 +1,10 @@
 @metal
 
-// The project's while extends the installed one: counter grows on every iteration.
+// The project's loopx extends the installed one: counter grows on every iteration.
 fn main() {
     let counter = 0
     let n = 5
-    while n != 0 {
+    loopx n != 0 {
         n = n - 1
     }
     return counter

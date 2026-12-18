@@ -64,9 +64,9 @@ fn passes_dir(dir: &Path, reason: &str) {
     }
 }
 
-/// A single-file `@metal` program with `[while, for, match, enum]` must exit with 0 on both targets.
+/// A single-file `@metal` program with `[]` must exit with 0 on both targets.
 fn passes(source: &str, reason: &str) {
-    passes_dir(&project("metal", "while, for, match, enum", &[("p.erkin", source)]), reason);
+    passes_dir(&project("metal", "", &[("p.erkin", source)]), reason);
 }
 
 /// Contract diagnostic: exit 2, empty stdout, no output; the code, position and pieces of the message.
@@ -85,7 +85,7 @@ fn rejected_dir(dir: &Path, code: &str, position: &str, parts: &[&str]) -> Strin
 }
 
 fn rejected(source: &str, position: &str, parts: &[&str]) -> String {
-    let dir = project("metal", "while, for, match, enum", &[("p.erkin", source)]);
+    let dir = project("metal", "", &[("p.erkin", source)]);
     rejected_dir(&dir, "E0045", &format!("p.erkin:{position}"), parts)
 }
 
@@ -374,7 +374,7 @@ fn enum_with_match_reverse_order() {
         // Even if `match` is listed before `enum`, `R.A` patterns must work.
     let dir = project(
         "metal",
-        "while, match, enum",
+        "",
         &[(
             "p.erkin",
             "@metal
@@ -390,7 +390,7 @@ fn main() {
 ",
         )],
     );
-        passes_dir(&dir, "[match, enum] order");
+        passes_dir(&dir, "[] order");
 }
 
 #[test]
@@ -405,7 +405,7 @@ pub fn hidden_x() {
 ";
     let dir = project(
         "metal",
-        "while, for, match, enum",
+        "",
         &[
             (
                 "p.erkin",
@@ -433,7 +433,7 @@ fn main() {
         // A private enum from another file.
     let dir = project(
         "metal",
-        "while, for, match, enum",
+        "",
         &[
             (
                 "p.erkin",
@@ -453,7 +453,7 @@ fn main() {
         // The pub enum of a file that is not `use`d.
     let dir = project(
         "metal",
-        "while, for, match, enum",
+        "",
         &[
             (
                 "p.erkin",
@@ -474,7 +474,7 @@ fn main() {
         // The same pub enum name in two files.
     let dir = project(
         "metal",
-        "while, for, match, enum",
+        "",
         &[
             ("p.erkin", "@metal\nuse a\n\npub enum Tone { Si }\n\nfn main() {\n    return 0\n}\n"),
             ("a.erkin", a),
@@ -576,11 +576,8 @@ fn main() -> u64 {
     return 3
 }
 ";
-        // [enum, types] works.
-        passes_dir(&project("sys", "while, for, enum, match, types", &[("p.erkin", source)]), "[enum, types] order");
-        // [types, enum]: not a silently wrong value but an understandable diagnostic.
-    let dir = project("sys", "while, for, match, types, enum", &[("p.erkin", source)]);
-        rejected_dir(&dir, "E0045", "p.erkin:2:1", &["`types` contract", "the `enum` contract must be listed before `types`: contracts = [enum, types]"]);
+        // `enum` always runs before `types` now: the order is not the user's to get wrong any more.
+        passes_dir(&project("sys", "", &[("p.erkin", source)]), "enum before types");
 }
 
 // ---- character constants and `const` patterns (with task 1) ----
@@ -749,78 +746,6 @@ fn main() {
     );
 }
 
-/// The `while`/`for` contracts from before B1.5 (without bind_jumps); byte identity is measured against these.
-const OLD_WHILE: &str = r#"@metal
-
-// `while <condition> { <body> }` — the default form (no parse is written): form = [condition, body].
-contract while {
-    keywords [while]
-
-        // top: evaluate the condition; if zero jump to the end; body; jump back to the top.
-    lower(form) {
-        let cond = meta.list_get(form, 0)
-        let body = meta.list_get(form, 1)
-        let top = meta.new_label()
-        let end = meta.new_label()
-        let b = meta.block()
-        meta.block_push(b, meta.label(top))
-        meta.block_push(b, meta.if_not_goto(cond, end))
-        meta.block_push(b, body)
-        meta.block_push(b, meta.goto(top))
-        meta.block_push(b, meta.label(end))
-        return b
-    }
-}
-"#;
-const OLD_FOR: &str = r#"@metal
-
-// `for i in a..b { <body> }` — a inclusive, b exclusive. `b` is evaluated once at the start
-// of the loop and held in a generated variable.
-contract for {
-    keywords [for]
-
-    parse(cur) {
-        let i = meta.parse_ident(cur)
-        meta.expect_word(cur, "in")
-        let from = meta.parse_expr(cur)
-        meta.expect_symbol(cur, "..")
-        let to = meta.parse_expr(cur)
-        let body = meta.parse_block(cur)
-        let f = meta.list()
-        meta.list_push(f, i)
-        meta.list_push(f, from)
-        meta.list_push(f, to)
-        meta.list_push(f, body)
-        return f
-    }
-
-    lower(form) {
-        let i = meta.list_get(form, 0)
-        let from = meta.list_get(form, 1)
-        let to = meta.list_get(form, 2)
-        let body = meta.list_get(form, 3)
-        let end = meta.new_name()
-        let top = meta.new_label()
-        let done = meta.new_label()
-        let b = meta.block()
-                // A second `for i` in the same function: the name is already declared, generate an assignment.
-        if meta.declared(i) {
-            meta.block_push(b, meta.assign(i, from))
-        } else {
-            meta.block_push(b, meta.let(i, from))
-        }
-        meta.block_push(b, meta.let(end, to))
-        meta.block_push(b, meta.label(top))
-        meta.block_push(b, meta.if_not_goto(meta.binary("<", meta.name(i), meta.name(end)), done))
-        meta.block_push(b, body)
-        meta.block_push(b, meta.assign(i, meta.binary("+", meta.name(i), meta.int(1))))
-        meta.block_push(b, meta.goto(top))
-        meta.block_push(b, meta.label(done))
-        return b
-    }
-}
-"#;
-
 fn copy_dir(source: &Path, target_name: &Path) {
     std::fs::create_dir_all(target_name).unwrap();
     for g in std::fs::read_dir(source).unwrap() {
@@ -851,15 +776,27 @@ fn build(project: &Path, contracts_list: &Path) -> Vec<u8> {
     std::fs::read(dir.join("target").join(&name)).unwrap()
 }
 
+/// FNV-1a 64 of the bytes.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
 #[test]
 fn loop_without_break_is_byte_identical() {
-    let new = std::fs::canonicalize(root().join("contracts")).unwrap();
-        let old = temp_dir("old-contracts");
-    copy_dir(&new, &old);
-    std::fs::write(old.join("while.erkin"), OLD_WHILE).unwrap();
-    std::fs::write(old.join("for.erkin"), OLD_FOR).unwrap();
-    for p in ["tests/m3/loop", "tests/m3/two_for", "tests/m3/extend", "tests/m3/with_uses", "tests/m43/sha256"] {
-        let project = root().join(p);
-                assert_eq!(build(&project, &old), build(&project, &new), "{p}: the binary of a loop without break must not change");
+    // A loop without `break`/`continue` compiles to the binary it had before B1.5's `bind_jumps` (and before the loops
+    // were embedded in the core). The `(length, digest)` pairs were measured on the binaries of the commit before
+    // step 4.5 task 2 (`d52511b`), whose `while`/`for` still came from `contracts/`.
+    let install = temp_dir("install");
+    let src = std::fs::read_to_string(root().join("contracts/while.erkin")).unwrap();
+    std::fs::write(install.join("loopx.erkin"), src.replace("contract while", "contract loopx").replace("keywords [while]", "keywords [loopx]")).unwrap();
+    for (p, len, digest) in [
+        ("tests/m3/loop", 400, 0xd43c_886a_7a6d_7ae5u64),
+        ("tests/m3/two_for", 525, 0x0a02_a383_3cab_b5d6),
+        ("tests/m3/extend", 340, 0x508b_12f4_1c19_f54b),
+        ("tests/m3/with_uses", 280, 0x6d7c_1ff5_6029_b4cb),
+        ("tests/m43/sha256", 9801, 0x50d2_7335_a6eb_c22a),
+    ] {
+        let bytes = build(&root().join(p), &install);
+        assert_eq!((bytes.len(), fnv(&bytes)), (len, digest), "{p}: the binary of a loop without break must not change");
     }
 }

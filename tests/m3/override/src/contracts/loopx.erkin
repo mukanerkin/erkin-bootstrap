@@ -1,7 +1,7 @@
 @metal
 
-contract while {
-    keywords [while]
+contract loopx {
+    keywords [loopx]
     lower(form) {
         return meta.list_get(form, 1)
     }

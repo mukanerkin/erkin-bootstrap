@@ -1,8 +1,9 @@
 @metal
 
+// `loopx` is a contract that is not listed in `contracts`: E0006 with a hint about the list.
 fn main() {
     let n = 3
-    while n != 0 {
+    loopx n != 0 {
         n = n - 1
     }
     return n

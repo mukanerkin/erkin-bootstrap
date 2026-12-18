@@ -103,6 +103,58 @@ struct Loader<'a> {
     set: ContractSet,
     /// The files being loaded right now (for cycle detection): `(name, path)`.
     stack: Vec<(String, PathBuf)>,
+    /// Core features are embedded: their names resolve to the embedded sources before any search path.
+    core: bool,
+}
+
+/// The five everyday features that are part of the core since step 4.5: always on, embedded in the binary, never
+/// searched for on disk and never named in a `contracts` list. `(name, source)`; the sources are the files in the
+/// repository's `contracts/`.
+const CORE_SOURCES: [(&str, &str); 5] = [
+    ("while", include_str!("../../../contracts/while.erkin")),
+    ("for", include_str!("../../../contracts/for.erkin")),
+    ("enum", include_str!("../../../contracts/enum.erkin")),
+    ("match", include_str!("../../../contracts/match.erkin")),
+    ("types", include_str!("../../../contracts/types.erkin")),
+];
+
+/// Applied before the user's contracts: leaf features the others `uses`.
+const CORE_FIRST: [&str; 2] = ["while", "for"];
+/// Applied after the user's contracts: they rewrite what the user's contracts (e.g. `dbc`) have to see first
+/// (`enum` and `match` before `types`, which rewrites comparisons and `Name.Member`).
+const CORE_LAST: [&str; 3] = ["enum", "match", "types"];
+
+/// Is `name` one of the core features?
+pub fn is_core_contract(name: &str) -> bool {
+    CORE_SOURCES.iter().any(|(n, _)| *n == name)
+}
+
+/// The loaded core features only, as a set of their own (indices and words renumbered).
+fn core_view(set: &ContractSet) -> ContractSet {
+    let mut out = ContractSet::default();
+    for (c, e) in set.contracts.iter().zip(&set.exposed) {
+        if is_core_contract(&c.name) {
+            for kw in &c.keywords {
+                out.keywords.insert(kw.clone(), out.contracts.len());
+            }
+            out.contracts.push(c.clone());
+            out.exposed.push(*e);
+        }
+    }
+    out
+}
+
+/// The place shown for an embedded contract in diagnostics.
+const CORE_DIR: &str = "<core>";
+
+fn core_path(name: &str) -> PathBuf {
+    Path::new(CORE_DIR).join(format!("{name}.erkin"))
+}
+
+/// The embedded source behind a path made by `core_path`.
+fn core_source(path: &Path) -> Option<&'static str> {
+    let stem = path.file_stem()?.to_str()?;
+    (path == core_path(stem)).then(|| CORE_SOURCES.iter().find(|(n, _)| *n == stem).map(|(_, s)| *s)).flatten()
 }
 
 /// Reads the file's `uses` list and declared name from the tokens, before parsing (the
@@ -144,6 +196,9 @@ impl Loader<'_> {
     /// Searches for `<name>.erkin` starting at tier `from`. `skip`: this file does not count as a result.
     /// If not found, returns the paths searched.
     fn find(&self, name: &str, from: usize, skip: Option<&Path>) -> Result<(usize, PathBuf), Vec<String>> {
+        if self.core && from == 0 && skip.is_none() && is_core_contract(name) {
+            return Ok((3, core_path(name)));
+        }
         let mut searched = Vec::new();
         for (lvl, dir) in self.levels().into_iter().enumerate().skip(from) {
             let Some(dir) = dir else { continue };
@@ -178,6 +233,10 @@ impl Loader<'_> {
             }
         };
         self.load_entry(path, level, true, expected).map(|_| ())
+    }
+
+    fn load_core(&mut self, name: &str) -> Result<(), Err> {
+        self.load_entry(core_path(name), Some(3), true, Some(name)).map(|_| ())
     }
 
     /// Loads the file and adds it to the set; if already loaded returns its index.
@@ -224,7 +283,10 @@ impl Loader<'_> {
 
     fn load_chain(&mut self, path: &Path, level: Option<usize>, expected: Option<&str>) -> Result<Chained, Err> {
         let fail = |e: Diagnostic| (path.to_path_buf(), e);
-        let src = fs::read_to_string(path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
+        let src = match core_source(path) {
+            Some(s) => s.to_string(),
+            None => fs::read_to_string(path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?,
+        };
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
         let (declared, uses) = prescan(&src);
         let own_name = declared.unwrap_or_else(|| stem.clone());
@@ -241,7 +303,16 @@ impl Loader<'_> {
             self.load_entry(up, Some(lvl), false, Some(u))?;
         }
 
-        let host = self.f.host_for(&self.set);
+        // The source of a core feature is read with the words of the core features only: a keyword of a user contract
+        // loaded earlier (`k`, `pre`, …) must not turn a local variable of the same name in `enum.erkin` into a form.
+        let view;
+        let deps = if core_source(path).is_some() {
+            view = core_view(&self.set);
+            &view
+        } else {
+            &self.set
+        };
+        let host = self.f.host_for(deps);
         let file = parse_contract(&src, &*host).map_err(fail)?;
         drop(host);
         let def = &file.contract;
@@ -341,9 +412,40 @@ pub fn load_contracts_from(
     project_root: &Path,
     f: &mut dyn HostFactory,
 ) -> Result<ContractSet, (PathBuf, Diagnostic)> {
-    let mut l = Loader { paths, root: project_root, f, set: ContractSet::default(), stack: Vec::new() };
+    let mut l = Loader { paths, root: project_root, f, set: ContractSet::default(), stack: Vec::new(), core: false };
     for (r, origin) in refs {
         l.load_ref(r, origin.as_deref())?;
+    }
+    Ok(l.set)
+}
+
+/// What `uncle` uses: like `load_contracts_from`, plus the core features (step 4.5). `while` and `for` come first,
+/// then the references (profile first, then config), then `enum`, `match` and `types`: the order every project
+/// had to write by hand before. Naming a core feature in `refs` is E0082 (at the file the reference was written in).
+pub fn load_contracts_with_core(
+    refs: &[(ContractRef, Option<PathBuf>)],
+    paths: &SearchPaths,
+    project_root: &Path,
+    f: &mut dyn HostFactory,
+) -> Result<ContractSet, (PathBuf, Diagnostic)> {
+    let mut l = Loader { paths, root: project_root, f, set: ContractSet::default(), stack: Vec::new(), core: true };
+    for (r, origin) in refs {
+        if let ContractRef::Name(n, span) = r {
+            if is_core_contract(n) {
+                let at = origin.clone().unwrap_or_else(|| l.config_path());
+                // A reference from the command line (`with contracts:…`) has no place in the config file.
+                return Err((at, diag::core_contract_listed(n, Some(*span))));
+            }
+        }
+    }
+    for n in CORE_FIRST {
+        l.load_core(n)?;
+    }
+    for (r, origin) in refs {
+        l.load_ref(r, origin.as_deref())?;
+    }
+    for n in CORE_LAST {
+        l.load_core(n)?;
     }
     Ok(l.set)
 }

@@ -8,7 +8,7 @@ Everything not described here is **rejected with a diagnostic**; it is never sil
 
 - Project: `src/<name>.erkin` (entry), the other `src/**/*.erkin` files (M5, B1; see **Multi-file projects**),
   `src/config.erkin`, `src/contracts/` (project contracts), `tests/*.erkin`.
-- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none | <name>` (B2, see **Profiles**), `contracts = [name, "path.erkin", ...]` (see Contracts).
+- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none | <name>` (B2, see **Profiles**), `contracts = [name, "path.erkin", ...]` (optional contracts, see Contracts).
 - At most one `@metal | @sys | @app | @script` line at the top of a file. The layer is **per file** (M5).
   The config layer cannot be lower than the highest layer of the files (and contracts) (E0011; the diagnostic
   points at that file). `uncle compile ... with layer:X` overrides the config.
@@ -41,9 +41,11 @@ break                      // leave the loop (B1.5; `while`/`for` give it its me
 continue                   // go to the loop's next round (B1.5; same)
 ```
 
-There is no loop construct in the core; loops are written with `label`/`goto`/`if` or with the `while`/`for`
-contracts that ship with the installation (below). A contract word not listed in the config (`while`, `for` etc.)
-is rejected with E0006 and a hint: *did you forget to add it to the `contracts` list in config.erkin?*
+There is no loop construct in the very bottom of the core; loops are written with `label`/`goto`/`if` or with `while`/`for`,
+which since step 4.5 are core features that are always on (below). A word of an optional contract that is not
+listed in the config is rejected with E0006 and a hint: *did you forget to add it to the `contracts` list in
+config.erkin?* (The type forms and operators of the table below are given meaning by `types`, which is always on
+now, so E0052/E0053/E0006 for them appear only if a program hook leaves one standing.)
 
 ### The core reads, a contract gives meaning (M4-1)
 
@@ -231,6 +233,15 @@ resolved relative to the project's `src/` root (not the directory of the file th
 line points at the same file in every file. A file that `use`s itself is E0057. Cycles are allowed (`a` can use
 `b` and `b` can use `a`; recursion across files works).
 
+**Selective `use` (Step 4.5).** `use math { sqrt, sin }` makes only the listed names of `math` visible from this
+file (naming hygiene: a reader sees where a name comes from, and two libraries may export the same name; output
+size does not depend on it, because only reachable code is emitted). `use math` still makes every `pub` name
+visible. Items are separated by commas as before and may be mixed on one line: `use io, math { sqrt }`. A listed
+name that the module does not export (`pub`) is **E0083** (the name and the module are in the message, the position
+is the name in the list); an empty list `use math { }` is **E0084**; a `pub` name of `math` that was not listed is
+the unknown-name diagnostic **E0058** with the hint "`math` exports it, but the `use math { … }` line does not list
+it". The list is on one line; paths (`use a/b { x }`) take the same form.
+
 **Library search (B1, "like in CI4").** A `use` path is searched in order; the first match wins:
 
 1. `<project>/src/<path>.erkin`
@@ -326,7 +337,7 @@ contract for [extends name | extends "path.erkin"] {
 
 ### Search order and environment variables
 
-`contracts = [while, for, "vendor/x.erkin"]`: a bare name is searched for; a quoted value is an exact path
+`contracts = [dbc, "vendor/x.erkin"]`: a bare name is searched for; a quoted value is an exact path
 relative to the project root. The order for a name (the first match wins; `uses` is resolved in the same order):
 
 1. `<project>/src/contracts/<name>.erkin`
@@ -516,11 +527,28 @@ cargo test --release -p erkin_meta olcum_adim_hizi -- --ignored --nocapture
 
 Its output is the line `meta-VM: N steps, T s, S million steps/s`.
 
-### Contracts that ship with the installation
+### Core features: `while`, `for`, `break`/`continue`, `match`, `enum`, `types` (Step 4.5)
 
-Only the basic loop and type contracts ship with uncle: `while`, `for`, `types` (`contracts/` in the repository, the
-installation tier). Official contracts outside the core (`match`, `enum`) and the library written in Erkin (`lib/`)
-live in a separate repository; see **Official packages** below.
+These everyday features are part of the **core**: always on in every project and every layer, with no entry in
+`config.erkin` and no search path. A new project needs no `contracts` line. They are written in Erkin
+(`contracts/{while,for,types,enum,match}.erkin` in the repository) and embedded in the `uncle` binary; uncle applies
+them in a fixed order: `while`, `for`, then the contracts listed by the project and its profile (in the order
+described under **Profiles**), then `enum`, `match` and `types`. So a user contract that must see the program before
+`types` rewrites it (`dbc`) is simply listed alone: `contracts = [dbc]`.
+
+- Naming one of `types while for match enum` in a `contracts` list, in a profile's `contracts [...]` or in
+  `with contracts:…` is **E0082**: the feature is part of the core since step 4.5 and the entry should be removed.
+  Nothing is ignored silently.
+- `match` and `enum` are reserved words everywhere (as `while`/`for` are): they cannot be used as names.
+- `@metal` code without annotations compiles to the same binary as before; the type system also reads unannotated
+  code (an unannotated value is `word`), so code that mixes widths without a conversion needs the annotation
+  `let n: word = …` (or `as`) that `types` asks for. At `@sys` and above `types` also asks for written return
+  types, as before.
+- Contracts remain the extension mechanism for what is not common to every project: `dbc`, the memory models
+  (`region`, `alloc`), profiles, project contracts.
+
+Only these five ship with uncle; the other official contracts and the library written in Erkin (`lib/`) live in a
+separate repository; see **Official packages** below.
 
 - `contracts/while.erkin`: `while <cond> { <body> }` (the default form; label + `if_not_goto` + `goto`).
 - `contracts/for.erkin`: `for i in a..b { <body> }`; `a` inclusive, `b` exclusive; `b` is evaluated **once** at the
@@ -533,10 +561,47 @@ live in a separate repository; see **Official packages** below.
   the enclosing loop. A `break`/`continue` left outside a loop is E0073. The binary of a loop that does not use
   `break` is byte-identical to the one before B1.5.
 - `contracts/types.erkin` (M4-2, M4-3): integer types, structs, arrays, pointers; see **The `types` contract** below.
+- `contracts/match.erkin` (B1.5, `keywords [match]`): an integer matching statement.
+
+  ```
+  match op & 0xF000 {
+      0x1000 => { c.pc = nnn }
+      '+', '-' => { … }          // several patterns
+      Result.Ok => { … }         // an enum member
+      _ => { … }                 // optional default; at most one, at the end
+  }
+  ```
+
+  Pattern: an integer literal, a character literal, `-literal`, a `const` name or `Name.Member` (enum). The
+  expression is evaluated once and kept in a generated variable; the arms are checked in order with `==`, the
+  first matching arm runs, there is no fall-through. Without `_`, nothing happens when nothing matches. For now
+  only a statement (it produces no value). An empty `match`, the same pattern twice (a literal with the same value
+  as a `const` clashes too), `_` not at the end, `_` written together with another pattern, or a non-constant
+  pattern is E0045. `match` always runs before `types`.
+- `contracts/enum.erkin` (B1.5, `keywords [enum]`): named integer constants, a top-level declaration.
+
+  ```
+  pub enum Result { Ok, ConstraintError, InvalidOperation }   // 0, 1, 2
+  enum Colour {
+      Red                // 0
+      Green = 10,        // 10
+      Blue               // 11
+  }
+  ```
+
+  Members are separated by `,` or a line break. Values start at 0; `= N` (an integer literal or a character
+  literal) continues the next one from N+1. The `program` hook turns a `Name.Member` access into an integer literal
+  and deletes the declaration. Visibility is like that of structs in `types`: a private enum in its own file, a
+  `pub enum` in the files that `use` it. For now an `enum` name is not a type name (the variable is declared as
+  `u64` or another integer type); a local name, parameter or `static` shadows the enum name. An unknown member, the
+  same member twice or the same value twice is E0045.
+
+  **Order:** `enum`'s hook runs before `types` (otherwise `types` would take `Name.Member` for a struct field); uncle
+  always applies `enum` and `match` before `types`, so there is nothing to order in `config.erkin`.
 
 A contract that is listed but not used adds not a single byte to the binary; neither does a `program` hook that
-changes nothing (see `byte_identical_m4`) (the same program produces a byte-identical binary with
-`contracts = []` and `contracts = [while, for]`).
+changes nothing (see `byte_identical_m4`). The same holds for the core features: a program that does not use them
+produces the binary it produced before they were always on.
 
 ### Profiles (B2)
 
@@ -547,12 +612,12 @@ before profiles existed.
 ```erkin
 // profiles/web.erkin
 profile web {
-    contracts [region, types, while, for]
+    contracts [region]
 }
 
 // profiles/aerospace.erkin
 profile aerospace {
-    contracts [types, while, for]
+    contracts [dbc]
     forbid [heap]
 }
 ```
@@ -598,7 +663,7 @@ use the heap with `profile = web`: `tests/books/{c_vector,py_word_counter,rust_l
 
 ### Official packages (`erkin-contracts`)
 
-The `match` and `enum` contracts and the library (`text`, `io`, `args`, `rand`, `time`) do not ship with uncle;
+The optional contracts (`dbc`, `region`, `alloc`), the profiles and the library (`text`, `io`, `args`, `rand`, `time`, …) do not ship with uncle;
 they live in the [`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) repository. The repository
 follows the layout of uncle's user tier, with `contracts/` and `lib/` directories, so installing is a single clone:
 
@@ -608,27 +673,10 @@ git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 
 If cloned elsewhere, `ERKIN_HOME` is set to the clone's path. uncle finds the packages in
 `$ERKIN_HOME/contracts/<name>.erkin` and `$ERKIN_HOME/lib/<path>.erkin` (search orders above); uncle has no
-special case for this. `match` and `enum` say `uses [while]`; `while` comes from the installation. In this
+special case for this. A contract may say `uses [while]`; the core features are always found. In this
 repository the packages are the `packages/erkin-contracts` git submodule; the tests pass it as `ERKIN_HOME` (if it
 has not been cloned they fail with an error suggesting `git submodule update --init`).
 
-- `contracts/match.erkin` (B1.5, `keywords [match]`): an integer matching statement.
-
-  ```
-  match op & 0xF000 {
-      0x1000 => { c.pc = nnn }
-      '+', '-' => { … }          // several patterns
-      Result.Ok => { … }         // an enum member
-      _ => { … }                 // optional default; at most one, at the end
-  }
-  ```
-
-  Pattern: an integer literal, a character literal, `-literal`, a `const` name or `Name.Member` (enum). The
-  expression is evaluated once and kept in a generated variable; the arms are checked in order with `==`, the
-  first matching arm runs, there is no fall-through. Without `_`, nothing happens when nothing matches. For now
-  only a statement (it produces no value). An empty `match`, the same pattern twice (a literal with the same value
-  as a `const` clashes too), `_` not at the end, `_` written together with another pattern, or a non-constant
-  pattern is E0045. If used with `types`, `match` is listed before `types`.
 - `contracts/dbc.erkin` (B3, `keywords [pre, post, assert, invariant]`): design by contract, checked at run time.
 
   ```
@@ -654,7 +702,7 @@ has not been cloned they fail with an error suggesting `git submodule update --i
   targets (`input` stands for the file in a single-file program). `invariant` is checked wherever it stands;
   once `while` is lowered it is no longer visible, so "inside a loop" is a convention. Ada's `Type_Invariant`
   is written as `post`/`assert` on the functions that change the type. `dbc` uses the meta functions `line` and
-  `source_text`. List `dbc` before `types`: `contracts = [dbc, types, while, for]`. The `aerospace` profile
+  `source_text`. `dbc` always runs before `types` (a core feature), so `contracts = [dbc]` is enough. The `aerospace` profile
   includes it. Checks are always on; switching them off and static proof are later work.
 - `lib/memmodel.erkin` (B3): the memory-model record `MemModel { alloc: fn(u64) -> *u8, grow: fn(*u8, u64,
   u64) -> *u8, free: fn(*u8) -> u64 }`, built from function pointers. `mem_use_model(m)` makes the containers
@@ -662,38 +710,13 @@ has not been cloned they fail with an error suggesting `git submodule update --i
   record makes the ready-made containers work on a custom memory model. It is a separate file (not in
   `lib/mem`) because uncle does not drop unused functions, and adding it to `mem` would change the binary of
   programs that only use `mem`.
-- `contracts/enum.erkin` (B1.5, `keywords [enum]`): named integer constants, a top-level declaration.
-
-  ```
-  pub enum Result { Ok, ConstraintError, InvalidOperation }   // 0, 1, 2
-  enum Colour {
-      Red                // 0
-      Green = 10,        // 10
-      Blue               // 11
-  }
-  ```
-
-  Members are separated by `,` or a line break. Values start at 0; `= N` (an integer literal or a character
-  literal) continues the next one from N+1. The `program` hook turns a `Name.Member` access into an integer literal
-  and deletes the declaration. Visibility is like that of structs in `types`: a private enum in its own file, a
-  `pub enum` in the files that `use` it. For now an `enum` name is not a type name (the variable is declared as
-  `u64` or another integer type); a local name, parameter or `static` shadows the enum name. An unknown member, the
-  same member twice or the same value twice is E0045.
-
-  **Order:** `enum`'s hook must run before `types`, otherwise `types` takes `Name.Member` for a struct field. The
-  order `[types, enum]` does not give a silent wrong value: `types` says, with E0045, *"the `enum` contract must
-  be listed before `types`"*. The recommended order for a project that uses both:
-
-  ```
-  contracts = [enum, match, types, while, for]
-  ```
 
 ### The `types` contract (M4-2, M4-3)
 
-`contracts = [types]` gives meaning to type annotations (`: T`, `-> T`, `e as T`), to `/` `%`, to the `struct`
+The `types` core feature gives meaning to type annotations (`: T`, `-> T`, `e as T`), to `/` `%`, to the `struct`
 declaration, and to `e.f`, `e[i]` and `&e.f`/`&e[i]`; it turns the typed program into the untyped core and removes
 the annotations. It is written entirely in Erkin, in the `program` hook (`uses [while, for]`). An `@metal` program
-without type annotations gives a byte-identical binary with `contracts = []` and with `[types]`.
+without type annotations gives the same binary it gave before `types` was always on.
 
 **Types:** `u8 u16 u32 u64 i8 i16 i32 i64 word`, `f64` (B4, below), pointer `*T`, array `[T; N]` (N > 0) and `struct` names. The
 `word` type is everything left unannotated (64 bits, behaves as unsigned). `T` can be any type. An unknown name is
@@ -857,7 +880,7 @@ arrived in M5 (above); struct and string initial values still do not exist.
 
 
 
-**Speed:** on `tests/m43/sha256` (207 lines, `contracts = [types, while, for]`) the hook runs 266 373 steps;
+**Speed:** on `tests/m43/sha256` (207 lines, `contracts = []`) the hook runs 266 373 steps;
 `uncle check` takes ≈65 ms in debug and ≈10 ms in release (process start-up included). `tests/m42/conversion`
 (49 lines) is 40 268 steps in M4-2 and 57 212 in M4-3 (compound type checks). The `m43` suite (81 tests) takes
 ≈0.7 s in debug.
@@ -1073,7 +1096,7 @@ and in machine code a crash (≥128). No project outside the lists can be skippe
 **Command form (B0):** `to:` and `as:` are single tokens, before `with`, each at most once (`check` takes neither,
 `run` does not take `to:`). After `with` come `key:value` items, separated by `and` or `,` (a separate token or at
 the end of an item: `layer:sys,`). The keys are `layer`, `target`, `profile`, `contracts` (override config;
-`contracts:"while, for"` replaces the list, `contracts:""` is the empty list) and `args` (only `run`; the items are
+`contracts:"dbc, region"` replaces the list, `contracts:""` is the empty list) and `args` (only `run`; the items are
 passed to the program as they are, uncle does not interpret names: `args:"input:a.txt, repeat:5"` → `argv(1)` =
 `input:a.txt`, `argv(2)` = `repeat:5`). A multi-part value comes in the shell's quotes; uncle splits it at commas
 and trims the whitespace around items (an item can contain spaces). The value is written in quotes (the shell may
@@ -1138,7 +1161,7 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0055 | `use` syntax or position (at the top of the file, after `@layer`, at most one; not as a statement) |
 | E0056 | the `use`d file does not exist (the paths searched are in the message) |
 | E0057 | a file `use`s itself |
-| E0058 | a `pub` name of a file that was not `use`d; hint "add `use <file>`" |
+| E0058 | a `pub` name of a file that was not `use`d; hint "add `use <file>`"; or, with `use lib { … }`, a `pub` name that the list does not name |
 | E0059 | another file's private name: "`<name>` is private to file `<file>`" |
 | E0060 | the same `pub` name in two files; two locations |
 | E0061 | ambiguous name: a file's own private name equals a `pub` name of a `use`d file |
@@ -1162,6 +1185,9 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0079 | `dbc`: `result` in a function with no result, or a local/parameter named `result` hides it (same reporting) (B3) |
 | E0080 | malformed or out-of-range float literal (`1.` `.5` `1e5` `1.e5` `1e999`) (B4) |
 | E0081 | float literal where only integers are allowed: `raw`, a byte `static` initializer, a `match` pattern (B4) |
+| E0082 | a core feature (`types while for match enum`) named in a `contracts` list or a profile; remove the entry (Step 4.5) |
+| E0083 | a name listed in `use lib { … }` that `lib` does not export (`pub`) (Step 4.5) |
+| E0084 | an empty list in `use lib { }` (Step 4.5) |
 
 A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 

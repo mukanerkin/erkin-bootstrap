@@ -899,6 +899,7 @@ pub(crate) fn take_program(host: &Host, root: u64, orig: &Program) -> Result<Pro
         decls: Vec::new(),
         expansions: orig.expansions.clone(),
         uses: orig.uses.clone(),
+        use_lists: orig.use_lists.clone(),
         files: orig.files.clone(),
         consts: orig.consts.clone(),
     };

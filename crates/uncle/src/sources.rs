@@ -144,6 +144,8 @@ enum Seen {
     Visible(String),
     /// A `pub` name of a file that was not `use`d (module).
     NotUsed(usize),
+    /// A `pub` name of a `use`d file whose `use lib { … }` list does not name it (module).
+    NotListed(usize),
     /// A private name of another file (module).
     Private(usize),
     /// Not in any file (or built in); stays as it is, `lower` decides.
@@ -156,6 +158,8 @@ struct Merger<'a> {
     defs: HashMap<String, Vec<Def>>,
     /// `uses[i]`: the files that file i `use`s.
     uses: Vec<HashSet<usize>>,
+    /// `listed[i][j]`: file i said `use j { names }`; only those names of j are visible from i (absent: all of them).
+    listed: Vec<HashMap<usize, HashSet<String>>>,
     /// B2: word position of a contract expansion → the `libs` files of that contract. The nodes
     /// built by the expanded code carry the position of the word; the names at that position see the `pub` names of these files
     /// without a `use`. Code written by the user carries its own position and does not see them.
@@ -172,6 +176,11 @@ impl Merger<'_> {
         }
     }
 
+    /// Can `file` see the `pub` name `name` of file `owner`? It must `use` the owner, and if the `use` has a list, name it.
+    fn sees(&self, file: usize, owner: usize, name: &str) -> bool {
+        self.uses[file].contains(&owner) && self.listed[file].get(&owner).map_or(true, |l| l.contains(name))
+    }
+
     fn lookup(&self, file: usize, name: &str) -> Seen {
         if name.starts_with('$') || BUILTINS.contains(&name) {
             return Seen::Unknown;
@@ -181,7 +190,13 @@ impl Merger<'_> {
             return Seen::Visible(if d.public { name.to_string() } else { self.private_name(file, name) });
         }
         if let Some(d) = defs.iter().find(|d| d.public) {
-            return if self.uses[file].contains(&d.file) { Seen::Visible(name.to_string()) } else { Seen::NotUsed(d.file) };
+            return if self.sees(file, d.file, name) {
+                Seen::Visible(name.to_string())
+            } else if self.uses[file].contains(&d.file) {
+                Seen::NotListed(d.file)
+            } else {
+                Seen::NotUsed(d.file)
+            };
         }
         Seen::Private(defs[0].file)
     }
@@ -190,8 +205,9 @@ impl Merger<'_> {
     fn global(&self, file: usize, name: &str, span: Span) -> Result<String, Diagnostic> {
         match self.lookup(file, name) {
             Seen::Visible(n) => Ok(n),
-            Seen::NotUsed(m) if self.generated.iter().any(|(s, libs)| *s == span && libs.contains(&m)) => Ok(name.to_string()),
+            Seen::NotUsed(m) | Seen::NotListed(m) if self.generated.iter().any(|(s, libs)| *s == span && libs.contains(&m)) => Ok(name.to_string()),
             Seen::NotUsed(m) => Err(diag::name_not_used(name, &self.files[m].module, span)),
+            Seen::NotListed(m) => Err(diag::name_not_listed(name, &self.files[m].module, span)),
             Seen::Private(m) => Err(diag::name_private(name, &self.files[m].module, span)),
             Seen::Unknown => Ok(name.to_string()),
         }
@@ -203,7 +219,7 @@ impl Merger<'_> {
     fn local(&self, file: usize, name: &str) -> String {
         match self.lookup(file, name) {
             Seen::Visible(n) => n,
-            Seen::NotUsed(_) => self.private_name(file, name),
+            Seen::NotUsed(_) | Seen::NotListed(_) => self.private_name(file, name),
             Seen::Private(_) | Seen::Unknown => name.to_string(),
         }
     }
@@ -430,6 +446,9 @@ pub fn load_project_sources(
     // Parsing: starting from the entry file, those reached through `use` (all of them in build mode).
     let mut progs: Vec<Option<Program>> = vec![None; files.len()];
     let mut uses: Vec<HashSet<usize>> = vec![HashSet::new(); files.len()];
+    // `use lib { names }` lists: file → (used file → listed names), with the locations for the E0083 check.
+    let mut listed: Vec<HashMap<usize, HashSet<String>>> = vec![HashMap::new(); files.len()];
+    let mut list_spans: Vec<(usize, usize, String, Span)> = Vec::new();
     let mut queue: Vec<usize> = if test_file.is_some() { vec![0] } else { (0..files.len()).collect() };
     // Modules reached through `use` (except the test file).
     let mut reached: HashSet<usize> = HashSet::new();
@@ -448,6 +467,7 @@ pub fn load_project_sources(
                 files.push(Source { module: m.clone(), path: found, external: true });
                 progs.push(None);
                 uses.push(HashSet::new());
+                listed.push(HashMap::new());
                 index.insert(m.clone(), files.len() - 1);
                 files.len() - 1
             }
@@ -481,11 +501,19 @@ pub fn load_project_sources(
                     files.push(Source { module: m.clone(), path: found, external: true });
                     progs.push(None);
                     uses.push(HashSet::new());
+                listed.push(HashMap::new());
                     index.insert(m.clone(), files.len() - 1);
                     files.len() - 1
                 }
             };
             uses[i].insert(j);
+            for l in prog.use_lists.iter().filter(|l| l.module == *m) {
+                let set = listed[i].entry(j).or_default();
+                for (n, sp) in &l.names {
+                    set.insert(n.clone());
+                    list_spans.push((i, j, n.clone(), *sp));
+                }
+            }
             reached.insert(j);
             queue.push(j);
         }
@@ -568,7 +596,13 @@ pub fn load_project_sources(
             }
         }
     }
-    let merger = Merger { files: &files, defs, uses, generated };
+    // A listed name must be a `pub` name of the library (E0083).
+    for (i, j, name, span) in &list_spans {
+        if public.get(name).map_or(true, |p| p.file != *j) {
+            return Err((files[*i].path.clone(), diag::use_name_not_exported(name, &files[*j].module, *span)));
+        }
+    }
+    let merger = Merger { files: &files, defs, uses, listed, generated };
 
     // Ambiguity: a private name of the file equals a `pub` name of a file it `use`s.
     for &i in &included {
@@ -583,7 +617,7 @@ pub fn load_project_sources(
             if is_pub {
                 continue;
             }
-            if let Some(p) = public.get(name).filter(|p| merger.uses[i].contains(&p.file)) {
+            if let Some(p) = public.get(name).filter(|p| merger.sees(i, p.file, name)) {
                 return Err((files[i].path.clone(), diag::ambiguous_name(name, &files[p.file].module, span)));
             }
         }
@@ -597,6 +631,7 @@ pub fn load_project_sources(
         decls: Vec::new(),
         expansions: Vec::new(),
         uses: Vec::new(),
+        use_lists: Vec::new(),
         files: Vec::new(),
         consts: Vec::new(),
     };

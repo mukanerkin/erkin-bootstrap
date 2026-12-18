@@ -23,12 +23,12 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// A project named `p` (layer `sys`, contracts `[types, while, for]`) whose `src/p.erkin` is `main`.
+/// A project named `p` (layer `sys`, contracts `[]`) whose `src/p.erkin` is `main`.
 fn project(tag: &str, main: &str) -> PathBuf {
     let dir = temp_dir(tag).join("p");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/p.erkin"), main).unwrap();
-    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [types, while, for]\n";
+    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = []\n";
     std::fs::write(dir.join("src/config.erkin"), cfg).unwrap();
     dir
 }

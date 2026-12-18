@@ -1,4 +1,4 @@
-@sys
+@metal
 use array
 
 // Deliberately broken (B0): the error arises in a private function in another file.

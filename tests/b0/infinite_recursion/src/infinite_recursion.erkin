@@ -1,4 +1,4 @@
-@sys
+@metal
 
 // Deliberately broken (B0): bottomless recursion, the stack overflows.
 // vm: E0069 (in function `deep`, line 7); machine code: SIGSEGV (139).

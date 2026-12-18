@@ -102,24 +102,24 @@ fn at_position(dir: &Path, err: &str, place: &str) {
 #[test]
 fn char_constant_same_as_literal() {
     // 'A' = 65, '\n' = 10: 65 + 10 = 75.
-    let a = project("chr-a", "", &[("src/p.erkin", "@sys\nfn main() {\n    return 'A' + '\\n'\n}\n")]);
-    let b = project("chr-b", "", &[("src/p.erkin", "@sys\nfn main() {\n    return 65 + 10\n}\n")]);
+    let a = project("chr-a", "", &[("src/p.erkin", "@metal\nfn main() {\n    return 'A' + '\\n'\n}\n")]);
+    let b = project("chr-b", "", &[("src/p.erkin", "@metal\nfn main() {\n    return 65 + 10\n}\n")]);
     assert_eq!(both_targets(&a), 75);
         same_binary(&a, &b, "character constant is the same as the literal");
 }
 
 #[test]
 fn char_constant_types_literal() {
-        // The `types` literal rule: 'a' is a u8 literal (97).
-    let a = project("chr-t", "types", &[("src/p.erkin", "@sys\nfn main() -> u64 {\n    let c: u8 = 'a'\n    return c as u64\n}\n")]);
-    let b = project("chr-t2", "types", &[("src/p.erkin", "@sys\nfn main() -> u64 {\n    let c: u8 = 97\n    return c as u64\n}\n")]);
+    // The `types` literal rule: 'a' is a u8 literal (97).
+    let a = project("chr-t", "", &[("src/p.erkin", "@metal\nfn main() -> u64 {\n    let c: u8 = 'a'\n    return c as u64\n}\n")]);
+    let b = project("chr-t2", "", &[("src/p.erkin", "@metal\nfn main() -> u64 {\n    let c: u8 = 97\n    return c as u64\n}\n")]);
     assert_eq!(both_targets(&a), 97);
         same_binary(&a, &b, "u8 character constant is the same as the literal");
 }
 
 #[test]
 fn char_constant_error_in_place() {
-    let dir = project("chr-h", "", &[("src/p.erkin", "@sys\nfn main() {\n    return 'é'\n}\n")]);
+    let dir = project("chr-h", "", &[("src/p.erkin", "@metal\nfn main() {\n    return 'é'\n}\n")]);
     let err = diagnosed(&dir, "E0071");
     at_position(&dir, &err, "p.erkin:3:12");
 }
@@ -129,9 +129,9 @@ fn char_constant_error_in_place() {
 #[test]
 fn multiline_static_list() {
     // t = [1, 2, 3, 4]: t[0] + t[3] * 10 = 41; u = "ab": u[1] = 98. Total 139.
-    let src = "@sys\nstatic t[4] = [\n    1,\n    2, // second\n    3,\n    4,\n]\nstatic u[2] = [\n    'a', 'b',\n]\n\nfn main() {\n    return load8(t) + load8(t + 3) * 10 + load8(u + 1)\n}\n";
+    let src = "@metal\nstatic t[4] = [\n    1,\n    2, // second\n    3,\n    4,\n]\nstatic u[2] = [\n    'a', 'b',\n]\n\nfn main() {\n    return load8(t) + load8(t + 3) * 10 + load8(u + 1)\n}\n";
     let a = project("list-a", "", &[("src/p.erkin", src)]);
-    let b = project("list-b", "", &[("src/p.erkin", "@sys\nstatic t[4] = [1, 2, 3, 4]\nstatic u[2] = [97, 98]\n\nfn main() {\n    return load8(t) + load8(t + 3) * 10 + load8(u + 1)\n}\n")]);
+    let b = project("list-b", "", &[("src/p.erkin", "@metal\nstatic t[4] = [1, 2, 3, 4]\nstatic u[2] = [97, 98]\n\nfn main() {\n    return load8(t) + load8(t + 3) * 10 + load8(u + 1)\n}\n")]);
     assert_eq!(both_targets(&a), 139);
         same_binary(&a, &b, "a multi-line list is the same as a single-line one");
 }
@@ -141,8 +141,8 @@ fn multiline_static_list() {
 #[test]
 fn const_in_expression_same_as_literal() {
     // W = 64, N = -1, C = 'A' = 65: 64 + (-1) + 65 - 64 = 64.
-    let a = project("const-a", "", &[("src/p.erkin", "@sys\nconst W = 64\nconst N = -1\npub const C = 'A'\nconst UNUSED = 9\n\nfn main() {\n    return W + N + C - W\n}\n")]);
-    let b = project("const-b", "", &[("src/p.erkin", "@sys\nfn main() {\n    return 64 + -1 + 65 - 64\n}\n")]);
+    let a = project("const-a", "", &[("src/p.erkin", "@metal\nconst W = 64\nconst N = -1\npub const C = 'A'\nconst UNUSED = 9\n\nfn main() {\n    return W + N + C - W\n}\n")]);
+    let b = project("const-b", "", &[("src/p.erkin", "@metal\nfn main() {\n    return 64 + -1 + 65 - 64\n}\n")]);
     assert_eq!(both_targets(&a), 64);
         same_binary(&a, &b, "const is the same as the literal");
 }
@@ -151,55 +151,56 @@ fn const_in_expression_same_as_literal() {
 fn const_size() {
     // N = 16: `static b[N]`, `let t[N]`, `static a: [u8; N]`, `let z: [u8; N]` all 16 bytes.
     // b[15] = 3, a[15] = 4, t[15] = 5, z[15] = 6: 18.
-    let a = project("size-a", "types", &[("src/p.erkin", "@sys\nconst N = 16\nconst LAST = 15\nstatic b[N]\nstatic a: [u8; N]\n\nfn main() -> u64 {\n    let t[N]\n    let z: [u8; N]\n    store8(b + LAST, 3)\n    a[LAST] = 4\n    store8(t + LAST, 5)\n    z[LAST] = 6\n    return load8(b + LAST) + a[LAST] as u64 + load8(t + LAST) + z[LAST] as u64\n}\n")]);
-    let b = project("size-b", "types", &[("src/p.erkin", "@sys\nstatic b[16]\nstatic a: [u8; 16]\n\nfn main() -> u64 {\n    let t[16]\n    let z: [u8; 16]\n    store8(b + 15, 3)\n    a[15] = 4\n    store8(t + 15, 5)\n    z[15] = 6\n    return load8(b + 15) + a[15] as u64 + load8(t + 15) + z[15] as u64\n}\n")]);
+    let a = project("size-a", "", &[("src/p.erkin", "@metal\nconst N = 16\nconst LAST = 15\nstatic b[N]\nstatic a: [u8; N]\n\nfn main() -> u64 {\n    let t[N]\n    let z: [u8; N]\n    store8(b + LAST, 3)\n    a[LAST] = 4\n    store8(t + LAST, 5)\n    z[LAST] = 6\n    return load8(b + LAST) + a[LAST] as u64 + load8(t + LAST) + z[LAST] as u64\n}\n")]);
+    let b = project("size-b", "", &[("src/p.erkin", "@metal\nstatic b[16]\nstatic a: [u8; 16]\n\nfn main() -> u64 {\n    let t[16]\n    let z: [u8; 16]\n    store8(b + 15, 3)\n    a[15] = 4\n    store8(t + 15, 5)\n    z[15] = 6\n    return load8(b + 15) + a[15] as u64 + load8(t + 15) + z[15] as u64\n}\n")]);
     assert_eq!(both_targets(&a), 18);
         same_binary(&a, &b, "const sizes are the same as literal sizes");
 }
 
 #[test]
 fn const_chain_and_cycle() {
-    let a = project("chain", "", &[("src/p.erkin", "@sys\nconst B = A\nconst A = 5\n\nfn main() {\n    return B\n}\n")]);
+    let a = project("chain", "", &[("src/p.erkin", "@metal\nconst B = A\nconst A = 5\n\nfn main() {\n    return B\n}\n")]);
         assert_eq!(both_targets(&a), 5, "a chain is resolved regardless of order");
-    let d = project("cycle", "", &[("src/p.erkin", "@sys\nconst A = B\nconst B = A\n\nfn main() {\n    return A\n}\n")]);
+    let d = project("cycle", "", &[("src/p.erkin", "@metal\nconst A = B\nconst B = A\n\nfn main() {\n    return A\n}\n")]);
     let err = diagnosed(&d, "E0072");
     at_position(&d, &err, "p.erkin:2:7");
-    let d = project("self", "", &[("src/p.erkin", "@sys\nconst A = A\n\nfn main() {\n    return A\n}\n")]);
+    let d = project("self", "", &[("src/p.erkin", "@metal\nconst A = A\n\nfn main() {\n    return A\n}\n")]);
     diagnosed(&d, "E0072");
-    let d = project("unknown", "", &[("src/p.erkin", "@sys\nconst A = main\n\nfn main() {\n    return A\n}\n")]);
+    let d = project("unknown", "", &[("src/p.erkin", "@metal\nconst A = main\n\nfn main() {\n    return A\n}\n")]);
     let err = diagnosed(&d, "E0072");
     at_position(&d, &err, "p.erkin:2:11");
 }
 
 #[test]
 fn const_value_rule() {
-    let d = project("rule", "", &[("src/p.erkin", "@sys\nconst X = 1 + 2\n\nfn main() {\n    return X\n}\n")]);
+    let d = project("rule", "", &[("src/p.erkin", "@metal\nconst X = 1 + 2\n\nfn main() {\n    return X\n}\n")]);
     let err = diagnosed(&d, "E0072");
     at_position(&d, &err, "p.erkin:2:7");
-    let d = project("inner", "", &[("src/p.erkin", "@sys\nfn main() {\n    const X = 1\n    return X\n}\n")]);
+    let d = project("inner", "", &[("src/p.erkin", "@metal\nfn main() {\n    const X = 1\n    return X\n}\n")]);
     let err = diagnosed(&d, "E0072");
     at_position(&d, &err, "p.erkin:3:5");
-    let d = project("negsize", "", &[("src/p.erkin", "@sys\nconst N = -4\nstatic b[N]\n\nfn main() {\n    return 0\n}\n")]);
+    let d = project("negsize", "", &[("src/p.erkin", "@metal\nconst N = -4\nstatic b[N]\n\nfn main() {\n    return 0\n}\n")]);
     let err = diagnosed(&d, "E0039");
     at_position(&d, &err, "p.erkin:3:10");
-    let d = project("namesize", "", &[("src/p.erkin", "@sys\nstatic b[x]\n\nfn main() {\n    return 0\n}\n")]);
+    let d = project("namesize", "", &[("src/p.erkin", "@metal\nstatic b[x]\n\nfn main() {\n    return 0\n}\n")]);
     let err = diagnosed(&d, "E0039");
-        assert!(err.contains("`x`"), "the size name must be mentioned: {err}");
+    // With `types` always on the unknown size name is read by the type system first; the static is still named.
+    assert!(err.contains("static b"), "the static must be named: {err}");
 }
 
 #[test]
 fn const_assignment_and_address() {
-    let d = project("assign", "", &[("src/p.erkin", "@sys\nconst W = 64\n\nfn main() {\n    W = 3\n    return W\n}\n")]);
+    let d = project("assign", "", &[("src/p.erkin", "@metal\nconst W = 64\n\nfn main() {\n    W = 3\n    return W\n}\n")]);
     let err = diagnosed(&d, "E0036");
         assert!(err.contains("const") && err.contains("`W`"), "the message must mention const: {err}");
     at_position(&d, &err, "p.erkin:5:5");
-    let d = project("address", "", &[("src/p.erkin", "@sys\nconst W = 64\n\nfn main() {\n    return &W\n}\n")]);
+    let d = project("address", "", &[("src/p.erkin", "@metal\nconst W = 64\n\nfn main() {\n    return &W\n}\n")]);
     let err = diagnosed(&d, "E0036");
     at_position(&d, &err, "p.erkin:5:12");
-    let d = project("shadow", "", &[("src/p.erkin", "@sys\nconst W = 64\n\nfn main() {\n    let W = 1\n    return W\n}\n")]);
+    let d = project("shadow", "", &[("src/p.erkin", "@metal\nconst W = 64\n\nfn main() {\n    let W = 1\n    return W\n}\n")]);
     let err = diagnosed(&d, "E0008");
     at_position(&d, &err, "p.erkin:5:5");
-    let d = project("clash", "", &[("src/p.erkin", "@sys\nconst main = 1\n\nfn main() {\n    return 0\n}\n")]);
+    let d = project("clash", "", &[("src/p.erkin", "@metal\nconst main = 1\n\nfn main() {\n    return 0\n}\n")]);
     diagnosed(&d, "E0008");
 }
 
@@ -207,35 +208,35 @@ fn const_assignment_and_address() {
 fn const_multi_file() {
         // a.erkin: pub K = 7 and private L = 1; entry: private L = 2, `static b[K]`.
         // a_value() = K + L = 8; entry: K + L + a_value() = 7 + 2 + 8 = 17.
-    let a = "@sys\npub const K = 7\nconst L = 1\n\npub fn a_value() {\n    return K + L\n}\n";
+    let a = "@metal\npub const K = 7\nconst L = 1\n\npub fn a_value() {\n    return K + L\n}\n";
     let dir = project("multi", "", &[
-        ("src/p.erkin", "@sys\nuse a\nconst L = 2\nstatic b[K]\n\nfn main() {\n    store8(b + K - 1, 0)\n    return K + L + a_value()\n}\n"),
+        ("src/p.erkin", "@metal\nuse a\nconst L = 2\nstatic b[K]\n\nfn main() {\n    store8(b + K - 1, 0)\n    return K + L + a_value()\n}\n"),
         ("src/a.erkin", a),
     ]);
     assert_eq!(both_targets(&dir), 17);
         // A private const from another file: E0059.
     let d = project("private", "", &[
-        ("src/p.erkin", "@sys\nuse a\n\nfn main() {\n    return M\n}\n"),
-        ("src/a.erkin", "@sys\nconst M = 1\npub const K = 7\n"),
+        ("src/p.erkin", "@metal\nuse a\n\nfn main() {\n    return M\n}\n"),
+        ("src/a.erkin", "@metal\nconst M = 1\npub const K = 7\n"),
     ]);
     let err = diagnosed(&d, "E0059");
     at_position(&d, &err, "p.erkin:5:12");
         // The pub const of a file that is not `use`d: E0058.
     let d = project("nouse", "", &[
-        ("src/p.erkin", "@sys\nfn main() {\n    return K\n}\n"),
-        ("src/a.erkin", "@sys\npub const K = 7\n"),
+        ("src/p.erkin", "@metal\nfn main() {\n    return K\n}\n"),
+        ("src/a.erkin", "@metal\npub const K = 7\n"),
     ]);
     diagnosed(&d, "E0058");
         // The same pub const in two files: E0060.
     let d = project("twopub", "", &[
-        ("src/p.erkin", "@sys\nuse a\npub const K = 1\n\nfn main() {\n    return K\n}\n"),
-        ("src/a.erkin", "@sys\npub const K = 7\n"),
+        ("src/p.erkin", "@metal\nuse a\npub const K = 1\n\nfn main() {\n    return K\n}\n"),
+        ("src/a.erkin", "@metal\npub const K = 7\n"),
     ]);
     diagnosed(&d, "E0060");
         // A pub const chains to another file's const.
     let d = project("chain2", "", &[
-        ("src/p.erkin", "@sys\nuse a\nconst Y = K\n\nfn main() {\n    return Y\n}\n"),
-        ("src/a.erkin", "@sys\npub const K = 7\n"),
+        ("src/p.erkin", "@metal\nuse a\nconst Y = K\n\nfn main() {\n    return Y\n}\n"),
+        ("src/a.erkin", "@metal\npub const K = 7\n"),
     ]);
     assert_eq!(both_targets(&d), 7);
 }
@@ -244,7 +245,7 @@ fn const_multi_file() {
 
 #[test]
 fn break_outside_loop_e0073() {
-    let d = project("brk", "", &[("src/p.erkin", "@sys\nfn main() {\n    if 1 {\n        break\n    }\n    return 0\n}\n")]);
+    let d = project("brk", "", &[("src/p.erkin", "@metal\nfn main() {\n    if 1 {\n        break\n    }\n    return 0\n}\n")]);
     let err = diagnosed(&d, "E0073");
         assert!(err.contains("while"), "the hint must mention `while`: {err}");
     at_position(&d, &err, "p.erkin:4:9");

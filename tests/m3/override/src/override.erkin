@@ -1,10 +1,10 @@
 @metal
 
-// The project's `while` (no extends) fully shadows the installed one: it runs the body once.
-// With the normal while the result is 105, with the shadowing one 7.
+// The project's `loopx` (no extends) fully shadows the installed one: it runs the body once.
+// With the installed loopx the result is 105, with the shadowing one 7.
 fn main() {
     let x = 0
-    while x < 100 {
+    loopx x < 100 {
         x = x + 7
     }
     return x

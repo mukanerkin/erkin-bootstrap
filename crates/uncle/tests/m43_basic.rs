@@ -62,7 +62,7 @@ fn types_project(source: &str, list: Option<&str>) -> PathBuf {
     if let Some(l) = list {
         let path = dir.join("src/config.erkin");
         let cfg = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, cfg.replace("contracts = [types]", &format!("contracts = {l}"))).unwrap();
+        std::fs::write(&path, cfg.replace("contracts = []", &format!("contracts = {l}"))).unwrap();
     }
     dir
 }
@@ -71,7 +71,7 @@ fn command(alt: &str, dir: &Path) -> Output {
     uncle().arg(alt).arg(dir).output().unwrap()
 }
 
-/// Runs `source` with `contracts = [types]` and returns the exit code.
+/// Runs `source` with `contracts = []` and returns the exit code.
 fn run_exit(source: &str) -> i32 {
     let o = command("run", &types_project(source, None));
         assert!(o.stderr.is_empty(), "there must be no diagnostic: {}", out(&o));

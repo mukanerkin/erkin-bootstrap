@@ -1,6 +1,6 @@
 @sys
 
 // The config says `app` (2); since the file is `@sys` (1), the hook must see 1.
-fn main() {
+fn main() -> u64 {
     return current_layer()
 }

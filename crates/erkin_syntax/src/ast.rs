@@ -14,11 +14,23 @@ pub struct Program {
     pub expansions: Vec<(Span, String)>,
     /// The file names in the `use a, b` line, with their locations.
     pub uses: Vec<(String, Span)>,
+    /// Selective `use lib { a, b }` items (step 4.5): only the listed names of `lib` are visible from this file.
+    /// `lib` is also in `uses`.
+    pub use_lists: Vec<UseList>,
     /// The combined program's file table (index = `Span.file`); empty for a single file.
     pub files: Vec<FileInfo>,
     /// `const NAME = value` definitions (B1.5). Merging substitutes them before the hooks and
     /// empties the list; contracts and `lower` never see `const`.
     pub consts: Vec<ConstDef>,
+}
+
+/// One `lib { a, b }` item of a `use` line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UseList {
+    /// The module (path) as written in `uses`.
+    pub module: String,
+    /// The listed names, each with its own location; never empty (the parser rejects `{ }`).
+    pub names: Vec<(String, Span)>,
 }
 
 /// `[pub] const NAME = value`: only at the top level.

@@ -25,10 +25,10 @@ fn out(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// A project named `p` (layer `sys`, contracts `[types, while, for]`) with the given files under `src/`.
+/// A project named `p` (layer `sys`, contracts `[]`) with the given files under `src/`.
 fn project(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = temp_dir(tag).join("p");
-    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = [types, while, for]\n".to_string();
+    let cfg = "layer = sys\ntarget = x86_64-linux-elf\nprofile = none\ncontracts = []\n".to_string();
     let mut all = vec![("src/config.erkin".to_string(), cfg)];
     all.extend(files.iter().map(|(a, b)| (a.to_string(), b.to_string())));
     for (name, content) in all {

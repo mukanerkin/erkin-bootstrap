@@ -1,0 +1,223 @@
+@metal
+
+// `match <expr> { <arm>… }` — integer matching (B1.5, design §4).
+//
+//   match r {
+//       1, 2 => { … }
+//       R.A => { … }
+//       -1 => { … }
+//       _ => { … }          // optional default arm; at most one, last
+//   }
+//
+// The expression is evaluated once and kept in a generated variable; the arms are tested in
+// order with `==`, the first matching arm runs, there is no fall-through. Without `_`, nothing
+// happens when no arm matches. For now a statement only.
+//
+// Pattern: an integer literal, a character constant, `-literal`, a `const` name (the core turns
+// it into a literal before the hooks) or `Name.Member` (the `enum` contract turns it into an
+// integer). The form check and a pattern written twice are checked in the `program` hook: values
+// (`int_value`) are read only there. The hook finds the `==` comparisons against the `$match$…`
+// variable that `lower` generates; since every `match` gets its own variable, patterns are grouped
+// by variable name. The `match` contract must be listed before `types` (`types` rewrites
+// comparisons); since step 4.5 `match` is a core feature and uncle always applies it before `types`.
+contract match {
+    keywords [match]
+    uses [while]
+
+    // Form = [expr, arms, default]: arm = [patterns, block]; default is a list of 0 or 1
+    // items (the block).
+    parse(cur) {
+        let e = meta.parse_expr(cur)
+        meta.expect_symbol(cur, "{")
+        meta.skip_newlines(cur)
+        if meta.peek_symbol(cur, "}") {
+            meta.error(0, "`match` is empty; write at least one arm: `<pattern> => { … }`")
+        }
+        let arms = meta.list()
+        let def = meta.list()
+        while meta.peek_symbol(cur, "}") == 0 {
+            if meta.list_len(def) != 0 {
+                meta.error(meta.parse_expr(cur), "the `_` arm must come last; no arm may follow it")
+            }
+            if meta.peek_word(cur, "_") {
+                meta.expect_word(cur, "_")
+                arrow(cur)
+                meta.list_push(def, meta.parse_block(cur))
+            } else {
+                let pats = meta.list()
+                meta.list_push(pats, pattern(cur))
+                while meta.peek_symbol(cur, ",") {
+                    meta.expect_symbol(cur, ",")
+                    meta.list_push(pats, pattern(cur))
+                }
+                arrow(cur)
+                let arm = meta.list()
+                meta.list_push(arm, pats)
+                meta.list_push(arm, meta.parse_block(cur))
+                meta.list_push(arms, arm)
+            }
+            meta.skip_newlines(cur)
+        }
+        meta.expect_symbol(cur, "}")
+        let f = meta.list()
+        meta.list_push(f, e)
+        meta.list_push(f, arms)
+        meta.list_push(f, def)
+        return f
+    }
+
+    // `let t = e`; for each arm `if !(t == p1 || t == p2) goto next; block; goto end`;
+    // the default block if any; `end`.
+    lower(form) {
+        let arms = meta.list_get(form, 1)
+        let def = meta.list_get(form, 2)
+        let t = meta.new_name()
+        let end = meta.new_label()
+        let b = meta.block()
+        meta.block_push(b, meta.let(t, meta.list_get(form, 0)))
+        let n = meta.list_len(arms)
+        let i = 0
+        while i < n {
+            let arm = meta.list_get(arms, i)
+            let pats = meta.list_get(arm, 0)
+            let cond = meta.binary("==", meta.name(t), meta.list_get(pats, 0))
+            let k = 1
+            while k < meta.list_len(pats) {
+                cond = meta.binary("||", cond, meta.binary("==", meta.name(t), meta.list_get(pats, k)))
+                k = k + 1
+            }
+            let next = meta.new_label()
+            meta.block_push(b, meta.if_not_goto(cond, next))
+            meta.block_push(b, meta.list_get(arm, 1))
+            meta.block_push(b, meta.goto(end))
+            meta.block_push(b, meta.label(next))
+            i = i + 1
+        }
+        if meta.list_len(def) != 0 {
+            meta.block_push(b, meta.list_get(def, 0))
+        }
+        meta.block_push(b, meta.label(end))
+        return b
+    }
+
+    // Checks the patterns; does not change the program.
+    program(p) {
+        let buf[16]
+        walk(p, meta.map(), buf)
+        return 0
+    }
+
+    // `_` must be an arm on its own (`1, _` is not allowed); other patterns are expressions.
+    fn pattern(cur) {
+        if meta.peek_word(cur, "_") {
+            meta.error(meta.parse_expr(cur), "`_` cannot appear among patterns; the default arm is `_ => { … }` on its own")
+        }
+        return meta.parse_expr(cur)
+    }
+
+    // `=>` is two tokens: `=` and `>`.
+    fn arrow(cur) {
+        meta.expect_symbol(cur, "=")
+        meta.expect_symbol(cur, ">")
+        return 0
+    }
+
+    // Looks for `$match$… == pattern` comparisons (g: variable name → pattern tables).
+    fn walk(h, g, buf) {
+        if meta.kind(h) == 24 {
+            if meta.op(h) == 9 {
+                let l = meta.child(h, 0)
+                if meta.kind(l) == 20 {
+                    if own_name(l, buf) {
+                        check(l, meta.child(h, 1), g)
+                        return 0
+                    }
+                }
+            }
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            walk(meta.child(h, i), g, buf)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Is the name one this contract generated (`$match$`)?
+    fn own_name(h, buf) {
+        if meta.name_text(h, buf, 16) < 8 {
+            return 0
+        }
+        return load8(buf) == 36 && load8(buf + 1) == 109 && load8(buf + 2) == 97 && load8(buf + 3) == 116 && load8(buf + 4) == 99 && load8(buf + 5) == 104 && load8(buf + 6) == 36
+    }
+
+    // Pattern tables (per variable): 0..3 integer values (split by the top two bits; a table
+    // key is 62 bits), 4 `Name.Member` patterns (name → (member → 1)).
+    fn check(t, pat, g) {
+        let st = meta.map_get(g, t)
+        if st == 0 {
+            st = meta.map()
+            meta.map_set(g, t, st)
+        }
+        let k = meta.kind(pat)
+        if k == 18 {
+            note_int(st, meta.int_value(pat), pat)
+            return 0
+        }
+        if k == 23 {
+            if meta.op(pat) == 2 {
+                if meta.kind(meta.child(pat, 0)) == 18 {
+                    note_int(st, 0 - meta.int_value(meta.child(pat, 0)), pat)
+                    return 0
+                }
+            }
+        }
+        if k == 25 {
+            let base = meta.child(pat, 0)
+            if meta.kind(base) == 20 {
+                let fm = sub(st, 4)
+                let bm = meta.map_get(fm, base)
+                if bm == 0 {
+                    bm = meta.map()
+                    meta.map_set(fm, base, bm)
+                }
+                if meta.map_has(bm, pat) {
+                    dup(pat)
+                }
+                meta.map_set(bm, pat, 1)
+                return 0
+            }
+        }
+        if k == 34 {
+            meta.error(pat, "E0081: a float literal is not allowed in a `match` pattern; a pattern is an integer, a character constant, `-integer`, a `const` name or `Enum.Member`")
+            return 0
+        }
+        meta.error(pat, "a `match` pattern must be constant: an integer, a character constant, `-integer`, a `const` name or `Enum.Member`")
+        return 0
+    }
+
+    fn note_int(st, v, pat) {
+        let m = sub(st, v >> 62)
+        let lo = v & 0x3FFFFFFFFFFFFFFF
+        if meta.map_has(m, lo) {
+            dup(pat)
+        }
+        meta.map_set(m, lo, 1)
+        return 0
+    }
+
+    fn sub(st, k) {
+        let m = meta.map_get(st, k)
+        if m == 0 {
+            m = meta.map()
+            meta.map_set(st, k, m)
+        }
+        return m
+    }
+
+    fn dup(pat) {
+        meta.error(pat, "the same pattern is written twice in this `match`; the first matching arm runs, so this pattern never matches")
+        return 0
+    }
+}

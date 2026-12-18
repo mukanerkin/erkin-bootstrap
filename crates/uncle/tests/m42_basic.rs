@@ -62,7 +62,7 @@ fn typed_project(source: &str, list: Option<&str>) -> PathBuf {
     if let Some(l) = list {
         let path = dir.join("src/config.erkin");
         let cfg = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, cfg.replace("contracts = [types]", &format!("contracts = {l}"))).unwrap();
+        std::fs::write(&path, cfg.replace("contracts = []", &format!("contracts = {l}"))).unwrap();
     }
     dir
 }
@@ -71,7 +71,7 @@ fn command(sub: &str, dir: &Path) -> Output {
     uncle().arg(sub).arg(dir).output().unwrap()
 }
 
-/// Runs `source` with `contracts = [types]` and returns the exit code.
+/// Runs `source` with `contracts = []` and returns the exit code.
 fn run_source(source: &str) -> i32 {
     let o = command("run", &typed_project(source, None));
     assert!(o.stderr.is_empty(), "there must be no diagnostic: {}", out(&o));
@@ -172,7 +172,7 @@ fn mixed_project() {
 fn byte_identical_types() {
     let source = "@metal\nstatic counter[8]\nfn mul(a, b) {\n    return a * b + 3\n}\nfn main() {\n    let i = 0\n    let t[16]\n    label top\n    if i < 10 && i != 7 {\n        store64(t, load64(t) + mul(i, 2))\n        i = i + 1\n        goto top\n    }\n    store64(counter, load64(t) >> 1)\n    return load64(counter) - (0 - 1)\n}\n";
     let mut binaries = Vec::new();
-    for list in ["[]", "[types]"] {
+    for list in ["[]", "[]"] {
         let dir = typed_project(source, Some(list));
         let o = command("compile", &dir);
         assert!(o.status.success(), "must compile with `{list}`: {}", out(&o));

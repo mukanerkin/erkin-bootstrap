@@ -55,7 +55,7 @@ fn expect_diag(o: &Output, why: &str) -> String {
 
 /// Returns argc if argc is 3 and `argv(1) = "a"`, `argv(2) = "bc"`; otherwise a code of 100+.
 const ARGV_PROG: &str = "\
-@sys
+@metal
 fn main() {
     if argc() != 3 {
         return 100
@@ -81,7 +81,7 @@ fn main() {
 }
 ";
 
-const ARGC_PROG: &str = "@sys\nfn main() {\n    return argc()\n}\n";
+const ARGC_PROG: &str = "@metal\nfn main() {\n    return argc()\n}\n";
 
 #[test]
 fn run_passes_arguments() {
@@ -96,7 +96,7 @@ fn run_passes_arguments() {
 
 /// Returns 2 if argc is 2 and `argv(1) = "x y"`: blanks inside an item are kept, the edges are trimmed.
 const BLANKS_PROG: &str = "\
-@sys
+@metal
 fn main() {
     if argc() != 2 {
         return 100
@@ -120,11 +120,11 @@ fn main() {
 
 /// Prints every argument (starting from `argv(1)`) followed by `|`; returns argc.
 const ECHO_PROG: &str = "\
-@sys
+@metal
 fn main() {
     let ayrac = \"|\"
-    let i = 1
-    let p = 0
+    let i: word = 1
+    let p: word = 0
     label dis
     if i == argc() {
         goto son
@@ -253,28 +253,41 @@ fn with_values_are_checked() {
 
 #[test]
 fn with_layer_overrides_config() {
-    let p = make_project("with-layer", "metal", "", "@sys\nfn main() {\n    return 4\n}\n");
+    let p = make_project("with-layer", "metal", "", "@sys\nfn main() -> u64 {\n    return 4\n}\n");
     let err = expect_diag(&uncle(&p, &["run", "p"]), "metal config");
-    assert!(err.contains("E0011"), "metal config'te @sys reddedilmeli: {err}");
+    assert!(err.contains("E0011"), "a @sys file under a metal config must be rejected: {err}");
     assert_eq!(uncle(&p, &["run", "p", "with", "layer:sys"]).status.code(), Some(4), "must run with layer:sys");
 }
 
-const WHILE_PROG: &str = "@metal\nfn main() {\n    let i = 0\n    while i < 5 {\n        i = i + 1\n    }\n    return i\n}\n";
+/// A project contract that is `while` under another word (a copy of `contracts/while.erkin`), so the `contracts` list can
+/// be tested with a contract that is not part of the core.
+fn loop_contract(word: &str) -> String {
+    let src = std::fs::read_to_string(root().join("contracts/while.erkin")).unwrap();
+    src.replace("contract while", &format!("contract {word}")).replace("keywords [while]", &format!("keywords [{word}]"))
+}
+
+const LOOP_PROG: &str = "@metal\nfn main() {\n    let i = 0\n    loopa i < 5 {\n        i = i + 1\n    }\n    return i\n}\n";
 
 #[test]
 fn contracts_are_overridden() {
-    let p = make_project("contracts", "metal", "while", WHILE_PROG);
-    assert_eq!(uncle(&p, &["run", "p"]).status.code(), Some(5), "must run with the while in config");
+    let p = make_project("contracts", "metal", "loopa", LOOP_PROG);
+    std::fs::create_dir_all(p.join("src/contracts")).unwrap();
+    std::fs::write(p.join("src/contracts/loopa.erkin"), loop_contract("loopa")).unwrap();
+    std::fs::write(p.join("src/contracts/loopb.erkin"), loop_contract("loopb")).unwrap();
+    assert_eq!(uncle(&p, &["run", "p"]).status.code(), Some(5), "must run with loopa in config");
     let err = expect_diag(&uncle(&p, &["run", "p", "with", "contracts:"]), "empty contract list");
-    assert!(err.contains("E0006"), "`while` without a contract must be E0006: {err}");
+    assert!(err.contains("E0006"), "`loopa` without a contract must be E0006: {err}");
     // A multi-part list replaces the one in config.
-    let o = uncle(&p, &["run", "p", "with", "contracts:for, while"]);
-    assert_eq!(o.status.code(), Some(5), "must run with `contracts:\"for, while\"`: {}", out(&o));
+    let o = uncle(&p, &["run", "p", "with", "contracts:loopb, loopa"]);
+    assert_eq!(o.status.code(), Some(5), "must run with `contracts:\"loopb, loopa\"`: {}", out(&o));
     // A contract from the command that is not found does not point at the config file.
     let err = expect_diag(&uncle(&p, &["run", "p", "with", "contracts:missing"]), "contract not found");
     assert!(err.contains("E0046") && err.contains("`missing`"), "E0046 and the name were expected: {err}");
     assert!(!err.contains("-->"), "the position of a contract from the command must not point at config: {err}");
-    for bad in ["contracts:while,,for", "contracts:while, ", "contracts:while for"] {
+    // A core feature named on the command line is the core-feature diagnostic, again without a config position.
+    let err = expect_diag(&uncle(&p, &["run", "p", "with", "contracts:while"]), "core feature on the command line");
+    assert!(err.starts_with("error[E0082]") && !err.contains("-->"), "E0082 without a position was expected: {err}");
+    for bad in ["contracts:loopa,,loopb", "contracts:loopa, ", "contracts:loopa loopb"] {
         let err = expect_diag(&uncle(&p, &["run", "p", "with", bad]), bad);
         assert!(err.starts_with("error[E0021]"), "{bad}: must be E0021: {err}");
     }
@@ -288,7 +301,7 @@ fn write_test_file(p: &Path, name: &str, content: &str) {
 }
 
 const CAT_PROG: &str = "\
-@sys
+@metal
 static buf[64]
 
 fn main() {
@@ -336,7 +349,7 @@ fn test_stdin_header() {
 fn test_stdin_empty_without_header() {
     let p = make_project("t-stdin", "sys", "", ARGC_PROG);
     // read(0, …) must return 0 at once (end of file); stdin is not inherited from uncle's.
-    let prog = "@sys\nstatic buf[8]\n\nfn main() {\n    return syscall(0, 0, buf, 8)\n}\n";
+    let prog = "@metal\nstatic buf[8]\n\nfn main() {\n    return syscall(0, 0, buf, 8)\n}\n";
     write_test_file(&p, "stdin", &format!("// expected-exit: 0\n// expected-stdout: \n{prog}"));
     let o = Command::new(env!("CARGO_BIN_EXE_uncle"))
         .current_dir(p.parent().unwrap())

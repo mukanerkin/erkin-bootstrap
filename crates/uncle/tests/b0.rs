@@ -79,7 +79,7 @@ fn make_project(tag: &str, target: &str, contracts: &str, main: &str) -> PathBuf
     std::fs::create_dir_all(p.join("src")).unwrap();
     std::fs::create_dir_all(p.join("tests")).unwrap();
     std::fs::write(p.join("src/p.erkin"), main).unwrap();
-    let cfg = format!("layer = sys\ntarget = {target}\nprofile = none\ncontracts = [{contracts}]\n");
+    let cfg = format!("layer = metal\ntarget = {target}\nprofile = none\ncontracts = [{contracts}]\n");
     std::fs::write(p.join("src/config.erkin"), cfg).unwrap();
     p
 }
@@ -93,7 +93,7 @@ fn expect_diag(o: &Output, why: &str) -> String {
 
 // ---- the `vm` target with uncle run / compile / check ----
 
-const HELLO: &str = "@sys\nfn main() {\n    syscall(1, 1, \"hello\\n\", 6)\n    return 7\n}\n";
+const HELLO: &str = "@metal\nfn main() {\n    syscall(1, 1, \"hello\\n\", 6)\n    return 7\n}\n";
 
 #[test]
 fn run_vm_cikis_kodu_ve_stdout() {
@@ -119,7 +119,7 @@ fn run_vm_config_hedefi() {
 
 /// 3 if argc is 3, `argv(1) = "a"` and `argv(2) = "b c"`; otherwise a code of 100+.
 const ARGV_PROG: &str = "\
-@sys
+@metal
 fn main() {
     if argc() != 3 {
         return 100
@@ -182,7 +182,7 @@ fn run_vm_raw_e0065() {
 
 #[test]
 fn run_vm_derleme_teshisi_ayni() {
-    let p = make_project("run-vm-diag", "x86_64-linux-elf", "", "@sys\nfn main() {\n    return missing\n}\n");
+    let p = make_project("run-vm-diag", "x86_64-linux-elf", "", "@metal\nfn main() {\n    return missing\n}\n");
     let vm = expect_diag(&uncle(&p, &["run", "p", "with", "target:vm"]), "vm");
     let mk = expect_diag(&uncle(&p, &["run", "p"]), "machine");
     assert_eq!(vm, mk, "the compile diagnostic must be the same on both targets");
@@ -219,7 +219,7 @@ fn test_hedef_vm_yalniz_vmde() {
 #[test]
 fn test_hedef_makine_yalniz_makinede() {
     let p = make_project("t-elf", "x86_64-linux-elf", "", HELLO);
-    let ham = "// target: x86_64-linux-elf\n// expected-exit: 5\n@sys\nfn main() {\n    raw [0x90] clobbers [rax]\n    return 5\n}\n";
+    let ham = "// target: x86_64-linux-elf\n// expected-exit: 5\n@metal\nfn main() {\n    raw [0x90] clobbers [rax]\n    return 5\n}\n";
     write_test_file(&p, "h", ham);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
@@ -231,7 +231,7 @@ fn test_hedef_makine_yalniz_makinede() {
 fn test_vm_basarisizligi_hedefi_adlandirir() {
     let p = make_project("t-vm-diag", "x86_64-linux-elf", "", HELLO);
     // SIGFPE (136) in machine code; an E0068 diagnostic on the vm.
-    let prog = "// expected-exit: 136\n@sys\nfn main() {\n    return udiv(1, argc() - 1)\n}\n";
+    let prog = "// expected-exit: 136\n@metal\nfn main() {\n    return udiv(1, argc() - 1)\n}\n";
     write_test_file(&p, "b", prog);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
@@ -247,7 +247,7 @@ fn test_iki_hedef_farkli_sonuc() {
     let p = make_project("t-fark", "x86_64-linux-elf", "", HELLO);
     // the address of a static differs on the two targets (machine 0x401000, vm 1<<32): a program
     // that prints the address gives different results on the two targets.
-    let prog = "// expected-exit: 1\n@sys\nstatic t[8]\nfn main() {\n    return (t >> 12) & 255\n}\n";
+    let prog = "// expected-exit: 1\n@metal\nstatic t[8]\nfn main() {\n    return (t >> 12) & 255\n}\n";
     write_test_file(&p, "f", prog);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);
@@ -260,7 +260,7 @@ fn test_iki_hedef_farkli_sonuc() {
 #[test]
 fn test_girdi_iki_hedefe_ayni_verilir() {
     let p = make_project("t-stdin", "x86_64-linux-elf", "", HELLO);
-    let cat = "// stdin: abc\\nde\n// expected-exit: 0\n// expected-stdout: abc\\nde\n@sys\nstatic buf[4]\n\nfn main() {\n    label again\n    let n = syscall(0, 0, buf, 4)\n    if slt(n, 1) {\n        return 0\n    }\n    syscall(1, 1, buf, n)\n    goto again\n}\n";
+    let cat = "// stdin: abc\\nde\n// expected-exit: 0\n// expected-stdout: abc\\nde\n@metal\nstatic buf[4]\n\nfn main() {\n    label again\n    let n = syscall(0, 0, buf, 4)\n    if slt(n, 1) {\n        return 0\n    }\n    syscall(1, 1, buf, n)\n    goto again\n}\n";
     write_test_file(&p, "c", cat);
     let o = uncle(&p, &["test", "p"]);
     let s = out(&o);

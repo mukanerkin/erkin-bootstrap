@@ -1,4 +1,4 @@
-@sys
+@metal
 
 // Deliberately broken (B0): writes 1 GiB past a 16-byte buffer.
 // vm: E0067 (in function `write`, line 8); machine code: SIGSEGV (139).
