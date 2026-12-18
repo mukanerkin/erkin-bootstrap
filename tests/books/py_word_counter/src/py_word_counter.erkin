@@ -1,4 +1,4 @@
-// py_kelime_sayaci — an Erkin port of `kelime_say.py`, the Part 2 mini-project of the Python book:
+// py_word_counter — an Erkin port of `kelime_say.py`, the Part 2 mini-project of the Python book:
 // counts the words of a text and prints the three most frequent ones.
 //
 // The printed texts and the sample text are reference data from the (Turkish) book; they are kept

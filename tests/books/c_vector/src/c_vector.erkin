@@ -1,4 +1,4 @@
-// c_vektor — an Erkin port of `vektor.c`, the Part 3 mini-project of the C book: an integer vector
+// c_vector — an Erkin port of `vektor.c`, the Part 3 mini-project of the C book: an integer vector
 // that grows by doubling, with checked access.
 //
 // The printed texts are reference output from the (Turkish) book; they are kept verbatim.

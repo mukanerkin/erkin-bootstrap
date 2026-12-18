@@ -1,4 +1,4 @@
-// rust_log_analiz — an Erkin port of the Part 5 mini-project of the Rust book: reads a log file with
+// rust_log_analysis — an Erkin port of the Part 5 mini-project of the Rust book: reads a log file with
 // lines of the form `LEVEL message`, counts the lines per level and finds the most frequent ERROR
 // message. The file is the first argument, `app.log` if there is none.
 //

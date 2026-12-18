@@ -570,7 +570,7 @@ Memory misuse stops the program **by name on stderr with exit 134**, identically
 model (no `region` and no `alloc`), a double free, freeing region memory, closing a region that is not the innermost,
 a list index out of bounds. On the `vm` target, wild accesses are E0067. Full signatures and the profile pages:
 [`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) (`lib/README.md`, `profiles/*.md`). Book ports that
-use the heap with `profile = web`: `tests/books/{c_vektor,py_kelime_sayaci,rust_log_analiz}`.
+use the heap with `profile = web`: `tests/books/{c_vector,py_word_counter,rust_log_analysis}`.
 
 ### Official packages (`erkin-contracts`)
 
