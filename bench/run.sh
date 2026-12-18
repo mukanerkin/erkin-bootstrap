@@ -132,11 +132,27 @@ measure() {
         }'
 }
 
-echo "measuring ($RUNS runs each, best and median wall time) ..." >&2
+# Peak resident memory (max RSS, KiB) of one run, measured by GNU time; the smallest of 3 runs.
+peak_kib() {
+    local bin="$1" i best="" m
+    for (( i = 0; i < 3; i++ )); do
+        m=$( { /usr/bin/time -f %M "$bin" >/dev/null; } 2>&1 | tail -1 )
+        if [[ -z "$best" || "$m" -lt "$best" ]]; then best="$m"; fi
+    done
+    echo "$best"
+}
+
+if [[ ! -x /usr/bin/time ]]; then
+    echo "GNU time (/usr/bin/time) is needed for the memory column" >&2
+    exit 1
+fi
+
+echo "measuring ($RUNS runs each, best and median wall time; peak memory) ..." >&2
 cpu="$(awk -F': ' '/model name/ { print $2; exit }' /proc/cpuinfo)"
 echo
 echo "CPU: $cpu"
-echo "Runs: $RUNS per binary (after one warm-up run); time = wall clock, size = bytes of the final stripped file"
+echo "Runs: $RUNS per binary (after one warm-up run); time = wall clock, size = bytes of the final stripped file,"
+echo "peak memory = maximum resident set size reported by GNU time (KiB, smallest of 3 runs)"
 for p in "${PROGRAMS[@]}"; do
     echo
     case "$p" in
@@ -144,34 +160,35 @@ for p in "${PROGRAMS[@]}"; do
         fib)   echo "### fib: naive recursive fib(35) (call overhead)" ;;
     esac
     echo
-    echo "| Language (build) | Size (bytes) | Best (ms) | Median (ms) | Median vs C -O2 |"
-    echo "|---|---:|---:|---:|---:|"
+    echo "| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -O2 |"
+    echo "|---|---:|---:|---:|---:|---:|"
     c_med=""
     lines=()
     for row in "${ROWS[@]}"; do
         IFS='|' read -r rp label bin <<<"$row"
         [[ "$rp" == "$p" ]] || continue
         if [[ "$bin" == - ]]; then
-            lines+=("| $label | not installed | - | - | - |")
+            lines+=("| $label | not installed | - | - | - | - |")
             continue
         fi
         size=$(stat -c %s "$bin")
+        mem=$(peak_kib "$bin")
         read -r best med < <(measure "$bin")
         [[ "$label" == "C (gcc -O2)" ]] && c_med="$med"
-        lines+=("$label|$size|$best|$med")
+        lines+=("$label|$size|$mem|$best|$med")
     done
     for l in "${lines[@]}"; do
         if [[ "$l" == "|"* ]]; then
             echo "$l"
             continue
         fi
-        IFS='|' read -r label size best med <<<"$l"
+        IFS='|' read -r label size mem best med <<<"$l"
         if [[ -n "$c_med" ]]; then
             ratio=$(awk -v m="$med" -v c="$c_med" 'BEGIN { printf "%.2fx", m / c }')
         else
             ratio="-"
         fi
-        echo "| $label | $size | $best | $med | $ratio |"
+        echo "| $label | $size | $mem | $best | $med | $ratio |"
     done
 done
 echo

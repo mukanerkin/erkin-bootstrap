@@ -1,14 +1,15 @@
-# Erkin benchmark: speed and size against C, C++, assembly, Rust and Zig
+# Erkin benchmark: speed, size and memory against C, C++, assembly, Rust and Zig
 
 ## At a glance (2026-12-18, Intel Core i5-3340)
 
 | | Erkin today | Best of the others |
 |---|---|---|
 | **Size** | **822 bytes** (fib), **1 139 bytes** (sieve) — the smallest file in every row | hand-written asm 4 496 B; C 14 472 B (needs libc); Rust 350 KB; static C++ 1.8 MB |
-| **Speed, sieve** (loops + memory) | **≈ 2× slower** than C | C, C++, asm, Rust all within ±6 % of each other |
-| **Speed, fib** (function calls) | **≈ 7× slower** than C | C 24 ms, Rust 38 ms, asm 55 ms |
+| **Peak memory** | **264 KiB** (fib), **9 600 KiB** (sieve) — the lowest in every row (tied with asm on fib) | asm 264 / 9 728 KiB; static C 444 / 10 092 KiB; dynamic C 1 476 / 11 272 KiB; Rust 1 828 / 11 516 KiB |
+| **Speed, sieve** (loops + memory) | **≈ 2.4× slower** than C | C, C++, asm, Rust all within ±8 % of each other |
+| **Speed, fib** (function calls) | **≈ 6.6× slower** than C | C 25 ms, Rust 42 ms, asm 60 ms |
 
-Erkin already produces the smallest binaries, with no libc and no linker. It is slower because `uncle`
+Erkin already produces the smallest binaries and uses the least memory, with no libc and no linker. It is slower because `uncle`
 has **no optimiser yet** (see *Reading the results*): the gap is the expected cost of a straight
 stack-style translation, and it is the target for future optimisation work.
 
@@ -42,6 +43,11 @@ as *not installed*; the script never installs anything.
   One warm-up run, then 5 timed runs; the tables show the **best** and the **median**.
   The machine was otherwise idle; the numbers move by a few percent from run to run (more for `fib`).
 - **Size:** bytes of the final file after `strip` (Erkin output has no symbols to strip).
+- **Peak memory:** maximum resident set size (`/usr/bin/time -f %M`, GNU time, KiB), the smallest of 3 runs.
+  The sieve needs its 10 000 000-byte table (≈ 9 766 KiB) in every language, so that row shows how little
+  each runtime adds on top of the data; `fib` uses almost no data, so it shows the runtime alone. Linux
+  counts resident pages in batches, so the figure can be up to a few hundred KiB off (that is why Erkin's
+  and asm's sieve rows read slightly below the table size); differences of 1 MB and more are real.
 - **"Median vs C -O2"**: the median divided by the median of `gcc -O2`; below 1.00× is faster than C.
 
 ### Build commands (normal optimised release builds)
@@ -61,39 +67,38 @@ heap vector (`std::vector`, `vec!`), the normal idiom there. All versions print 
 
 ## Latest results
 
-Machine: Intel(R) Core(TM) i5-3340 CPU @ 3.10GHz, Ubuntu 24.04, Linux 7.0. uncle at `0b87cbd` plus the compact-ELF change (the speed rows were re-measured by the same script run; this run's machine was slower than the earlier one, so compare ratios, not milliseconds).
+Machine: Intel(R) Core(TM) i5-3340 CPU @ 3.10GHz, Ubuntu 24.04, Linux 7.0. uncle at `0ae6c75` (step 4.5 task 2), `RUNS=5 bash bench/run.sh`.
 
 ### sieve: primes below 10 000 000 (memory and loops)
 
-| Language (build) | Size (bytes) | Best (ms) | Median (ms) | Median vs C -O2 |
-|---|---:|---:|---:|---:|
-| Erkin (uncle) | 1139 | 397.0 | 400.9 | 2.15x |
-| C (gcc -O2) | 14472 | 182.3 | 186.5 | 1.00x |
-| C (gcc -O2 -static) | 706584 | 181.4 | 192.3 | 1.03x |
-| C++ (g++ -O2) | 14568 | 185.4 | 193.3 | 1.04x |
-| C++ (g++ -O2 -static) | 1862288 | 183.8 | 187.9 | 1.01x |
-| Assembly (nasm + ld) | 4512 | 187.6 | 198.1 | 1.06x |
-| Rust (rustc -C opt-level=3) | 350648 | 189.9 | 192.0 | 1.03x |
-| Zig (ReleaseFast) | not installed | - | - | - |
-| Zig (ReleaseSmall) | not installed | - | - | - |
+| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -O2 |
+|---|---:|---:|---:|---:|---:|
+| Erkin (uncle) | 1139 | 9600 | 405.9 | 466.1 | 2.37x |
+| C (gcc -O2) | 14472 | 11272 | 171.9 | 196.9 | 1.00x |
+| C (gcc -O2 -static) | 706584 | 10092 | 177.6 | 186.4 | 0.95x |
+| C++ (g++ -O2) | 14568 | 12724 | 170.7 | 181.2 | 0.92x |
+| C++ (g++ -O2 -static) | 1862288 | 11052 | 175.6 | 186.7 | 0.95x |
+| Assembly (nasm + ld) | 4512 | 9728 | 157.2 | 181.9 | 0.92x |
+| Rust (rustc -C opt-level=3) | 350648 | 11516 | 178.4 | 182.3 | 0.93x |
+| Zig (ReleaseFast) | not installed | - | - | - | - |
+| Zig (ReleaseSmall) | not installed | - | - | - | - |
 
 ### fib: naive recursive fib(35) (call overhead)
 
-| Language (build) | Size (bytes) | Best (ms) | Median (ms) | Median vs C -O2 |
-|---|---:|---:|---:|---:|
-| Erkin (uncle) | 822 | 164.1 | 164.2 | 6.79x |
-| C (gcc -O2) | 14472 | 23.8 | 24.2 | 1.00x |
-| C (gcc -O2 -static) | 706584 | 23.1 | 23.5 | 0.97x |
-| C++ (g++ -O2) | 14472 | 23.2 | 25.0 | 1.03x |
-| C++ (g++ -O2 -static) | 1862288 | 22.4 | 24.0 | 0.99x |
-| Assembly (nasm + ld) | 4496 | 54.6 | 55.1 | 2.28x |
-| Rust (rustc -C opt-level=3) | 350520 | 38.0 | 38.3 | 1.58x |
-| Zig (ReleaseFast) | not installed | - | - | - |
-| Zig (ReleaseSmall) | not installed | - | - | - |
+| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -O2 |
+|---|---:|---:|---:|---:|---:|
+| Erkin (uncle) | 822 | 264 | 163.2 | 163.9 | 6.64x |
+| C (gcc -O2) | 14472 | 1476 | 24.3 | 24.7 | 1.00x |
+| C (gcc -O2 -static) | 706584 | 444 | 25.5 | 26.1 | 1.06x |
+| C++ (g++ -O2) | 14472 | 3344 | 28.1 | 33.0 | 1.34x |
+| C++ (g++ -O2 -static) | 1862288 | 1344 | 23.7 | 25.0 | 1.01x |
+| Assembly (nasm + ld) | 4496 | 264 | 57.4 | 59.9 | 2.43x |
+| Rust (rustc -C opt-level=3) | 350520 | 1828 | 40.8 | 42.2 | 1.71x |
+| Zig (ReleaseFast) | not installed | - | - | - | - |
+| Zig (ReleaseSmall) | not installed | - | - | - | - |
 
-Speed numbers move between runs (the previous run of the script measured the sieve at 2.8× and fib at 6.9×
-of C; the machine was slower this time, so every row's milliseconds are higher). Only the size column
-changed because of the compact ELF.
+Speed numbers move between runs by a few percent (the sieve's Erkin median was 2.15× and 2.8× of C in
+earlier runs; fib stays at 6.6–6.9×). Sizes and peak memory are stable from run to run.
 
 Toolchains: gcc/g++ 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2); NASM 2.16.01; GNU ld 2.42; rustc 1.94.0
 (4a4ef493e 2026-03-02); **zig: not installed** on this machine, so its rows are empty. The Zig sources are
@@ -110,7 +115,14 @@ Hand-written assembly linked with `ld` is slightly larger (ELF sections and page
 C++ are about 14 KB but need the system's libc (≈2 MB) at run time; their static builds are 0.7–1.8 MB.
 Rust carries its standard library (350 KB).
 
-**Speed — Erkin is 3× (loops) to 7× (calls) slower, as expected without an optimiser.** `uncle` translates
+**Memory — Erkin uses the least.** An Erkin program is only its code, its data and a small stack: no
+libc, no dynamic loader, no runtime start-up. On `fib` it needs 264 KiB, the same as hand-written assembly
+and far below dynamic C (1 476 KiB, which maps glibc and `ld.so`) or Rust (1 828 KiB). On the sieve every
+language must hold the 10 MB table; Erkin adds the least on top of it (9 600 KiB in total, asm 9 728,
+C 10 092–11 272, Rust 11 516). The optimiser will not change this; dynamic memory programs will depend on the
+chosen memory model contract.
+
+**Speed — Erkin is 2–3× (loops) to 7× (calls) slower, as expected without an optimiser.** `uncle` translates
 each expression straight to stack-machine code. Looking at the generated `fib` (`objdump -D -b binary
 -m i386:x86-64 bench/out/fib/erkin`):
 
