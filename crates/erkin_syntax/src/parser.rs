@@ -144,6 +144,42 @@ impl Cursor<'_, '_> {
     pub fn span(&self) -> Span {
         self.p.span()
     }
+
+    /// The source text from `start` up to the next token (a trailing `//` comment and surrounding
+    /// blanks removed; line breaks inside become single spaces). Empty if `start` is not before it.
+    pub fn text_since(&self, start: Span) -> String {
+        let end = self.p.span();
+        let mut out = String::new();
+        let mut line = start.line;
+        while line <= end.line {
+            let Some(chars) = self.p.lines.get(line as usize - 1) else { break };
+            let from = if line == start.line { start.col as usize - 1 } else { 0 };
+            let to = if line == end.line { (end.col as usize - 1).min(chars.len()) } else { chars.len() };
+            if from < to {
+                out.extend(&chars[from..to]);
+            }
+            out.push(' ');
+            line += 1;
+        }
+        // Drop a `//` comment that is not inside a string.
+        let mut in_str = false;
+        let cs: Vec<char> = out.chars().collect();
+        let mut cut = cs.len();
+        let mut k = 0;
+        while k < cs.len() {
+            match cs[k] {
+                '"' => in_str = !in_str,
+                '\\' if in_str => k += 1,
+                '/' if !in_str && cs.get(k + 1) == Some(&'/') => {
+                    cut = k;
+                    break;
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        cs[..cut].iter().collect::<String>().trim().to_string()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

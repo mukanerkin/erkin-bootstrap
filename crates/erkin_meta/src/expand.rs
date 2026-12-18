@@ -43,12 +43,13 @@ impl<'c> Expander<'c> {
         }
     }
 
-    fn run(&self, vm: &mut Vm, c: &LoadedContract, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
+    fn run(&self, vm: &mut Vm, c: &LoadedContract, word: &str, at: Span, cur: &mut Cursor) -> Result<Vec<Stmt>, Diagnostic> {
         // Rejected before the form is read: the word of a contract without `lower` is not a statement.
         let Some(lower) = c.lower_hook else {
             return Err(diag::contract_no_lower_hook(&c.name, at));
         };
         let mut host = Host::new(&c.name, at, &self.counter, Some(cur));
+        host.set_word(word);
         // Meta-VM errors carry no location in the IR; use the location of the word.
         let locate = |mut e: Diagnostic| {
             e.span = e.span.or(Some(at));
@@ -88,7 +89,7 @@ impl FormHost for Expander<'_> {
         };
         let c = &self.set.contracts[idx];
         let mut vm = self.take_vm(idx, c)?;
-        let r = self.run(&mut vm, c, at, cur);
+        let r = self.run(&mut vm, c, word, at, cur);
         self.pool.borrow_mut()[idx].push(vm);
         r
     }

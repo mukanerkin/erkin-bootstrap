@@ -446,6 +446,8 @@ be either a handle or a string literal. A wrong handle kind is E0050.
 | number codes (M4-1b) | `kind(h)` `kind_code("name")` | node kind code (below); `kind(0)` 0, a handle that is not a node E0050, an unknown name E0045 |
 | | `op(h)` `op_code("+")` | operator code (below); outside `unary`/`binary` E0050, an unknown operator E0045 |
 | name (M4-3) | `name_text(h, addr, max)` | writes the text of a named item (name, label, name expression, named node) to `addr` with a NUL, truncated at `max − 1` bytes; returns the length written. An item without a name E0050, an invalid address E0045. Works in every hook |
+| source (B3) | `line(h)` | the 1-based source line of an expression read with `parse_expr` (in a `program` hook also of any node that came from source); 0 for `0` and for anything a contract built. Works in every hook |
+| | `source_text(h, addr, max)` | writes the source text of an expression read with `parse_expr` (a trailing `//` comment dropped) to `addr` with a NUL, truncated at `max − 1` bytes like `name_text` (nothing written for `max` 0); returns the length written; empty for anything else (built items, program nodes). Given the `parse` hook's cursor it writes the word that opened the form, so a contract with several keywords can tell them apart. Works in every hook |
 | table (M4-1b) | `map_keys(m)` | a `list` of the keys, **in insertion order**; an integer key as a number, a text key as a `name` handle; `map_set` on an existing key does not change the order |
 | `program` only (M5) | `layer_of(h)` | the layer of the node's file, 0..3; if the file has no layer (or in a single file), `layer()` |
 | | `file_of(h)` | the node's file index (`Span.file`; 0 is the entry file, or the test file in `uncle test`; 0 in a single file) |

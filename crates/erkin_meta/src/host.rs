@@ -116,18 +116,27 @@ pub struct Host<'x, 'a, 'h> {
     files: Vec<FileInfo>,
     /// `(i, j)`: file i wrote `use <module of j>` (in the program hook).
     uses: Vec<(usize, usize)>,
+    /// B3: line and source text of the expressions read with `parse_expr`, by handle.
+    origins: HashMap<u64, (u32, String)>,
+    /// B3: the word that opened this expansion (what `source_text` of the cursor writes).
+    word: String,
 }
 
 impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
     /// Without `cur`, the reading functions (`parse_*`, `expect_*`, ...) give E0045.
     pub fn new(contract: &'x str, at: Span, counter: &'x Cell<u64>, cur: Option<&'x mut Cursor<'a, 'h>>) -> Self {
-        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None, files: Vec::new(), uses: Vec::new() }
+        Host { contract, at, counter, arena: vec![(Item::Cursor, at)], cur, layer: None, files: Vec::new(), uses: Vec::new(), origins: HashMap::new(), word: String::new() }
     }
 
     /// `program` hook mode: there is no cursor; built items carry the temporary `BUILT` location
     /// and take the location of the node they are placed into through `replace`.
     pub fn for_program(contract: &'x str, counter: &'x Cell<u64>, layer: u64) -> Self {
-        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer), files: Vec::new(), uses: Vec::new() }
+        Host { contract, at: BUILT, counter, arena: Vec::new(), cur: None, layer: Some(layer), files: Vec::new(), uses: Vec::new(), origins: HashMap::new(), word: String::new() }
+    }
+
+    /// Records the statement word that triggered this expansion.
+    pub(crate) fn set_word(&mut self, w: &str) {
+        self.word = w.to_string();
     }
 
     /// The contract's name.
@@ -303,9 +312,13 @@ impl<'x, 'a, 'h> Host<'x, 'a, 'h> {
 
     fn read_expr(&mut self) -> Result<u64, Diagnostic> {
         let c = self.cursor(MetaFn::ParseExpr, TAG | 1)?;
+        let start = c.span();
         let e = c.parse_expr()?;
+        let text = c.text_since(start);
         let sp = expr_span(&e);
-        Ok(self.alloc_at(Item::Expr(e), sp))
+        let h = self.alloc_at(Item::Expr(e), sp);
+        self.origins.insert(h, (start.line, text));
+        Ok(h)
     }
 
     fn read_block(&mut self) -> Result<u64, Diagnostic> {
@@ -769,6 +782,30 @@ impl MetaHost for Host<'_, '_, '_> {
             MetaFn::BeforeReturns => {
                 self.before_returns(f, a[0], a[1])?;
                 Ok(0)
+            }
+            // The source line: from `parse_expr`, or a program node that came from source; 0 otherwise.
+            MetaFn::Line => {
+                if a[0] == 0 {
+                    return Ok(0);
+                }
+                let (_, sp) = *self.entry(a[0]).ok_or_else(|| self.bad(f.name(), "a handle", a[0]))?;
+                Ok(match self.origins.get(&a[0]) {
+                    Some((l, _)) => *l as u64,
+                    None if self.layer.is_some() => sp.line as u64,
+                    None => 0,
+                })
+            }
+            // The text goes to `addr` with a NUL, truncated at `max - 1` bytes (nothing written for `max` 0).
+            MetaFn::SourceText => {
+                self.entry(a[0]).ok_or_else(|| self.bad(f.name(), "a handle", a[0]))?;
+                // The cursor handle gives the word that opened the form: a contract with several
+                // keywords (`dbc`: pre, post, assert, invariant) tells them apart with it.
+                if matches!(self.item(a[0]), Some(Item::Cursor)) {
+                    let w = self.word.clone();
+                    return write_text(mem, &w, a[1], a[2]);
+                }
+                let t = self.origins.get(&a[0]).map(|(_, t)| t.clone()).unwrap_or_default();
+                write_text(mem, &t, a[1], a[2])
             }
             MetaFn::BindJumps => {
                 let brk = self.label_arg(f, a[1], mem)?;
@@ -1305,6 +1342,37 @@ mod tests {
         // An invalid address: the VM's memory diagnostic.
         let e = run_name_text(&mut h, nm(), i(1), 8, &["abc"]).unwrap_err();
         assert_eq!(e.code, "E0045", "an invalid address must be E0045: {}", e.message);
+    }
+
+    // ---- B3: `line` and `source_text` ----
+
+    #[test]
+    fn line_and_source_text_of_built_items() {
+        let c = Cell::new(0);
+        let mut h = new_host(&c);
+        // Built by a contract: no source location, so line 0 and an empty text.
+        assert_eq!(run(&mut h, &[], mc(MetaFn::Line, vec![mc(MetaFn::Int, vec![i(5)])])).unwrap(), 0, "a built item has no line");
+        assert_eq!(run(&mut h, &[], mc(MetaFn::Line, vec![i(0)])).unwrap(), 0, "line(0) must be 0");
+        let place = || vec![Inst::AddrLocal(0)];
+        let text = |h: &mut Host, e: Vec<Inst>, max: u64| {
+            use erkin_core::ir::{BinOp as IrBin, Width};
+            let mut body = vec![Inst::AddrLocal(0), Inst::PushInt(0), Inst::Store(Width::W64)];
+            body.extend(mc(MetaFn::SourceText, vec![e, place(), i(max)]));
+            body.extend([Inst::PushInt(32), Inst::Bin(IrBin::Shl), Inst::AddrLocal(0), Inst::Load(Width::W32), Inst::Bin(IrBin::Or), Inst::Return]);
+            let m = Module {
+                functions: vec![Function { name: "f".into(), params: 0, locals: 2, labels: 0, spans: vec![erkin_syntax::span::Span::new(0, 0); body.len()], body }],
+                strings: vec![],
+                statics: vec![],
+                main: 0,
+                uses_args: false,
+            };
+            Vm::load(m, "probe").unwrap().call(0, &[], h)
+        };
+        // The length written is 0 and the buffer holds just the NUL (the first byte stays 0 either way).
+        assert_eq!(text(&mut h, mc(MetaFn::Int, vec![i(5)]), 8).unwrap(), 0, "a built item has an empty text");
+        // A wrong handle kind is E0050.
+        let e = run(&mut h, &[], mc(MetaFn::Line, vec![i(7)])).unwrap_err();
+        assert_eq!(e.code, "E0050", "a non-handle must be E0050: {}", e.message);
     }
 
     // ---- M5: hiding the internal prefix ----

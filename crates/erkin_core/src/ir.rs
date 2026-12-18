@@ -208,11 +208,17 @@ pub enum MetaFn {
     /// B2: `before_returns(block, stmt)`: every `return e` in the block (nested blocks included,
     /// inner `fn` excluded) → `{ let t = e; stmt; return t }`; in every hook.
     BeforeReturns,
+    /// B3: `line(h)`: the 1-based source line of an expression read with `parse_expr` (or, in the
+    /// `program` hook, of a node that came from source); 0 for anything a contract built; in every hook.
+    Line,
+    /// B3: `source_text(h, addr, max)`: the source text of an expression read with `parse_expr`,
+    /// written to `addr` with a NUL like `name_text`; empty for anything else; in every hook.
+    SourceText,
 }
 
 impl MetaFn {
     /// All functions; `from_name` and the tests walk this table.
-    pub const ALL: [MetaFn; 63] = [
+    pub const ALL: [MetaFn; 65] = [
         MetaFn::ParseExpr,
         MetaFn::ParseBlock,
         MetaFn::ParseIdent,
@@ -276,6 +282,8 @@ impl MetaFn {
         MetaFn::UsesFile,
         MetaFn::BindJumps,
         MetaFn::BeforeReturns,
+        MetaFn::Line,
+        MetaFn::SourceText,
     ];
 
     /// The snake_case name written as `meta.<name>` in contract source.
@@ -344,6 +352,8 @@ impl MetaFn {
             MetaFn::UsesFile => "uses_file",
             MetaFn::BindJumps => "bind_jumps",
             MetaFn::BeforeReturns => "before_returns",
+            MetaFn::Line => "line",
+            MetaFn::SourceText => "source_text",
         }
     }
 
@@ -380,7 +390,8 @@ impl MetaFn {
             | MetaFn::SkipNewlines
             | MetaFn::LayerOf
             | MetaFn::FileOf
-            | MetaFn::IsPub => 1,
+            | MetaFn::IsPub
+            | MetaFn::Line => 1,
             MetaFn::ExpectWord
             | MetaFn::ExpectSymbol
             | MetaFn::PeekWord
@@ -406,7 +417,7 @@ impl MetaFn {
             | MetaFn::StaticBuf
             | MetaFn::UsesFile
             | MetaFn::BeforeReturns => 2,
-            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store | MetaFn::NameText | MetaFn::StaticData | MetaFn::FileText | MetaFn::BindJumps => 3,
+            MetaFn::Binary | MetaFn::MapSet | MetaFn::Store | MetaFn::NameText | MetaFn::StaticData | MetaFn::FileText | MetaFn::BindJumps | MetaFn::SourceText => 3,
         }
     }
 }
@@ -435,7 +446,10 @@ mod tests {
             assert_eq!(f.name(), name, "the name must round-trip");
             assert_eq!(f.arity(), arity, "wrong arity for `{name}`");
         }
-        assert_eq!(MetaFn::ALL.len(), 63, "there must be 27 old + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 + 1 B2 functions");
+        assert_eq!(MetaFn::ALL.len(), 65, "there must be 27 old + 19 M4-1 + 6 M4-1b + 3 M4-3 + 6 M5 + 1 B1.5 + 1 B2 + 2 B3 functions");
+        // B3: appended at the end of the table, so existing contract bytecode keeps its numbering.
+        assert_eq!(MetaFn::ALL[63], MetaFn::Line);
+        assert_eq!((MetaFn::Line.arity(), MetaFn::SourceText.arity()), (1, 3), "line takes 1, source_text 3");
     }
 
     #[test]

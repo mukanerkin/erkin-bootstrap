@@ -4,7 +4,7 @@
 //! does not exist yet, the tests run with a fake allocator in the project's own `src/mem.erkin`: a bump allocator
 //! over a large `static` buffer, `mem_grow` = new space + copy. Under the directory `use` rule
 //! the project file overrides the library one, so the containers' `use mem` finds this file. The fake
-//! file has no `mem_free`: if the containers called it, the build would fail.
+//! `mem_free` does nothing (B3: `memmodel` names it).
 //!
 //! Every program runs on both targets (`x86_64-linux-elf` and `vm`); the exit code, stdout and stderr must be the same
 //! and must meet the expectation. The expected values were computed by hand (the reasoning stands next to them);
@@ -56,6 +56,11 @@ pub fn mem_grow(p: *u8, old_n: u64, new_n: u64) -> *u8 {
         mem_copy(q, p, old_n)
     }
     return q
+}
+
+// B3: the containers go through `memmodel`, which refers to `mem_free`; the fake never frees.
+pub fn mem_free(p: *u8) -> u64 {
+    return 0
 }
 "#;
 
