@@ -47,5 +47,5 @@ pub fn mem_use_model(m: *MemModel) -> u64     // containers allocate through the
 |---|---|---|
 | 1 | Core: `&f`, `call`, IR, x86 `FF /2`, VM + E0076/E0077 | done (`e7cc2c4`) |
 | 2 | `types`: function types, checking, `p(x)` sugar | done (`a5e3959`) |
-| 3 | `dbc` package, `aerospace` adds `dbc`; `lib/mem` model record | pending (after 2) |
+| 3 | `dbc` package, `aerospace` adds `dbc`; `lib/memmodel` model record | done (`15f693f`) |
 | 4 | Book ports + spec.md — Stage 3 complete | pending (after 3) |

@@ -99,3 +99,17 @@ why. Every existing program and book port stays byte-identical (nothing changes 
 The VM's representation of function addresses (it must reject any address that is not a function start); how
 `dbc` reuses `meta.before_returns` (today it binds the value to a fresh name, `post` needs that name visible as
 `result`, so `dbc` may do its own rewrite); the exact model-record layout in `lib/mem`.
+
+## 5. As built (Task 3, main session approved)
+
+- Two generic read-only meta functions were added for `dbc`'s message: `meta.line(h)` (1-based line, 0 for
+  contract-built nodes) and `meta.source_text(h, &buf, max)` (original source text; on a parse cursor, the opening
+  word, so a `parse` hook can tell `pre` from `post`). Appended to the end of the meta table: existing binaries
+  are unchanged.
+- E0078/E0079 come from `dbc` through `meta.error`, so the engine reports them as E0045 with `E0078`/`E0079` at
+  the start of the message. A contract-chosen code for `meta.error` is a possible later improvement.
+- `invariant` is checked wherever it stands: after `while` is lowered the hook cannot see the loop, so "inside a
+  loop body" is a convention, not enforced.
+- The memory-model record lives in `lib/memmodel.erkin` (not `lib/mem.erkin`): uncle does not drop unused
+  functions, so putting it in `mem` changed the binary of programs that only use `mem`.
+- In a single-file program without a file table the violation message prints the file as `input`.
