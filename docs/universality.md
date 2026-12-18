@@ -15,15 +15,18 @@ and the roadmap step (`docs/superpowers/specs/uncle-design/08-roadmap.md`). Stat
 
 ## Machine level
 
+The assembly throne (user, 2026-12-19: first goal): every row of this table ✅ for Erkin, plus the step 4.6
+bench target (fastest row without an optimiser, hand-written assembly included).
+
 | Capability | asm | C | C++ | Rust | Zig | Go | Python | Erkin | Erkin path |
 |---|---|---|---|---|---|---|---|---|---|
 | System calls without libc | ✅ | 🟡 | 🟡 | 🟡 | ✅ | 🟡 | 🟡 | ✅ | core `syscall` |
 | Inline machine code | ✅ | 🟡 | 🟡 | ✅ | ✅ | 🟡 | ❌ | 🟡 | `raw` bytes today → named words, step 4.7 |
 | Carry chains, 128-bit multiply | ✅ | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ❌ | `cpu` package, step 4.7 |
 | CPU-specific instructions (rdtsc, cpuid, popcnt, AES) | ✅ | 🟡 | 🟡 | 🟡 | ✅ | 🟡 | ❌ | 🟡 | `cpu` package, step 4.7 |
-| SIMD / vectors | ✅ | 🟡 | 🟡 | 🟡 | ✅ | 🟡 | 🟡 | ❌ | `cpu` package + vector type, after step 4.8 |
-| Atomics and memory ordering | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ | `cpu` package (step 4.7), used by step 6 |
-| Bare metal: kernels, bootloaders, privileged instructions | ✅ | ✅ | 🟡 | ✅ | ✅ | 🟡 | ❌ | ❌ | step 7 (bare-metal target) |
+| SIMD / vectors | ✅ | 🟡 | 🟡 | 🟡 | ✅ | 🟡 | 🟡 | ❌ | `cpu` package, step 4.7 |
+| Atomics and memory ordering | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ | `cpu` package, step 4.7 (threads use it in step 6) |
+| Bare metal: kernels, bootloaders, privileged instructions | ✅ | ✅ | 🟡 | ✅ | ✅ | 🟡 | ❌ | ❌ | step 4.9 (bare-metal x86-64; ARM/RISC-V in step 7) |
 | Smallest binaries, no runtime | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ❌ | ❌ | ✅ | core (compact ELF, dead-code elimination) |
 
 ## Memory and safety

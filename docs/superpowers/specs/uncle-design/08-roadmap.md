@@ -41,6 +41,11 @@ Each stage's completion criterion is verified **by running it**.
 - **Big language decisions are asked when their turn comes**, in a separate design round, with options.
 - Language-specific projects (ownership, Makefile, gas …) are skipped.
 
+**Order of work (user decision 2026-12-19): the assembly throne first, then C's.** Erkin must do everything
+assembly can, in humane code, and beat it in speed; then the same for C. Steps run in this order, not in number
+order: 4.5 task 3 → 4 book ports (task 5) → 4.6 → 4.7 → 4.9 → 4.8 → 5 → 6 → 7. The assembly throne is complete when
+every *Machine level* row of `docs/universality.md` is ✅ for Erkin and the 4.6 bench target is met.
+
 | Step | Added to Erkin | Acceptance (from the books) | Decision | Showcase |
 |---|---|---|---|---|
 | **0 — Safety net** ✅ ([b0-safety-net.md](../b0-safety-net.md), `2fa12ee`) | Running the user's program in the meta-VM (memory access checked, system calls emulated); machine code ↔ VM output comparison; a layout for comparing book outputs | Every existing e2e program gives the same result on both paths; an out-of-bounds access is diagnosed by name | Small | — |
@@ -50,11 +55,12 @@ Each stage's completion criterion is verified **by running it**.
 | **3 — Identity** ✅ ([b3-identity.md](../b3-identity.md), `0422e9f`) | Function pointers / indirect calls; pre/postconditions and invariants by contract | Ada design-by-contract projects + **raykilit** | Medium | — |
 | **4 — Decimals** ([b4-decimals.md](../b4-decimals.md); then step 4.5 [b45-core-consolidation.md](../b45-core-consolidation.md)) | `f64`, or fixed point by contract | the **guidance computer** + **mikrograd** | **Big** | The SLM track |
 | **4.6 — Lean code generation** ([b46-lean-codegen.md](../b46-lean-codegen.md); user decision 2026-12-18) | Top of the bench **without** an optimiser: expression values in registers, immediate operands, branching on flags, shorter encodings — rewrites of one expression or statement at a time | `bench/run.sh` `MODE=O0`: fastest row in fib and sieve, hand-written asm included; `MODE=O2` not worse; sizes not larger | Medium | step 4.8 (optimiser builds on it) |
-| **4.7 — Machine words** (user decision 2026-12-18) | A `cpu` package of named, checked machine instructions that C cannot express portably: `adc`/`sbb` carry chains, `mul128`, `rdtsc`, `cpuid`, `rdrand`, `popcnt`/`lzcnt`; each with a bit-identical `vm` meaning (replaces blind `raw` bytes). Privileged instructions wait for step 7 (bare metal) | `decimal` multiply on `mul128`, a `u256` add/mul prototype, `rdtsc` in the bench | Medium | `u256` and blockchain (step 5) |
+| **4.7 — Machine words** (user decisions 2026-12-18/19) | A `cpu` package of named, checked machine instructions that C cannot express portably: `adc`/`sbb` carry chains, `mul128`, `rdtsc`, `cpuid`, `rdrand`, `popcnt`/`lzcnt`, AES-NI, SIMD (SSE/AVX vectors), atomics and memory fences, stack/call-frame control (context switch); each with a bit-identical `vm` meaning (replaces blind `raw` bytes). Privileged instructions come in step 4.9 | `decimal` multiply on `mul128`, a `u256` add/mul prototype, `rdtsc` in the bench | Medium | `u256` and blockchain (step 5) |
 | **4.8 — Speed and debugging** (user decisions 2026-12-18) | Optimiser (register allocation, constant folding, fewer stack moves; every rewrite rule readable as a profile rule) so Erkin leads the bench in speed as it does in size; DWARF debug info so gdb stops on Erkin source lines and shows variables by name | `bench/` against C/Rust/asm/Zig; a book port debugged in gdb | Big | MukanMarket-size programs |
+| **4.9 — Bare metal x86-64** (user decision 2026-12-19, pulled forward from step 7) | Privileged instructions (`in`/`out`, `cli`/`sti`, `hlt`, `lgdt`/`lidt`, `mov cr*`, `iretq`, `wrmsr`), interrupt handlers, a freestanding target that boots without an OS (no syscalls) | A **mini kernel written only in Erkin**: boots in QEMU, writes to the screen, reads the keyboard, handles a timer interrupt | Big | the assembly throne complete; first brick of "an OS kernel in Erkin" |
 | **5 — Writing a language** | Generics (template instantiation by contract), rich text processing; `decimal` with a chosen scale and range (up to `u256`) for blockchain amounts | **minicw** | Big | Self-hosting rehearsal |
 | **6 — Concurrency and networking** | Threads, sockets, HTTP | Worker pool + **goping** | Big | Ekmekçi |
-| **7 — Targets** | arm64 (the old M7), RISC-V, bare metal, 16-bit last | ARM/RISC-V projects + kernel capstones | Medium | — |
+| **7 — Targets** | arm64 (the old M7), RISC-V (bare metal x86-64 moved to step 4.9), 16-bit last | ARM/RISC-V projects + kernel capstones | Medium | — |
 | Separate tracks | Optimisation (the old M6) — **measured with a benchmark suite** (user, 2026-12-13: small programs in Erkin vs assembly vs C vs Rust vs Zig; binary size and speed), C ABI, EVM | When a project asks for it | When its turn comes | — |
 | Later | `class`/`interface` contracts, `uncle doc`, `@script` interpretation, `.e`, Windows/PE, **self-hosting** (criterion: the compiler that compiles itself compiles every test and book project to the same binary) | — | — | — |
 
