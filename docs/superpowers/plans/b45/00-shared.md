@@ -1,0 +1,20 @@
+# Step 4.5 — Core consolidation — Implementation plan (shared part)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement your tasks.
+
+**Goal:** dead-code elimination on both targets, and `while`/`for`/`break`/`continue`/`match`/`enum`/types always on with no config.
+
+**Design (single source):** [b45-core-consolidation.md](../../specs/b45-core-consolidation.md). The language today: `docs/spec.md`.
+
+## General constraints
+
+`CLAUDE.md` applies as is. Two repositories: uncle in `erkin-lang`; libraries/profiles in `erkin-contracts` (submodule; local branch, never push). Stdout of every program and book port is unchanged; binaries are byte-identical except where dead code is removed.
+
+## Task order and status
+
+| Task | Content | Status |
+|---|---|---|
+| 1 | Dead-code elimination (reachability from the entry, both targets) | pending |
+| 2 | Everyday contracts embedded and always on; config/profile migration; new diagnostic | pending (after 1) |
+
+Stage 4 Task 5 (book ports) follows Task 2, so the ports are written without `contracts` lines.

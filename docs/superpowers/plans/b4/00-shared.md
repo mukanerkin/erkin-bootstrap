@@ -48,5 +48,5 @@ lib/decimal.erkin   Dec = i64 count of 1/10000; dec_parse(s: *u8, n: u64, out: *
 | 1 | Core: float literal, `f*` built-ins, IR, x86 SSE2, VM bit-identity, E0080/E0081 | done (`5466109`) |
 | 2 | `types`: `f64` type, literals, translation, `as` | done (`fed1d56`) |
 | 3 | `lib/math`, `lib/fmt_f64`, `lib/mt19937` (+ the `f64` condition diagnostic in `types`) | done (`f85aab3`) |
-| 4 | `lib/decimal` | done (commit id: the main session fills it in at merge) |
-| 5 | Book ports + spec.md — Stage 4 complete | pending (after 3, 4) |
+| 4 | `lib/decimal` | done (`521fa08`) |
+| 5 | Book ports + spec.md — Stage 4 complete | pending (after step 4.5, so ports need no `contracts` line) |

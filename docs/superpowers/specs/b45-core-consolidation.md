@@ -1,0 +1,66 @@
+# Step 4.5 — Core consolidation: everyday features in the core, nothing unused in the output — design
+
+Date: 2026-12-18 · Status: **direction decided by the user**, details are the main session's calls (open to review).
+
+User decisions (2026-12-18):
+- "Dead-code elimination, but more fundamentally: `for`, `while` etc. should be core features rather than contracts
+  added to a project — plenty of applications use them, not everyone does primitive systems programming. Since adding
+  to the core does not grow the compiled output, keeping them in the core beats dragging people into config hell.
+  But the compiled output must contain only what the user wrote — nothing unused."
+- Scope: **A — all of them**: `while`, `for`, `break`/`continue`, `match`, `enum` and the type system.
+
+Measurement that triggered it (main, `fb6a1b4`): a program using no new feature is 158 B, one using a few `f64`
+operations 272 B, but `use math` for a single `sqrt` is 27 454 B, because uncle emits every function of every used
+file.
+
+Parent documents: [uncle-design/08-roadmap.md](uncle-design/08-roadmap.md), [b4-decimals.md](b4-decimals.md),
+the language today [docs/spec.md](../../spec.md).
+
+## 1. Decisions
+
+### 1.1 Dead-code elimination (core, always on)
+
+- After lowering and before code generation, uncle computes what is **reachable from the entry point**: functions
+  called directly, functions whose address is taken (`&f`, including inside static tables and struct values),
+  statics and string literals referenced by reachable code. Everything else is not emitted — on both targets.
+- It applies to every source: the user's files, `use`d libraries, code produced by contracts.
+- Consequences: the "one library per file" workaround ends (the `MemModel` record may move back into `lib/mem`,
+  `math`/`fmt_f64` may share helpers); programs with no dead code keep byte-identical binaries; programs with dead
+  code shrink (frozen size/digest tests are updated, with a comment).
+- Not in this step: removing unused *parts* of a function, merging identical functions, or any other optimisation.
+
+### 1.2 Everyday features are core (no config)
+
+- `while`, `for`, `break`/`continue`, `match`, `enum` and the type system (today the contracts `while`, `for`,
+  `types` in `contracts/` and `match`, `enum` in `erkin-contracts`) are **always on** in every project and every
+  layer. A new project needs no `contracts` line.
+- **Implementation (main session's call):** the existing Erkin implementations are embedded in the `uncle` binary
+  and always applied, in a fixed order that reproduces today's working order (`dbc`-style user contracts that must
+  run before `types` still do). They are not rewritten in Rust in this step: the 1000+ tests that pin their
+  behaviour stay valid, and a Rust port can come later where compile speed matters. To the user they are core
+  features: documented in the core part of `docs/spec.md`, no config, no search path.
+- `match` and `enum` become reserved words everywhere (as `while`/`for` already are). Any collision in the corpus is
+  renamed.
+- Naming a core feature in a `contracts = […]` list or a profile's `contracts [...]` is a diagnostic (new code)
+  saying it is part of the core and the entry should be removed — the silence ban forbids ignoring it quietly.
+  Every `config.erkin` and profile in both repositories (and `bench/`) is migrated in the same change.
+- Contracts remain the extension mechanism for what is **not** common to every project: `dbc`, the memory models
+  (`region`, `alloc`), profiles, future domain packages (HTTP, ORM…). `erkin-contracts` keeps `dbc`, `region`,
+  `alloc`, the libraries and the profiles; `match.erkin` and `enum.erkin` move into uncle.
+- The "unannotated means `word`" rule and `@metal` stay as they are: a program without annotations compiles exactly
+  as before, so low-level code is not forced into types.
+
+## 2. Acceptance
+
+- `use math` + one `sqrt`: the binary is under 1 KB; a function reachable only through `&f` is kept; an unused
+  function, static and string are absent (checked by bytes, not by trust).
+- A project with an empty `contracts` list (or none) uses `while`, `for`, `match`, `enum` and typed code; listing
+  one of them is the new diagnostic.
+- Every existing test, book port and the bench pass after the config migration; stdout of every book port is
+  unchanged; existing binaries are identical except where dead code was removed.
+
+## 3. Left to the builder
+
+The reachability algorithm and where it lives (IR level is expected); how the embedded contracts are stored
+(`include_str!` is expected); the exact fixed order and how user contracts are placed relative to it; the
+diagnostic's code number (next free) and wording.
