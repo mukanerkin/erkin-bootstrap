@@ -77,3 +77,27 @@ bench target (fastest row without an optimiser, hand-written assembly included).
 | GPU programming | 🟡 | 🟡 | ✅ | 🟡 | 🟡 | ❌ | 🟡 | ❌ | far future (SLM track) |
 | Optimiser | — | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ | step 4.8 |
 | Debugger support (DWARF) | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | step 4.8 |
+
+## Rival list (user, 2026-12-19)
+
+Like a racing game's blacklist: from the bottom (#15, the first race) to the top (#1). Each rival holds a throne;
+it falls when that rival's rows above are ✅ for Erkin. The order follows the roadmap's work order
+(`docs/superpowers/specs/uncle-design/08-roadmap.md`): assembly first, then C.
+
+| # | Rival | Its throne | Erkin today (2026-12-19) | Steps that take it |
+|---:|---|---|---|---|
+| 15 | Assembly | raw control; smallest and fastest code | size and memory taken; speed and instructions left | 4.6, 4.7, 4.9 |
+| 14 | C | runs everywhere; operating systems are written in it | libc-free already; no optimiser, debugger support or other targets | 4.8, 7, FFI contract |
+| 13 | Zig | compile-time code; easy cross-compilation | compile-time code via contracts ✅; no cross-compilation | 7 |
+| 12 | Ada/SPARK | flight and safety-critical software; provable correctness | design by contract and the aerospace profile; no formal proof | proof contract (new) |
+| 11 | Fortran | scientific computing, supercomputers | `f64`; no SIMD, `f32` or multi-dimensional arrays | 4.7, 5 |
+| 10 | Solidity | smart contracts, Ethereum | `decimal`; no `u256`, no EVM target | 5, EVM target |
+| 9 | Go | simple concurrency, servers | none yet | 6 |
+| 8 | C++ | game engines, zero-cost abstractions | no generics, classes or operator overloading | 5 |
+| 7 | Rust | memory safety without a garbage collector | safe in the `vm` target; no ownership checking in native code | ownership contract |
+| 6 | Erlang/Elixir | systems that never go down; hot code reload | none yet (MukanMarket's hot reload belongs here) | 6 and later |
+| 5 | Java/C# | enterprise software, reflection, huge ecosystems | reflection at compile time only | 5 and later |
+| 4 | Swift/Kotlin | mobile apps | no ARM target, no UI | 7 and later |
+| 3 | JavaScript/TypeScript | the web and the browser | no WebAssembly target | after 7 |
+| 2 | CUDA | GPUs, AI training | none yet | far future (SLM track) |
+| 1 | Python | ease; `eval`/REPL; the AI and data world | easy syntax under way; no `eval`/REPL | 4.5, 5, a REPL on the meta-VM |
