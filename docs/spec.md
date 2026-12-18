@@ -588,7 +588,7 @@ contract uses to run a statement on every `return` path of a block.
 | `contracts/alloc.erkin` (`provides [heap]`, `libs [mem]`) | the manual model: `mem_alloc(n)` / `mem_free(p)` outside regions |
 | `lib/mem.erkin` | `mem_alloc` (zeroed, 8-aligned; from the active region if any), `mem_free`, `mem_grow`, `mem_region_open/close`; built on `mmap`/`munmap`, no libc |
 | `lib/buf.erkin`, `lib/list.erkin`, `lib/map.erkin` | containers: growable text/bytes, list of 8-byte items, dictionary with text or number keys (insertion order, SipHash-1-3 with a random key) |
-| `lib/math.erkin`, `lib/fmt_f64.erkin`, `lib/mt19937.erkin` (B4) | `f64` maths (`sqrt floor ceil trunc fmod sin cos tan atan atan2 exp log tanh pow_int`, `PI`; pure Erkin, at most 1 ulp), exact fixed-point text (`f64_to_fixed` = `printf("%.*f")`), and CPython's `random.seed(n)` / `random()` / `uniform()`; each is its own file, so a program that does not `use` it keeps a byte-identical binary. See `f64` (B4) below |
+| `lib/math.erkin`, `lib/fmt_f64.erkin`, `lib/mt19937.erkin`, `lib/decimal.erkin` (B4) | `f64` maths (`sqrt floor ceil trunc fmod sin cos tan atan atan2 exp log tanh pow_int`, `PI`; pure Erkin, at most 1 ulp), exact fixed-point text (`f64_to_fixed` = `printf("%.*f")`), and CPython's `random.seed(n)` / `random()` / `uniform()`, and exact money (`decimal`: an `i64` count of 1/10 000, half-away-from-zero rounding, no floats); each is its own file, so a program that does not `use` it keeps a byte-identical binary. See `f64` (B4) below |
 
 Memory misuse stops the program **by name on stderr with exit 134**, identically on both targets: allocating with no
 model (no `region` and no `alloc`), a double free, freeing region memory, closing a region that is not the innermost,
@@ -924,6 +924,12 @@ turns every operation into the core's `f*` built-ins (SSE2 natively, bit-identic
   `use mt19937` gives `struct Mt`, `mt_seed_u32(m, seed)` (= `random.seed(seed)` for 0 <= seed < 2^32), `mt_random(m)`
   (53-bit, as `random.random()`), `mt_uniform(m, a, b)` and `mt_next32(m)`. Signatures and accuracy per function:
   `lib/README.md` of `erkin-contracts`; tests: `crates/uncle/tests/b4_libs.rs`.
+- **Money (`erkin-contracts`, B4).** `use io, text, decimal` gives exact fixed-point money with no floats: a `Dec` is an
+  `i64` count of 1/10 000 (12.5 is `125000`). `dec_parse(s, n, out) -> u64` (0 or an error code 1..4), `dec_to_str(d,
+  places, buf) -> u64`, `dec_add dec_sub dec_mul dec_div dec_cmp dec_round(d, places)`. Rounding is half away from
+  zero, applied once to the exact result (`dec_mul` uses a 128-bit product). Overflow and division by zero print
+  `decimal error: <op> overflow|division by zero` and exit 134. Operators (`a + b`) wait for user-defined operators
+  (step 5). Tests: `crates/uncle/tests/b4_decimal.rs`.
 
 ### Errors in expanded code
 
