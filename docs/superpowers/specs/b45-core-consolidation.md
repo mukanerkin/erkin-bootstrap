@@ -106,9 +106,24 @@ libraries may export the same name.
 ### 1.7 Profiles as bundles, part 1 (user decision, 2026-12-19)
 
 A profile may carry more than `contracts` and `forbid`; the official profiles are embedded in `uncle` like the
-standard library (lookup: project `src/profiles/`, `~/.erkin/profiles`, install dir, embedded copy last). The keys
-are decided with the user before the task starts (see the roadmap row *Profiles as shareable bundles*). Inheritance
+standard library (lookup: project `src/profiles/`, `~/.erkin/profiles`, install dir, embedded copy last). Inheritance
 and fetching an organisation's profiles are part 2, with the package manager.
+
+Keys (user decision, 2026-12-19):
+
+| Key | Meaning |
+|---|---|
+| `contracts [...]`, `forbid [...]` | as today |
+| `target <name>` | default target (`x86_64-linux-elf`, `vm`, later others) |
+| `layer <name>` | default layer (`metal`, `sys`, …) |
+| `memory <name>` | memory model (`region`, `alloc`; today chosen as a contract) |
+| `rules [...]` | rule sets; the key exists now and accepts only an empty list — a non-empty list is a diagnostic until the safety-critical track defines rule sets |
+
+`args` is not a profile key yet. Any other key stays E0075.
+
+**Precedence:** `config.erkin` overrides the profile for `target`, `layer` and `memory`; `with` overrides both (as
+today). `contracts` keep today's merge (profile first, then config). **`forbid` cannot be overridden:** a config or
+`with` setting that brings in something the profile forbids is E0074, so an organisation's rules cannot be bypassed.
 
 ## 2. Acceptance
 
