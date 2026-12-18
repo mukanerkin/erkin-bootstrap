@@ -38,6 +38,9 @@ bench target (fastest row without an optimiser, hand-written assembly included).
 | Memory-safety guarantees | ❌ | ❌ | 🟡 | ✅ | 🟡 | ✅ | ✅ | 🟡 | checked `vm` target today; checked native code as a profile, after step 4.8 |
 | Checked sandbox execution | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | 🟡 | ✅ | core `target = vm` |
 | Design by contract (pre/post/invariant) | ❌ | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | 🟡 | ✅ | contract `dbc` |
+| Coding-standard enforcement (MISRA-style rules) | ❌ | 🟡 | 🟡 | 🟡 | ❌ | 🟡 | 🟡 | 🟡 | profiles (`aerospace` forbids the heap today); rule profiles, safety-critical track |
+| Certification support (MC/DC, traceability, DO-178C/ISO 26262) | ❌ | 🟡 | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | safety-critical track |
+| Formal proof of correctness | ❌ | 🟡 | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | proof contract, safety-critical track (after the C throne) |
 
 ## Language
 
@@ -89,7 +92,7 @@ it falls when that rival's rows above are ✅ for Erkin. The order follows the r
 | 15 | Assembly | raw control; smallest and fastest code | size and memory taken; speed and instructions left | 4.6, 4.7, 4.9 |
 | 14 | C | runs everywhere; operating systems are written in it | libc-free already; no optimiser, debugger support or other targets | 4.8, 7, FFI contract |
 | 13 | Zig | compile-time code; easy cross-compilation | compile-time code via contracts ✅; no cross-compilation | 7 |
-| 12 | Ada/SPARK | flight and safety-critical software; provable correctness | design by contract and the aerospace profile; no formal proof | proof contract (new) |
+| 12 | Ada/SPARK | flight and safety-critical software; provable correctness | design by contract and the aerospace profile; no rule profiles, MC/DC or formal proof | safety-critical track |
 | 11 | Fortran | scientific computing, supercomputers | `f64`; no SIMD, `f32` or multi-dimensional arrays | 4.7, 5 |
 | 10 | Solidity | smart contracts, Ethereum | `decimal`; no `u256`, no EVM target | 5, EVM target |
 | 9 | Go | simple concurrency, servers | none yet | 6 |
