@@ -55,10 +55,12 @@ pub enum Kind {
     TypeArray,
     Break,
     Continue,
+    /// `fn(T, ..) -> R`: children = parameter types then the result type (if `int` is 1).
+    TypeFn,
 }
 
 /// The node kind table: `is`, `kind` and `kind_code` use only this.
-const KINDS: [(Kind, &str); 32] = [
+const KINDS: [(Kind, &str); 33] = [
     (Kind::Program, "program"),
     (Kind::Fn, "fn"),
     (Kind::Param, "param"),
@@ -91,6 +93,7 @@ const KINDS: [(Kind, &str); 32] = [
     (Kind::TypeArray, "type_array"),
     (Kind::Break, "break"),
     (Kind::Continue, "continue"),
+    (Kind::TypeFn, "type_fn"),
 ];
 
 /// Operator codes (plan 00-shared): `op(h)` and `op_code("name")` are the name's position in this
@@ -155,7 +158,7 @@ impl Kind {
             Int | Str | Name | Addr | Call | Unary | Binary | Field | Index | Cast => Group::Expr,
             Block | Let | LetBuf | Assign | Set | Return | ExprStmt | If | Label | Goto | Raw | Break | Continue => Group::Stmt,
             Decl | Static | Fn => Group::Top,
-            TypeName | TypePtr | TypeArray => Group::Type,
+            TypeName | TypePtr | TypeArray | TypeFn => Group::Type,
             Param | List => Group::Exact,
             Program => Group::Root,
         }
@@ -234,6 +237,7 @@ fn item_kind(item: &Item) -> Option<Kind> {
             TypeExpr::Name(..) => Kind::TypeName,
             TypeExpr::Ptr(..) => Kind::TypePtr,
             TypeExpr::Array(..) | TypeExpr::ArrayConst(..) => Kind::TypeArray,
+            TypeExpr::Fn(..) => Kind::TypeFn,
         },
         Item::Cursor | Item::Label(_) | Item::Map(_) => return None,
     })
@@ -538,6 +542,15 @@ impl Build<'_, '_, '_, '_> {
                 let k = self.ty(e);
                 self.with_kids(Node::new(Kind::TypePtr), vec![k], *s)
             }
+            TypeExpr::Fn(ps, r, s) => {
+                let mut kids: Vec<u64> = ps.iter().map(|p| self.ty(p)).collect();
+                let mut n = Node::new(Kind::TypeFn);
+                n.int = Some(r.is_some() as u64);
+                if let Some(r) = r {
+                    kids.push(self.ty(r));
+                }
+                self.with_kids(n, kids, *s)
+            }
             TypeExpr::Array(e, len, s) => {
                 let k = self.ty(e);
                 let mut n = Node::new(Kind::TypeArray);
@@ -777,6 +790,14 @@ fn node_type(host: &Host, h: u64) -> Result<TypeExpr, Diagnostic> {
             (Some(name), None) => TypeExpr::ArrayConst(k(0)?, name.clone(), sp),
             _ => TypeExpr::Array(k(0)?, n.int.unwrap_or(0), sp),
         },
+        Kind::TypeFn => {
+            let total = n.kids.len();
+            let has_ret = n.int == Some(1);
+            let params = total - has_ret as usize;
+            let ps = (0..params).map(|i| kid(host, n, h, i).and_then(|x| node_type(host, x))).collect::<Result<Vec<_>, _>>()?;
+            let ret = if has_ret { Some(k(params)?) } else { None };
+            TypeExpr::Fn(ps, ret, sp)
+        }
         _ => return Err(host.bad("program", &format!("a type in place of `{}`", n.kind.name()), h)),
     })
 }
@@ -1018,7 +1039,7 @@ pub(crate) fn node_call(host: &mut Host, f: MetaFn, a: &[u64], mem: &Memory) -> 
         MetaFn::IntValue => {
             let n = node(host, a[0])?;
             match n.kind {
-                Kind::Int | Kind::LetBuf | Kind::Static | Kind::TypeArray => Ok(n.int.unwrap_or(0)),
+                Kind::Int | Kind::LetBuf | Kind::Static | Kind::TypeArray | Kind::TypeFn => Ok(n.int.unwrap_or(0)),
                 _ => Err(host.bad(fname, "an int, let_buf, static or type_array node", a[0])),
             }
         }

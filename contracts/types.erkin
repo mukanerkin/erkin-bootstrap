@@ -25,7 +25,8 @@
 // Type codes: 1 u8, 2 u16, 3 u32, 4 u64, 5 i8, 6 i16, 7 i32, 8 i64, 9 word,
 // 10 literal (not bound yet: it is bound with a range check once the context is known).
 // 100 and above are composite types: entry `code - 100` of the type table is `[class, a, b]`;
-// class 1 pointer (a = element type), 2 array (a = element, b = N), 3 struct (a = struct definition).
+// class 1 pointer (a = element type), 2 array (a = element, b = N), 3 struct (a = struct definition),
+// 4 function pointer (a = the signature list `[result, param1, ..]`, as in the `sigs` table; 8 bytes, a scalar).
 // The same type gets a single code (by searching the table), so type equality is code equality.
 //
 // A struct definition is a table: 0 name, 1 field table (name → [type, offset]), 2 size,
@@ -173,6 +174,9 @@ contract types {
             }
             meta.error(tn, "unknown type name `{name}`; integer types: u8 u16 u32 u64 i8 i16 i32 i64 word, or a `struct` name")
         }
+        if k == 33 {
+            return fn_type(tn, c)
+        }
         let e = type_code(meta.child(tn, 0), c)
         if k == 29 {
             return intern(1, e, 0, c)
@@ -182,6 +186,67 @@ contract types {
             meta.error(tn, "an array length must be greater than zero: `[T; N]`, N > 0")
         }
         return intern(2, e, n, c)
+    }
+
+    // `fn(T1, .., Tn) -> R`: the signature list [R, T1, .., Tn] (R is `word` if not written), interned by content.
+    fn fn_type(tn, c) {
+        let has = meta.int_value(tn)
+        let np = meta.child_count(tn) - has
+        let sig = meta.list()
+        let r = 9
+        if has == 1 {
+            r = type_code(meta.child(tn, np), c)
+        }
+        meta.list_push(sig, r)
+        let i = 0
+        while i < np {
+            meta.list_push(sig, type_code(meta.child(tn, i), c))
+            i = i + 1
+        }
+        i = 0
+        while i <= np {
+            if is_agg(meta.list_get(sig, i), c) {
+                meta.error(tn, "a function type cannot take or return a struct/array by value; use a pointer")
+            }
+            i = i + 1
+        }
+        return intern_fn(sig, c)
+    }
+
+    // Two signature lists hold the same types?
+    fn sig_eq(x, y) {
+        let n = meta.list_len(x)
+        if n != meta.list_len(y) {
+            return 0
+        }
+        let i = 0
+        while i < n {
+            if meta.list_get(x, i) != meta.list_get(y, i) {
+                return 0
+            }
+            i = i + 1
+        }
+        return 1
+    }
+
+    // The code of the function type with signature list `sig`; added if missing.
+    fn intern_fn(sig, c) {
+        let tt = load64(c + 48)
+        let n = meta.list_len(tt)
+        let i = 0
+        while i < n {
+            let e = meta.list_get(tt, i)
+            if meta.list_get(e, 0) == 4 && sig_eq(meta.list_get(e, 1), sig) {
+                return 100 + i
+            }
+            i = i + 1
+        }
+        let y = meta.list()
+        meta.list_push(y, 4)
+        meta.list_push(y, sig)
+        meta.list_push(y, 0)
+        meta.list_push(tt, y)
+        return 100 + n
     }
 
     // ---- composite types ----
@@ -230,7 +295,8 @@ contract types {
 
     // A struct or an array: not carried by value, its name is its address.
     fn is_agg(t, c) {
-        return cls(t, c) >= 2
+        let k = cls(t, c)
+        return k == 2 || k == 3
     }
 
     // Size in bytes (for a struct the layout is computed if needed).
@@ -242,7 +308,7 @@ contract types {
             }
             return bits(t) >> 3
         }
-        if k == 1 {
+        if k == 1 || k == 4 {
             return 8
         }
         if k == 2 {
@@ -743,6 +809,11 @@ contract types {
             }
             let v = ninfo(h, c)
             if v == 0 {
+                // `&f`: a function's address has f's signature type.
+                let sg = meta.map_get(load64(c + 8), h)
+                if sg != 0 {
+                    return intern_fn(sg, c)
+                }
                 return 9
             }
             return intern(1, ntype(v), 0, c)
@@ -846,6 +917,19 @@ contract types {
         if sig != 0 {
             return meta.list_get(sig, 0)
         }
+        // `call(p, ..)` through a function pointer: the result of p's type.
+        if meta.name_eq(h, "call") && meta.child_count(h) > 0 {
+            let ft = infer(meta.child(h, 0), c)
+            if cls(ft, c) == 4 {
+                return meta.list_get(part(ft, c), 0)
+            }
+            return 9
+        }
+        // `p(x)` on a local/parameter of function type.
+        let v = ninfo(h, c)
+        if v != 0 && cls(ntype(v), c) == 4 {
+            return meta.list_get(part(ntype(v), c), 0)
+        }
         if meta.name_eq(h, "load8") { return 1 }
         if meta.name_eq(h, "load16") { return 2 }
         if meta.name_eq(h, "load32") { return 3 }
@@ -887,7 +971,7 @@ contract types {
             copy_fail(h, s, t, c)
         }
         // Only the literal `0` converts implicitly to a pointer (not a comparison result).
-        if s == 10 && is_ptr(t, c) && meta.kind(h) != 18 {
+        if s == 10 && (is_ptr(t, c) || cls(t, c) == 4) && meta.kind(h) != 18 {
             s = 9
         }
         if conv(s, t, c) == 0 {
@@ -896,6 +980,10 @@ contract types {
             msg_type(c, s)
             msg_str(c, " does not convert implicitly to ")
             msg_type(c, t)
+            if cls(t, c) == 4 || cls(s, c) == 4 {
+                // A function pointer has no conversions: the signatures must be the same.
+                msg_fail(h, c)
+            }
             msg_str(c, "; write `as ")
             type_text(c, t)
             msg_str(c, "`")
@@ -1133,6 +1221,30 @@ contract types {
     // accept any integer.
     fn lower_call(h, c) {
         let sig = meta.map_get(load64(c + 8), h)
+        if sig == 0 {
+            if meta.name_eq(h, "call") && meta.child_count(h) > 0 {
+                let ft = infer(meta.child(h, 0), c)
+                if cls(ft, c) == 4 {
+                    lower_fn_call(h, ft, 1, c)
+                    lower_own(meta.child(h, 0), c)
+                    return 0
+                }
+            }
+            let v = ninfo(h, c)
+            if v != 0 && cls(ntype(v), c) == 4 {
+                // The sugar `p(x)` → `call(p, x)`.
+                lower_fn_call(h, ntype(v), 0, c)
+                let args = meta.list()
+                meta.list_push(args, meta.name(h))
+                let j = 0
+                while j < meta.child_count(h) {
+                    meta.list_push(args, meta.child(h, j))
+                    j = j + 1
+                }
+                meta.replace(h, meta.call("call", args))
+                return 0
+            }
+        }
         let n = meta.child_count(h)
         let i = 0
         while i < n {
@@ -1146,6 +1258,29 @@ contract types {
                 }
                 lower_own(a, c)
             }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // The arguments from child `first` on are checked against function type `ft`: count, then each type.
+    fn lower_fn_call(h, ft, first, c) {
+        let ps = part(ft, c)
+        let want = meta.list_len(ps) - 1
+        let got = meta.child_count(h) - first
+        if want != got {
+            msg_start(c)
+            msg_str(c, "a call through ")
+            msg_type(c, ft)
+            msg_str(c, " takes ")
+            msg_num(c, want)
+            msg_str(c, " argument(s), found ")
+            msg_num(c, got)
+            msg_fail(h, c)
+        }
+        let i = 0
+        while i < got {
+            coerce(meta.child(h, first + i), meta.list_get(ps, i + 1), c)
             i = i + 1
         }
         return 0
@@ -1424,6 +1559,21 @@ contract types {
             msg_str(c, "; ")
             msg_num(c, alen(t, c))
             msg_str(c, "]")
+            return 0
+        }
+        if k == 4 {
+            let sg = part(t, c)
+            msg_str(c, "fn(")
+            let i = 1
+            while i < meta.list_len(sg) {
+                if i > 1 {
+                    msg_str(c, ", ")
+                }
+                type_text(c, meta.list_get(sg, i))
+                i = i + 1
+            }
+            msg_str(c, ") -> ")
+            type_text(c, meta.list_get(sg, 0))
             return 0
         }
         msg_name(c, meta.map_get(part(t, c), 0))

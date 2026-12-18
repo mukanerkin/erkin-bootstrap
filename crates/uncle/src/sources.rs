@@ -330,6 +330,10 @@ impl Renamer<'_, '_> {
         match t {
             TypeExpr::Name(..) | TypeExpr::Array(..) => Ok(()),
             TypeExpr::Ptr(e, _) => self.ty(e),
+            TypeExpr::Fn(ps, r, _) => {
+                ps.iter_mut().try_for_each(|p| self.ty(p))?;
+                r.as_mut().map_or(Ok(()), |r| self.ty(r))
+            }
             TypeExpr::ArrayConst(e, n, at) => {
                 self.ty(e)?;
                 *n = self.m.global(self.file, n, *at)?;
@@ -775,6 +779,10 @@ impl ConstSubst<'_> {
         match t {
             TypeExpr::Name(..) | TypeExpr::Array(..) => Ok(()),
             TypeExpr::Ptr(e, _) => self.ty(e),
+            TypeExpr::Fn(ps, r, _) => {
+                ps.iter_mut().try_for_each(|p| self.ty(p))?;
+                r.as_mut().map_or(Ok(()), |r| self.ty(r))
+            }
             TypeExpr::ArrayConst(e, n, at) => {
                 self.ty(e)?;
                 let len = self.size(n, *at)?;

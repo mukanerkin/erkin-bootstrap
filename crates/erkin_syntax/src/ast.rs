@@ -140,7 +140,7 @@ pub struct FnDef {
     pub span: Span,
 }
 
-/// A type expression: `name` · `*T` · `[T; N]`. The core reads it but gives it no meaning.
+/// A type expression: `name` · `*T` · `[T; N]` · `fn(T, ..) -> R`. The core reads it but gives it no meaning.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
     Name(String, Span),
@@ -148,12 +148,14 @@ pub enum TypeExpr {
     Array(Box<TypeExpr>, u64, Span),
     /// `[T; NAME]`: the size is a `const` name; merging turns it into `Array`, contracts never see it.
     ArrayConst(Box<TypeExpr>, String, Span),
+    /// `fn(T1, .., Tn) -> R` or `fn(T1, .., Tn)` (no result): a function pointer's type.
+    Fn(Vec<TypeExpr>, Option<Box<TypeExpr>>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Ptr(_, s) | TypeExpr::Array(_, _, s) | TypeExpr::ArrayConst(_, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Ptr(_, s) | TypeExpr::Array(_, _, s) | TypeExpr::ArrayConst(_, _, s) | TypeExpr::Fn(_, _, s) => *s,
         }
     }
 }

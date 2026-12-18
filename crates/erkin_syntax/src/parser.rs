@@ -800,6 +800,30 @@ impl<'h> Parser<'h> {
                 self.expect(Tok::RBracket, "`]`")?;
                 Ok(t)
             }
+            Tok::Ident(w) if w == "fn" => {
+                self.bump();
+                if *self.peek() != Tok::LParen {
+                    return Err(self.unexpected("`(`"));
+                }
+                self.bump();
+                let mut params = Vec::new();
+                while *self.peek() != Tok::RParen {
+                    params.push(self.type_expr()?);
+                    if *self.peek() == Tok::Comma {
+                        self.bump();
+                    } else if *self.peek() != Tok::RParen {
+                        return Err(self.unexpected("`,` or `)`"));
+                    }
+                }
+                self.bump();
+                let ret = if *self.peek() == Tok::Op("->") {
+                    self.bump();
+                    Some(Box::new(self.type_expr()?))
+                } else {
+                    None
+                };
+                Ok(TypeExpr::Fn(params, ret, span))
+            }
             Tok::Ident(_) => Ok(TypeExpr::Name(self.name("a type")?.0, span)),
             _ => Err(self.unexpected("a type")),
         }
@@ -1379,6 +1403,7 @@ mod tests {
             TypeExpr::Ptr(t, _) => format!("*{}", show_ty(t)),
             TypeExpr::Array(t, n, _) => format!("[{}; {n}]", show_ty(t)),
             TypeExpr::ArrayConst(t, n, _) => format!("[{}; {n}]", show_ty(t)),
+            TypeExpr::Fn(ps, r, _) => format!("fn({}){}", ps.iter().map(show_ty).collect::<Vec<_>>().join(", "), r.as_ref().map(|r| format!(" -> {}", show_ty(r))).unwrap_or_default()),
         }
     }
 
