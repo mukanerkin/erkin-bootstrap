@@ -279,7 +279,7 @@ pub fn ambiguous_use(name: &str, modules: &[&str], span: Span) -> Diagnostic {
 /// Step 4.5 (§1.6): a local, parameter, static, function or constant named like a library the file `use`s, which would make
 /// `name.x` ambiguous between the library and a struct value.
 pub fn library_name_taken(name: &str, what: &str, span: Span) -> Diagnostic {
-    at("E0087", format!("`{name}` is the name of a library this file `use`s, so it cannot also name {what}; `{name}.x` always means the library's `x` (rename the {what})"), span)
+    at("E0087", format!("`{name}` is the name of a library this file `use`s, so it cannot also name {what}; `{name}.x` always means the library's `x` (rename it)"), span)
 }
 
 /// Something other than a file name in a `use` line (empty list, trailing comma, keyword).
