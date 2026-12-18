@@ -109,6 +109,46 @@ Toolchains: gcc/g++ 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2); NASM 2.16.01; GNU l
 0.16 `std.process.Init` entry sets up an allocator and the `Io` implementation; Go always links its runtime
 and garbage collector.
 
+## Unoptimised builds (`MODE=O0`)
+
+`uncle` has no optimiser yet, so the fair second comparison is every compiler with optimisation off:
+`gcc -O0`, `g++ -O0`, `rustc -C opt-level=0`, `zig build-exe -O Debug`, `go build -gcflags=all=-N -l`.
+Erkin and assembly are built exactly as above. Same machine, uncle at `0c6088c`,
+`MODE=O0 RUNS=5 bash bench/run.sh`.
+
+### sieve, unoptimised
+
+| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -O0 |
+|---|---:|---:|---:|---:|---:|
+| Erkin (uncle) | 1139 | 9600 | 404.3 | 559.5 | 2.06x |
+| C (gcc -O0) | 14472 | 11124 | 250.0 | 271.7 | 1.00x |
+| C++ (g++ -O0) | 14568 | 12788 | 305.4 | 330.9 | 1.22x |
+| Assembly (nasm + ld) | 4512 | 9600 | 191.5 | 225.8 | 0.83x |
+| Rust (rustc -C opt-level=0) | 355520 | 11440 | 535.6 | 569.2 | 2.09x |
+| Zig (Debug) | 2678576 | 13480 | 369.7 | 442.2 | 1.63x |
+| Go (go build -gcflags=all=-N -l) | 1560736 | 11692 | 311.6 | 412.0 | 1.52x |
+
+### fib, unoptimised
+
+| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -O0 |
+|---|---:|---:|---:|---:|---:|
+| Erkin (uncle) | 822 | 264 | 175.7 | 183.6 | 1.61x |
+| C (gcc -O0) | 14472 | 1408 | 113.3 | 114.1 | 1.00x |
+| C++ (g++ -O0) | 14472 | 3220 | 93.0 | 94.5 | 0.83x |
+| Assembly (nasm + ld) | 4496 | 264 | 56.9 | 61.6 | 0.54x |
+| Rust (rustc -C opt-level=0) | 351536 | 1812 | 122.6 | 133.1 | 1.17x |
+| Zig (Debug) | 2674448 | 4136 | 168.6 | 172.3 | 1.51x |
+| Go (go build -gcflags=all=-N -l) | 1560736 | 1872 | 92.2 | 95.2 | 0.83x |
+
+Without optimisation the gap shrinks from 3–6× to 1.6–2×: Erkin's fib is as fast as Zig Debug, its sieve
+as fast as Rust's debug build (by best time it is ahead of Rust and level with Zig). C, C++ and Go at `-O0`
+are still faster because even their unoptimised code keeps values in registers within an expression and
+compares with flags directly, which `uncle`'s stack translation does not (see below). Rust's and Zig's
+debug builds also check array bounds and overflow, which Erkin's native code does not — Erkin does its
+checking in the `vm` target instead. Size and memory stay Erkin's in both modes: Zig Debug is 2.6 MB and
+needs 13 MB for the sieve. This run had more timing noise than the optimised one (Erkin's sieve best 404 ms
+against a median of 560 ms).
+
 ## Reading the results
 
 **Size — Erkin wins.** `uncle` writes the ELF file itself: a header, one program header per segment, the

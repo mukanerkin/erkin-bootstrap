@@ -4,6 +4,9 @@
 #
 # Usage: bash bench/run.sh            (from anywhere; RUNS=5 by default)
 #        RUNS=9 bash bench/run.sh
+#        MODE=O0 bash bench/run.sh    (every compiler without optimisation: gcc/g++ -O0, rustc
+#                                      opt-level=0, zig Debug, go -N -l; uncle has no optimiser yet,
+#                                      so its rows are the same in both modes)
 #
 # Needs only bash and the toolchains themselves. A missing toolchain is reported as
 # "not installed" and its rows are skipped; nothing is installed.
@@ -13,6 +16,12 @@ BENCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$BENCH/.." && pwd)"
 OUT="$BENCH/out"
 RUNS="${RUNS:-5}"
+MODE="${MODE:-O2}"
+case "$MODE" in
+    O2) C_REF="C (gcc -O2)" ;;
+    O0) C_REF="C (gcc -O0)" ;;
+    *) echo "MODE must be O2 or O0, not '$MODE'" >&2; exit 2 ;;
+esac
 PROGRAMS=(sieve fib)
 declare -A EXPECTED=([sieve]=664579 [fib]=9227465)
 
@@ -90,9 +99,56 @@ build_all() {
     fi
 }
 
+# The same programs, every compiler without optimisation (MODE=O0).
+build_all_O0() {
+    local p="$1" d="$BENCH/$1" o="$OUT/$1"
+    mkdir -p "$o"
+
+    "$UNCLE" compile "$d/erkin/$p" to:"$o" as:erkin >/dev/null
+    add "$p" "Erkin (uncle)" "$o/erkin"
+
+    if have gcc; then
+        gcc -O0 -o "$o/c" "$d/c/$p.c" && strip "$o/c"
+        add "$p" "C (gcc -O0)" "$o/c"
+    else
+        add "$p" "C (gcc)" -
+    fi
+    if have g++; then
+        g++ -O0 -o "$o/cpp" "$d/cpp/$p.cpp" && strip "$o/cpp"
+        add "$p" "C++ (g++ -O0)" "$o/cpp"
+    else
+        add "$p" "C++ (g++)" -
+    fi
+    if have nasm && have ld; then
+        nasm -f elf64 -o "$o/asm.o" "$d/asm/$p.asm"
+        ld -o "$o/asm" "$o/asm.o" && strip "$o/asm" && rm "$o/asm.o"
+        add "$p" "Assembly (nasm + ld)" "$o/asm"
+    else
+        add "$p" "Assembly (nasm + ld)" -
+    fi
+    if have rustc; then
+        rustc --edition 2021 -C opt-level=0 -o "$o/rust" "$d/rust/$p.rs" && strip "$o/rust"
+        add "$p" "Rust (rustc -C opt-level=0)" "$o/rust"
+    else
+        add "$p" "Rust (rustc)" -
+    fi
+    if have zig; then
+        zig build-exe -O Debug -femit-bin="$o/zig" "$d/zig/$p.zig" && strip "$o/zig"
+        add "$p" "Zig (Debug)" "$o/zig"
+    else
+        add "$p" "Zig (Debug)" -
+    fi
+    if have go; then
+        (cd "$d/go" && GOTOOLCHAIN=local GO111MODULE=off go build -gcflags="all=-N -l" -ldflags="-s -w" -o "$o/go" "$p.go")
+        add "$p" "Go (go build -gcflags=all=-N -l)" "$o/go"
+    else
+        add "$p" "Go (go build)" -
+    fi
+}
+
 for p in "${PROGRAMS[@]}"; do
-    echo "building $p ..." >&2
-    build_all "$p"
+    echo "building $p ($MODE) ..." >&2
+    if [[ "$MODE" == O0 ]]; then build_all_O0 "$p"; else build_all "$p"; fi
 done
 
 # ---------------------------------------------------------------- verify
@@ -158,6 +214,7 @@ echo "measuring ($RUNS runs each, best and median wall time; peak memory) ..." >
 cpu="$(awk -F': ' '/model name/ { print $2; exit }' /proc/cpuinfo)"
 echo
 echo "CPU: $cpu"
+echo "Mode: $MODE"
 echo "Runs: $RUNS per binary (after one warm-up run); time = wall clock, size = bytes of the final stripped file,"
 echo "peak memory = maximum resident set size reported by GNU time (KiB, smallest of 3 runs)"
 for p in "${PROGRAMS[@]}"; do
@@ -167,7 +224,7 @@ for p in "${PROGRAMS[@]}"; do
         fib)   echo "### fib: naive recursive fib(35) (call overhead)" ;;
     esac
     echo
-    echo "| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -O2 |"
+    echo "| Language (build) | Size (bytes) | Peak memory (KiB) | Best (ms) | Median (ms) | Median vs C -$MODE |"
     echo "|---|---:|---:|---:|---:|---:|"
     c_med=""
     lines=()
@@ -181,7 +238,7 @@ for p in "${PROGRAMS[@]}"; do
         size=$(stat -c %s "$bin")
         mem=$(peak_kib "$bin")
         read -r best med < <(measure "$bin")
-        [[ "$label" == "C (gcc -O2)" ]] && c_med="$med"
+        [[ "$label" == "$C_REF" ]] && c_med="$med"
         lines+=("$label|$size|$mem|$best|$med")
     done
     for l in "${lines[@]}"; do
