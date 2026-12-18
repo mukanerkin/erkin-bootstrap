@@ -1,6 +1,6 @@
 # Step 4.6 — Lean code generation (top of the bench without an optimiser)
 
-**Status:** design accepted (user decision 2026-12-18), plan to be written when the step starts.
+**Status:** design accepted (user decision 2026-12-18); plan in `docs/superpowers/plans/b46/` (written 2026-12-19 while the user was away — the decisions marked *main session's call* are open to review).
 
 ## Why
 
@@ -44,3 +44,22 @@ loop rewrites, constant folding across statements, dead-store removal.
 
 Zero external crates, no `unsafe`, W^X, encoder tests derived from the Intel manual, every claim measured with
 `bench/run.sh` in both modes.
+
+## Decisions taken for the plan (main session's call, 2026-12-19, open to review)
+
+- **Operand cache.** The code generator keeps the top values of the IR stack as *pending operands* (an
+  immediate, a local or parameter slot, or a scratch register) and writes them to the machine stack only when it
+  must. It **flushes** (materialises every pending value onto the machine stack, in order) at every `Label`, `Jump`,
+  `Call`, `CallIndirect`, `Syscall`, `Return`, `Raw`, `Argc`/`Argv`, and when it runs out of scratch registers. Flushing
+  at labels keeps the machine stack identical at every join point, so the rewrite never looks past one straight run
+  of instructions — it stays a direct translation (no cross-statement analysis).
+- **Fusion.** A comparison `Bin(Eq|Ne|Ult|…|Sle)` immediately followed by `JumpIfZero` becomes `cmp` + `jcc` with
+  the inverse condition (no 0/1 value). Floating comparisons keep today's code in this step.
+- **Calls.** Erkin-to-Erkin calls (direct and indirect) pass the first six arguments in `rdi rsi rdx rcx r8 r9`;
+  the callee stores them in its own frame at entry, so `&param` keeps working. Arguments past six stay on the stack.
+  `raw` code is not allowed to rely on where parameters live (only `tests/b0/raw` uses `raw`, and it does not); the
+  spec says so. Syscalls are unchanged.
+- **Acceptance per task:** stdout and exit code of every program (books, examples, bench, tests) identical on both
+  targets; the `vm` target untouched; every bench binary not larger than before; encoder tests derived from the
+  Intel manual for every new encoding. Binaries are no longer byte-identical to the old ones — that is the point of
+  the step — so byte-identity tests that pin old digests are updated with a note.
