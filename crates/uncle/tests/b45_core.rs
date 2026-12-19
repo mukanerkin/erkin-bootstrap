@@ -154,6 +154,7 @@ fn user_contract_order_kept() {
 
 /// FNV-1a 64 of the file. The expected digests were measured on the binaries of the commit before this task
 /// (`d52511b`), built with the then-required `contracts = [types, while, for]`; only the config text changed.
+/// Step 4.6 task 1 changed the machine code on purpose (operand cache, short encodings): the pairs were re-measured.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
@@ -169,11 +170,11 @@ fn built(dir: &Path) -> Vec<u8> {
 fn untyped_metal_unchanged() {
     let metal = "@metal\n\nfn add(a, b) {\n    return a + b\n}\n\nfn main() {\n    let x = add(40, 2)\n    if x == 42 {\n        return 7\n    }\n    return 1\n}\n";
     let bytes = built(&project("metal_same", "metal", "[]", metal));
-    assert_eq!((bytes.len(), fnv(&bytes)), (292, 0x6324_fbce_c033_b921), "the unannotated @metal binary must not change");
+    assert_eq!((bytes.len(), fnv(&bytes)), (213, 13118389641963600528), "the unannotated @metal binary must not change (re-measured in Step 4.6 task 1: was 292 bytes, 0x6324fbcec033b921)");
     // Typed code with `for`/`while`/`break`/`continue` as well.
     let typed = "@sys\n\nfn main() -> u64 {\n    let s: u64 = 0\n    for i in 0..5 {\n        if i == 3 {\n            continue\n        }\n        s = s + i\n    }\n    let k: u64 = 0\n    while k < 10 {\n        k = k + 3\n        if k > 8 {\n            break\n        }\n    }\n    return s + k\n}\n";
     let bytes = built(&project("typed_same", "sys", "[]", typed));
-    assert_eq!((bytes.len(), fnv(&bytes)), (585, 0x604b_59ff_15ae_045b), "the typed binary must not change");
+    assert_eq!((bytes.len(), fnv(&bytes)), (335, 3446843048360069394), "the typed binary must not change (re-measured in Step 4.6 task 1: was 585 bytes, 0x604b59ff15ae045b)");
 }
 
 #[test]

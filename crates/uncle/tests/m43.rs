@@ -702,7 +702,8 @@ fn write_binary(b: &[u8]) -> PathBuf {
     path
 }
 
-/// FNV-1a 64 of the bytes (the pinned digest was measured before step 4.5 task 2, see `m42.rs`).
+/// FNV-1a 64 of the bytes (the pinned digest was measured before step 4.5 task 2, see `m42.rs`; re-measured in Step 4.6
+/// task 1, which changed the machine code on purpose: before, 1121 bytes 0x836328b24d592ca9).
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
@@ -711,7 +712,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 fn regression_byte_identical_without_contract() {
     // The M4-2 byte-identity program: the binary is the one built before `types` was always on; exit 36.
     let b = build(&copy_project("regression"), "[]");
-    assert_eq!((b.len(), fnv(&b)), (1121, 0x8363_28b2_4d59_2ca9), "the always-on type system must not change an untyped program");
+    assert_eq!((b.len(), fnv(&b)), (615, 0xdaf7_839b_be00_5978), "the always-on type system must not change an untyped program");
     let o = Command::new(write_binary(&b)).output().unwrap();
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 must be 36");
 }

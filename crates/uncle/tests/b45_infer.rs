@@ -135,7 +135,8 @@ fn metal_untyped_is_word() {
     assert_eq!((bytes.len(), fnv(&bytes)), METAL_MIXED_DIGEST, "the unannotated @metal binary must not change");
 }
 
-const METAL_MIXED_DIGEST: (usize, u64) = (624, 0x4132_03e9_3a9a_84aa);
+// Re-measured in Step 4.6 task 1 (the operand cache changed the machine code on purpose); before: (624, 0x413203e93a9a84aa).
+const METAL_MIXED_DIGEST: (usize, u64) = (403, 7575320646075600751);
 
 #[test]
 fn metal_annotated_is_checked() {
