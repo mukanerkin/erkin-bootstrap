@@ -810,6 +810,9 @@ fn run_binary(b: &[u8]) -> Output {
 /// FNV-1a 64 of the bytes. The pinned digests below were measured on the binaries of the commit before step 4.5 task 2
 /// (`d52511b`), built with `contracts = []` (untyped program) and `[while, for]` (loops), i.e. before the type system
 /// and the loop features were always on. They must not change: an unannotated program is compiled as before.
+/// Step 4.6 task 1 (operand cache, short encodings) changed the machine code on purpose, so the pairs were re-measured on
+/// its binaries (before: 1121 bytes 0x836328b24d592ca9 untyped, 551 bytes 0x5e2b6db6b61ce487 loops); what the programs
+/// print is pinned by the exit-code assertions next to them.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
@@ -818,7 +821,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 fn byte_identical_without_contract() {
     // An untyped program with label/goto loops and calls: the binary is the one built before `types` was always on.
     let b = compile(&copy_project("byte_identical"), "[]");
-    assert_eq!((b.len(), fnv(&b)), (1121, 0x8363_28b2_4d59_2ca9), "the always-on type system must not change an untyped program");
+    assert_eq!((b.len(), fnv(&b)), (615, 0xdaf7_839b_be00_5978), "the always-on type system must not change an untyped program");
     let o = run_binary(&b);
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 expected");
 }
@@ -827,7 +830,7 @@ fn byte_identical_without_contract() {
 fn byte_identical_with_loops() {
     // while/for and a call: the binary is the one built before the loops were always on.
     let b = compile(&case("byte_identical", "loops"), "[]");
-    assert_eq!((b.len(), fnv(&b)), (551, 0x5e2b_6db6_b61c_e487), "always-on loops must not change the binary");
+    assert_eq!((b.len(), fnv(&b)), (333, 0xde2c_f0de_2f7f_bd66), "always-on loops must not change the binary");
     let o = run_binary(&b);
     assert_eq!(o.status.code(), Some(65), "45 + 20 = 65 expected");
 }

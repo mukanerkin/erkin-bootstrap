@@ -437,12 +437,13 @@ fn single_file_byte_identical() {
     // The expected values were measured with the uncle from before M5 Task 3 (`main` 7967b7d): merging must
     // change nothing in a single-file project. The values were re-measured when the ELF writer became compact
     // (no zero padding up to page boundaries; sizes went from 4096/4096/4096/12350 to 400/642/1953/9801), because
-    // that change legitimately alters every file's bytes; from then on they freeze the compact layout.
+    // that change legitimately alters every file's bytes; from then on they freeze the compact layout. Step 4.6 task 1 (operand cache, short encodings) changed the machine code
+    // on purpose and they were re-measured again (before: 400 / 642 / 1953 / 9801 bytes).
     let expected: &[(&str, (usize, u64))] = &[
-        ("m3/loop", (400, 15293248425545267941)),
-        ("m4/buffer", (642, 3636837783143834753)),
-        ("m42/basic/mixed", (1953, 11955143532978711433)),
-        ("m43/sha256", (9801, 5823843942414402090)),
+        ("m3/loop", (267, 14162572962275808255)),
+        ("m4/buffer", (368, 12116238033826913959)),
+        ("m42/basic/mixed", (1090, 17030307007107712078)),
+        ("m43/sha256", (5263, 15004511872305280281)),
     ];
     for (path, want) in expected {
         assert_eq!(compile_digest(path), *want, "{path}: the binary must not change");

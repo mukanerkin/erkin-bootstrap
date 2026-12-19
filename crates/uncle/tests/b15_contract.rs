@@ -786,15 +786,18 @@ fn loop_without_break_is_byte_identical() {
     // A loop without `break`/`continue` compiles to the binary it had before B1.5's `bind_jumps` (and before the loops
     // were embedded in the core). The `(length, digest)` pairs were measured on the binaries of the commit before
     // step 4.5 task 2 (`d52511b`), whose `while`/`for` still came from `contracts/`.
+    // Step 4.6 task 1 (operand cache, short encodings) changed the machine code on purpose: the pairs below were
+    // re-measured on its binaries (before: 400 / 525 / 340 / 280 / 9801 bytes). The program's behaviour is pinned by
+    // the other tests and by `bench/`, `tests/` and `examples/` printing the same output before and after.
     let install = temp_dir("install");
     let src = std::fs::read_to_string(root().join("contracts/while.erkin")).unwrap();
     std::fs::write(install.join("loopx.erkin"), src.replace("contract while", "contract loopx").replace("keywords [while]", "keywords [loopx]")).unwrap();
     for (p, len, digest) in [
-        ("tests/m3/loop", 400, 0xd43c_886a_7a6d_7ae5u64),
-        ("tests/m3/two_for", 525, 0x0a02_a383_3cab_b5d6),
-        ("tests/m3/extend", 340, 0x508b_12f4_1c19_f54b),
-        ("tests/m3/with_uses", 280, 0x6d7c_1ff5_6029_b4cb),
-        ("tests/m43/sha256", 9801, 0x50d2_7335_a6eb_c22a),
+        ("tests/m3/loop", 267, 0xc48b_9112_9a00_53ffu64),
+        ("tests/m3/two_for", 310, 0xbfbe_b2bf_dcd6_43ec),
+        ("tests/m3/extend", 228, 0xf427_bb58_edf3_c913),
+        ("tests/m3/with_uses", 198, 0xa8d5_5caf_b81f_9fc2),
+        ("tests/m43/sha256", 5263, 0xd03a_bc0c_f0e3_3519),
     ] {
         let bytes = build(&root().join(p), &install);
         assert_eq!((bytes.len(), fnv(&bytes)), (len, digest), "{p}: the binary of a loop without break must not change");

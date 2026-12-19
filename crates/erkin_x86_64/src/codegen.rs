@@ -5,7 +5,7 @@
 //! `[rbp + 16 + 8*(n-1-i)]`, local `j` at `[rbp - 8*(j+1)]`.
 
 use crate::elf::{layout_data, write_elf_data};
-use crate::encode::{Asm, Cond, Reg, Sse};
+use crate::encode::{Alu, Asm, Cond, Reg, Sse};
 use erkin_core::ir::{BinOp, Function, Inst, Module};
 
 /// Syscall argument registers (`a0..a5`).
@@ -36,6 +36,317 @@ fn emit_start(a: &mut Asm, save_rsp: bool) -> (usize, Option<usize>) {
 type BssPatches = Vec<(usize, u64)>;
 const DATA_BIT: u64 = 1 << 63;
 
+/// A value of the IR stack that has not been written to the machine stack yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Opd {
+    /// A constant.
+    Imm(u64),
+    /// A local or parameter slot, `[rbp + disp]`, read when the value is used.
+    Mem(i32),
+    /// A scratch register of `POOL`.
+    Reg(Reg),
+}
+
+/// Scratch registers that hold pending values. `rax`, `rcx` and `rdx` are never in the pool: they are the fixed
+/// temporaries of one instruction (division, shifts, loads of constants that do not fit an immediate).
+const POOL: [Reg; 6] = [Reg::Rsi, Reg::Rdi, Reg::R8, Reg::R9, Reg::R10, Reg::R11];
+
+/// The operand cache (Step 4.6): the top values of the IR stack stay pending as immediates, slot reads or
+/// scratch registers and reach the machine stack only when `flush` runs: at every label, jump, call, `raw`,
+/// when a compare feeds a branch and when the pool runs out. Everything below the pending values is on the machine
+/// stack exactly as the plain push/pop translation would have left it, so every join point sees one layout.
+///
+/// `alloc` may flush, and a flush may use `rax`: never call `alloc` while `rax` holds a live value.
+struct Gen<'a> {
+    a: &'a mut Asm,
+    pending: Vec<Opd>,
+    used: [bool; 6],
+}
+
+fn fits_i32(v: u64) -> Option<i32> {
+    i32::try_from(v as i64).ok()
+}
+
+impl<'a> Gen<'a> {
+    fn free(&mut self, r: Reg) {
+        if let Some(i) = POOL.iter().position(|p| *p == r) {
+            self.used[i] = false;
+        }
+    }
+
+    fn release(&mut self, o: Opd) {
+        if let Opd::Reg(r) = o {
+            self.free(r);
+        }
+    }
+
+    fn alloc(&mut self) -> Reg {
+        if self.used.iter().all(|u| *u) {
+            self.flush();
+        }
+        let i = self.used.iter().position(|u| !*u).expect("the register pool is exhausted by the operands of one instruction");
+        self.used[i] = true;
+        POOL[i]
+    }
+
+    /// Writes every pending value to the machine stack, bottom first.
+    fn flush(&mut self) {
+        for o in std::mem::take(&mut self.pending) {
+            match o {
+                Opd::Imm(v) => match fits_i32(v) {
+                    Some(i) => self.a.push_imm(i),
+                    None => {
+                        self.a.mov_imm64(Reg::Rax, v);
+                        self.a.push(Reg::Rax);
+                    }
+                },
+                Opd::Mem(d) => self.a.push_rbp(d),
+                Opd::Reg(r) => {
+                    self.a.push(r);
+                    self.free(r);
+                }
+            }
+        }
+    }
+
+    /// The top value: the newest pending one, else popped from the machine stack into a scratch register.
+    fn pop_opd(&mut self) -> Opd {
+        if let Some(o) = self.pending.pop() {
+            return o;
+        }
+        let r = self.alloc();
+        self.a.pop(r);
+        Opd::Reg(r)
+    }
+
+    fn load_imm(&mut self, r: Reg, v: u64) {
+        if v == 0 {
+            self.a.xor_zero(r);
+        } else if v <= u32::MAX as u64 {
+            self.a.mov_imm32(r, v as u32);
+        } else if let Some(i) = fits_i32(v) {
+            self.a.mov_imm32_sx(r, i);
+        } else {
+            self.a.mov_imm64(r, v);
+        }
+    }
+
+    /// `r = o` (the value stays valid; the caller releases `o`).
+    fn load_into(&mut self, r: Reg, o: Opd) {
+        match o {
+            Opd::Imm(v) => self.load_imm(r, v),
+            Opd::Mem(d) => self.a.mov_load_rbp(r, d),
+            Opd::Reg(s) => {
+                if s != r {
+                    self.a.mov_rr(r, s);
+                }
+            }
+        }
+    }
+
+    /// The value in a scratch register that the caller owns (and may overwrite).
+    fn into_reg(&mut self, o: Opd) -> Reg {
+        match o {
+            Opd::Reg(r) => r,
+            _ => {
+                let r = self.alloc();
+                self.load_into(r, o);
+                r
+            }
+        }
+    }
+
+    /// `dst = dst op src` for the ALU group; releases `src`.
+    fn alu_into(&mut self, op: Alu, dst: Reg, src: Opd) {
+        match src {
+            Opd::Reg(s) => self.a.alu_rr_op(op, dst, s),
+            Opd::Imm(v) => match fits_i32(v) {
+                Some(i) => self.a.alu_ri(op, dst, i),
+                None => {
+                    self.a.mov_imm64(Reg::Rcx, v);
+                    self.a.alu_rr_op(op, dst, Reg::Rcx);
+                }
+            },
+            Opd::Mem(d) => self.a.alu_rm_rbp(op, dst, d),
+        }
+        self.release(src);
+    }
+
+    /// A store through `slot` (or through a pointer when `None`) must not change what a pending slot read
+    /// would later return: write everything out first when a pending read could be affected.
+    fn protect(&mut self, slot: Option<i32>) {
+        if self.pending.iter().any(|o| matches!(o, Opd::Mem(d) if slot.is_none_or(|s| s == *d))) {
+            self.flush();
+        }
+    }
+
+    fn bin(&mut self, op: BinOp) {
+        let b = self.pop_opd();
+        let a = self.pop_opd();
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Mul => {
+                let commutative = op != BinOp::Sub;
+                let (d, other) = match (a, b) {
+                    (Opd::Reg(r), _) => (r, b),
+                    (_, Opd::Reg(r)) if commutative => (r, a),
+                    _ => (self.into_reg(a), b),
+                };
+                match op {
+                    BinOp::Mul => match other {
+                        Opd::Reg(s) => {
+                            self.a.imul_rr(d, s);
+                            self.free(s);
+                        }
+                        Opd::Imm(v) => match fits_i32(v) {
+                            Some(i) => self.a.imul_ri(d, i),
+                            None => {
+                                self.a.mov_imm64(Reg::Rcx, v);
+                                self.a.imul_rr(d, Reg::Rcx);
+                            }
+                        },
+                        Opd::Mem(m) => self.a.imul_rm_rbp(d, m),
+                    },
+                    _ => {
+                        let alu = match op {
+                            BinOp::Add => Alu::Add,
+                            BinOp::Sub => Alu::Sub,
+                            BinOp::And => Alu::And,
+                            BinOp::Or => Alu::Or,
+                            _ => Alu::Xor,
+                        };
+                        self.alu_into(alu, d, other);
+                    }
+                }
+                self.pending.push(Opd::Reg(d));
+            }
+            BinOp::Shl | BinOp::Shr | BinOp::Sar => {
+                // x86 masks the count to 6 bits, exactly like the IR's shifts.
+                let d = match (a, b) {
+                    (_, Opd::Imm(v)) => {
+                        let d = self.into_reg(a);
+                        let n = (v & 63) as u8;
+                        if n != 0 {
+                            match op {
+                                BinOp::Shl => self.a.shl_imm8(d, n),
+                                BinOp::Shr => self.a.shr_imm8(d, n),
+                                _ => self.a.sar_imm8(d, n),
+                            }
+                        }
+                        d
+                    }
+                    _ => {
+                        let d = self.into_reg(a);
+                        self.load_into(Reg::Rcx, b);
+                        self.release(b);
+                        match op {
+                            BinOp::Shl => self.a.shl_cl(d),
+                            BinOp::Shr => self.a.shr_cl(d),
+                            _ => self.a.sar_cl(d),
+                        }
+                        d
+                    }
+                };
+                self.pending.push(Opd::Reg(d));
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Ult | BinOp::Ule | BinOp::Ugt | BinOp::Uge | BinOp::Slt | BinOp::Sle => {
+                let d = self.into_reg(a);
+                self.alu_into(Alu::Cmp, d, b);
+                self.a.setcc(cond_of(op));
+                self.a.movzx_r32_al(d);
+                self.pending.push(Opd::Reg(d));
+            }
+            BinOp::Udiv | BinOp::Urem | BinOp::Sdiv | BinOp::Srem => {
+                let d = match a {
+                    Opd::Reg(r) => r,
+                    _ => self.alloc(),
+                };
+                let divisor = match b {
+                    Opd::Reg(r) => r,
+                    _ => {
+                        self.load_into(Reg::Rcx, b);
+                        Reg::Rcx
+                    }
+                };
+                self.load_into(Reg::Rax, a);
+                if matches!(op, BinOp::Udiv | BinOp::Urem) {
+                    self.a.xor_edx_edx();
+                    self.a.div(divisor);
+                } else {
+                    self.a.cqo();
+                    self.a.idiv(divisor);
+                }
+                self.a.mov_rr(d, if matches!(op, BinOp::Urem | BinOp::Srem) { Reg::Rdx } else { Reg::Rax });
+                self.release(b);
+                self.pending.push(Opd::Reg(d));
+            }
+            BinOp::Fadd | BinOp::Fsub | BinOp::Fmul | BinOp::Fdiv | BinOp::Flt | BinOp::Fle | BinOp::Feq => {
+                let d = self.alloc();
+                self.load_into(Reg::Rcx, b);
+                self.load_into(Reg::Rax, a);
+                self.release(a);
+                self.release(b);
+                emit_float_bin(self.a, op);
+                self.a.mov_rr(d, Reg::Rax);
+                self.pending.push(Opd::Reg(d));
+            }
+        }
+    }
+
+    /// A comparison that feeds `JumpIfZero`: `cmp` + the jump taken when the comparison is false.
+    /// Returns the jump's disp32 location.
+    fn bin_branch(&mut self, op: BinOp) -> usize {
+        let b = self.pop_opd();
+        let a = self.pop_opd();
+        self.flush();
+        let lhs = match a {
+            Opd::Reg(r) => r,
+            _ => {
+                self.load_into(Reg::Rax, a);
+                Reg::Rax
+            }
+        };
+        self.alu_into(Alu::Cmp, lhs, b);
+        self.release(a);
+        self.a.jcc_rel32(cond_of(op).invert())
+    }
+
+    /// `x = f(x)` on `rax` for the instructions that have no scratch-register form.
+    fn via_rax(&mut self, f: impl FnOnce(&mut Asm)) {
+        let o = self.pop_opd();
+        let d = self.alloc();
+        self.load_into(Reg::Rax, o);
+        self.release(o);
+        f(self.a);
+        self.a.mov_rr(d, Reg::Rax);
+        self.pending.push(Opd::Reg(d));
+    }
+
+    /// A new pending register holding `rax` (the result of a call or a syscall).
+    fn push_rax(&mut self) {
+        let d = self.alloc();
+        self.a.mov_rr(d, Reg::Rax);
+        self.pending.push(Opd::Reg(d));
+    }
+}
+
+fn is_branchable(op: BinOp) -> bool {
+    matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Ult | BinOp::Ule | BinOp::Ugt | BinOp::Uge | BinOp::Slt | BinOp::Sle)
+}
+
+fn cond_of(op: BinOp) -> Cond {
+    match op {
+        BinOp::Eq => Cond::E,
+        BinOp::Ne => Cond::Ne,
+        BinOp::Ult => Cond::B,
+        BinOp::Ule => Cond::Be,
+        BinOp::Ugt => Cond::A,
+        BinOp::Uge => Cond::Ae,
+        BinOp::Slt => Cond::L,
+        BinOp::Sle => Cond::Le,
+        _ => unreachable!("not an integer comparison"),
+    }
+}
+
 /// Emits one function. Call, string and BSS patches are resolved outside;
 /// label jumps are patched here at the end of the function.
 #[allow(clippy::too_many_arguments)]
@@ -53,162 +364,242 @@ fn emit_function(
     a.mov_rr(Reg::Rbp, Reg::Rsp);
     let frame = (8 * f.locals as i32 + 15) / 16 * 16;
     if frame > 0 {
-        a.sub_rsp_imm32(frame);
+        a.sub_rsp(frame);
     }
     let param = |i: u32| 16 + 8 * (f.params as i32 - 1 - i as i32);
     let local = |j: u32| -8 * (j as i32 + 1);
     let mut labels: Vec<Option<usize>> = vec![None; f.labels as usize];
     let mut jumps: Vec<(usize, u32)> = Vec::new();
-    for inst in &f.body {
+    let mut g = Gen { a, pending: Vec::new(), used: [false; 6] };
+    let mut i = 0;
+    while i < f.body.len() {
+        let inst = &f.body[i];
+        i += 1;
         match inst {
-            Inst::PushInt(v) => {
-                a.mov_imm64(Reg::Rax, *v);
-                a.push(Reg::Rax);
-            }
+            Inst::PushInt(v) => g.pending.push(Opd::Imm(*v)),
             Inst::PushStr(id) => {
-                let at = a.lea_rip(Reg::Rax);
+                let d = g.alloc();
+                let at = g.a.lea_rip(d);
                 strs.push((at, *id));
-                a.push(Reg::Rax);
+                g.pending.push(Opd::Reg(d));
             }
-            Inst::LoadLocal(j) => {
-                a.mov_load_rbp(Reg::Rax, local(*j));
-                a.push(Reg::Rax);
-            }
-            Inst::StoreLocal(j) => {
-                a.pop(Reg::Rax);
-                a.mov_store_rbp(local(*j), Reg::Rax);
-            }
-            Inst::LoadParam(i) => {
-                a.mov_load_rbp(Reg::Rax, param(*i));
-                a.push(Reg::Rax);
-            }
-            Inst::StoreParam(i) => {
-                a.pop(Reg::Rax);
-                a.mov_store_rbp(param(*i), Reg::Rax);
+            Inst::LoadLocal(j) => g.pending.push(Opd::Mem(local(*j))),
+            Inst::LoadParam(p) => g.pending.push(Opd::Mem(param(*p))),
+            Inst::StoreLocal(_) | Inst::StoreParam(_) => {
+                let slot = match inst {
+                    Inst::StoreLocal(j) => local(*j),
+                    Inst::StoreParam(p) => param(*p),
+                    _ => unreachable!(),
+                };
+                let v = g.pop_opd();
+                g.protect(Some(slot));
+                match v {
+                    Opd::Reg(r) => g.a.mov_store_rbp(slot, r),
+                    Opd::Imm(x) => match fits_i32(x) {
+                        Some(i) => g.a.mov_store_rbp_imm32(slot, i),
+                        None => {
+                            g.a.mov_imm64(Reg::Rax, x);
+                            g.a.mov_store_rbp(slot, Reg::Rax);
+                        }
+                    },
+                    Opd::Mem(m) => {
+                        g.a.mov_load_rbp(Reg::Rax, m);
+                        g.a.mov_store_rbp(slot, Reg::Rax);
+                    }
+                }
+                g.release(v);
             }
             Inst::Call { func, args } => {
-                let at = a.call_rel32();
+                g.flush();
+                let at = g.a.call_rel32();
                 calls.push((at, *func));
                 if *args > 0 {
-                    a.add_rsp_imm32(8 * *args as i32);
+                    g.a.add_rsp(8 * *args as i32);
                 }
-                a.push(Reg::Rax);
+                g.push_rax();
             }
             Inst::AddrFunc(func) => {
-                let at = a.lea_rip(Reg::Rax);
+                let d = g.alloc();
+                let at = g.a.lea_rip(d);
                 fn_addrs.push((at, *func));
-                a.push(Reg::Rax);
+                g.pending.push(Opd::Reg(d));
             }
             Inst::CallIndirect { args } => {
                 // p is below the n arguments: [rsp + 8n]; the callee cleans nothing, the caller pops args and p.
-                a.mov_load_rsp(Reg::Rax, 8 * *args as i32);
-                a.call_r64(Reg::Rax);
-                a.add_rsp_imm32(8 * (*args as i32 + 1));
-                a.push(Reg::Rax);
+                g.flush();
+                g.a.mov_load_rsp(Reg::Rax, 8 * *args as i32);
+                g.a.call_r64(Reg::Rax);
+                g.a.add_rsp(8 * (*args as i32 + 1));
+                g.push_rax();
             }
             Inst::Syscall { args } => {
+                g.flush();
                 for r in ARG_REGS[..*args as usize].iter().rev() {
-                    a.pop(*r);
+                    g.a.pop(*r);
                 }
-                a.pop(Reg::Rax);
-                a.syscall();
-                a.push(Reg::Rax);
+                g.a.pop(Reg::Rax);
+                g.a.syscall();
+                g.push_rax();
             }
-            Inst::Drop => a.add_rsp_imm32(8),
+            Inst::Drop => match g.pending.pop() {
+                Some(o) => g.release(o),
+                None => g.a.add_rsp(8),
+            },
             Inst::Return => {
-                a.pop(Reg::Rax);
-                a.leave();
-                a.ret();
+                if let Some(o) = g.pending.pop() {
+                    g.load_into(Reg::Rax, o);
+                    g.release(o);
+                } else {
+                    g.a.pop(Reg::Rax);
+                }
+                g.a.leave();
+                g.a.ret();
             }
             Inst::Bin(op) => {
-                a.pop(Reg::Rcx); // b
-                a.pop(Reg::Rax); // a
-                emit_bin(a, *op);
-                a.push(Reg::Rax);
+                if is_branchable(*op) {
+                    if let Some(Inst::JumpIfZero(l)) = f.body.get(i) {
+                        let at = g.bin_branch(*op);
+                        jumps.push((at, *l));
+                        i += 1;
+                        continue;
+                    }
+                }
+                g.bin(*op);
             }
-            Inst::Neg => {
-                a.pop(Reg::Rax);
-                a.neg(Reg::Rax);
-                a.push(Reg::Rax);
+            Inst::Neg | Inst::Not => {
+                let o = g.pop_opd();
+                let neg = matches!(inst, Inst::Neg);
+                if let Opd::Imm(v) = o {
+                    g.pending.push(Opd::Imm(if neg { v.wrapping_neg() } else { !v }));
+                } else {
+                    let d = g.into_reg(o);
+                    if neg {
+                        g.a.neg(d);
+                    } else {
+                        g.a.not(d);
+                    }
+                    g.pending.push(Opd::Reg(d));
+                }
             }
-            Inst::Not => {
-                a.pop(Reg::Rax);
-                a.not(Reg::Rax);
-                a.push(Reg::Rax);
-            }
-            Inst::Fsqrt => {
-                a.pop(Reg::Rax);
+            Inst::Fsqrt => g.via_rax(|a| {
                 a.movq_xmm_r64(0, Reg::Rax);
                 a.sse_sd(Sse::Sqrt, 0, 0);
                 a.movq_r64_xmm(Reg::Rax, 0);
-                a.push(Reg::Rax);
-            }
-            Inst::Itof => {
-                a.pop(Reg::Rax);
+            }),
+            Inst::Itof => g.via_rax(|a| {
                 a.cvtsi2sd(0, Reg::Rax);
                 a.movq_r64_xmm(Reg::Rax, 0);
-                a.push(Reg::Rax);
-            }
-            Inst::Ftoi => {
-                a.pop(Reg::Rax);
+            }),
+            Inst::Ftoi => g.via_rax(|a| {
                 a.movq_xmm_r64(0, Reg::Rax);
                 a.cvttsd2si(Reg::Rax, 0);
-                a.push(Reg::Rax);
-            }
+            }),
             Inst::Load(w) => {
-                a.pop(Reg::Rax);
-                a.load_rax(*w);
-                a.push(Reg::Rax);
+                let o = g.pop_opd();
+                let d = g.into_reg(o);
+                g.a.load_mem(*w, d, d);
+                g.pending.push(Opd::Reg(d));
             }
             Inst::Store(w) => {
-                a.pop(Reg::Rcx); // value
-                a.pop(Reg::Rax); // address
-                a.store_rax_rcx(*w);
+                let v = g.pop_opd();
+                let addr = g.pop_opd();
+                g.protect(None);
+                let base = match addr {
+                    Opd::Reg(r) => r,
+                    _ => {
+                        g.load_into(Reg::Rax, addr);
+                        Reg::Rax
+                    }
+                };
+                let src = match v {
+                    Opd::Reg(r) => r,
+                    _ => {
+                        g.load_into(Reg::Rcx, v);
+                        Reg::Rcx
+                    }
+                };
+                g.a.store_mem(*w, base, src);
+                g.release(addr);
+                g.release(v);
             }
             Inst::AddrLocal(j) => {
-                a.lea_rbp(Reg::Rax, local(*j));
-                a.push(Reg::Rax);
+                let d = g.alloc();
+                g.a.lea_rbp(d, local(*j));
+                g.pending.push(Opd::Reg(d));
             }
-            Inst::AddrParam(i) => {
-                a.lea_rbp(Reg::Rax, param(*i));
-                a.push(Reg::Rax);
+            Inst::AddrParam(p) => {
+                let d = g.alloc();
+                g.a.lea_rbp(d, param(*p));
+                g.pending.push(Opd::Reg(d));
             }
             Inst::AddrStatic(s) => {
-                let at = a.lea_rip(Reg::Rax);
+                let d = g.alloc();
+                let at = g.a.lea_rip(d);
                 bss.push((at, static_offsets[*s]));
-                a.push(Reg::Rax);
+                g.pending.push(Opd::Reg(d));
             }
-            Inst::Label(l) => labels[*l as usize] = Some(a.code.len()),
+            Inst::Label(l) => {
+                g.flush();
+                labels[*l as usize] = Some(g.a.code.len());
+            }
             Inst::Jump(l) => {
-                let at = a.jmp_rel32();
+                g.flush();
+                let at = g.a.jmp_rel32();
                 jumps.push((at, *l));
             }
             Inst::JumpIfZero(l) => {
-                a.pop(Reg::Rax);
-                a.test_rr(Reg::Rax, Reg::Rax);
-                let at = a.jz_rel32();
-                jumps.push((at, *l));
+                let c = g.pop_opd();
+                g.flush();
+                match c {
+                    Opd::Imm(0) => {
+                        let at = g.a.jmp_rel32();
+                        jumps.push((at, *l));
+                    }
+                    Opd::Imm(_) => {}
+                    Opd::Reg(r) => {
+                        g.a.test_rr(r, r);
+                        let at = g.a.jcc_rel32(Cond::E);
+                        jumps.push((at, *l));
+                    }
+                    Opd::Mem(m) => {
+                        g.a.mov_load_rbp(Reg::Rax, m);
+                        g.a.test_rr(Reg::Rax, Reg::Rax);
+                        let at = g.a.jcc_rel32(Cond::E);
+                        jumps.push((at, *l));
+                    }
+                }
+                g.release(c);
             }
             Inst::Argc => {
-                load_saved_rsp(a, bss, args_slot);
-                a.mov_load_disp8(Reg::Rax, Reg::Rax, 0);
-                a.push(Reg::Rax);
+                let d = g.alloc();
+                load_saved_rsp(g.a, bss, args_slot);
+                g.a.mov_load_disp8(Reg::Rax, Reg::Rax, 0);
+                g.a.mov_rr(d, Reg::Rax);
+                g.pending.push(Opd::Reg(d));
             }
             Inst::Argv => {
-                a.pop(Reg::Rcx);
-                a.shl_imm8(Reg::Rcx, 3);
-                load_saved_rsp(a, bss, args_slot);
-                a.add_rr(Reg::Rax, Reg::Rcx);
-                a.mov_load_disp8(Reg::Rax, Reg::Rax, 8);
-                a.push(Reg::Rax);
+                let o = g.pop_opd();
+                let d = g.alloc();
+                g.load_into(Reg::Rcx, o);
+                g.release(o);
+                g.a.shl_imm8(Reg::Rcx, 3);
+                load_saved_rsp(g.a, bss, args_slot);
+                g.a.add_rr(Reg::Rax, Reg::Rcx);
+                g.a.mov_load_disp8(Reg::Rax, Reg::Rax, 8);
+                g.a.mov_rr(d, Reg::Rax);
+                g.pending.push(Opd::Reg(d));
             }
-            Inst::Raw(bytes) => a.code.extend_from_slice(bytes),
+            Inst::Raw(bytes) => {
+                g.flush();
+                g.a.code.extend_from_slice(bytes);
+            }
             Inst::Meta { .. } => unreachable!("Inst::Meta occurs only in contract code; in application code `meta.` is rejected with E0040"),
         }
     }
+    let a = g.a;
     // Safety net if the body did not end with Return: return 0.
     if f.body.last() != Some(&Inst::Return) {
-        a.mov_imm64(Reg::Rax, 0);
+        a.xor_zero(Reg::Rax);
         a.leave();
         a.ret();
     }
@@ -225,31 +616,9 @@ fn load_saved_rsp(a: &mut Asm, bss: &mut BssPatches, args_slot: u64) {
     a.mov_load_disp8(Reg::Rax, Reg::Rax, 0);
 }
 
-/// `rax = rax op rcx` (comparisons produce 0/1).
-fn emit_bin(a: &mut Asm, op: BinOp) {
-    let cmp = |a: &mut Asm, c: Cond| {
-        a.cmp_rr(Reg::Rax, Reg::Rcx);
-        a.setcc(c);
-        a.movzx_eax_al();
-    };
+/// `rax = rax op rcx` for the floating-point operations (the integer ones are emitted by `Gen::bin`).
+fn emit_float_bin(a: &mut Asm, op: BinOp) {
     match op {
-        BinOp::Add => a.add_rr(Reg::Rax, Reg::Rcx),
-        BinOp::Sub => a.sub_rr(Reg::Rax, Reg::Rcx),
-        BinOp::Mul => a.imul_rr(Reg::Rax, Reg::Rcx),
-        BinOp::And => a.and_rr(Reg::Rax, Reg::Rcx),
-        BinOp::Or => a.or_rr(Reg::Rax, Reg::Rcx),
-        BinOp::Xor => a.xor_rr(Reg::Rax, Reg::Rcx),
-        BinOp::Shl => a.shl_cl(Reg::Rax),
-        BinOp::Shr => a.shr_cl(Reg::Rax),
-        BinOp::Sar => a.sar_cl(Reg::Rax),
-        BinOp::Eq => cmp(a, Cond::E),
-        BinOp::Ne => cmp(a, Cond::Ne),
-        BinOp::Ult => cmp(a, Cond::B),
-        BinOp::Ule => cmp(a, Cond::Be),
-        BinOp::Ugt => cmp(a, Cond::A),
-        BinOp::Uge => cmp(a, Cond::Ae),
-        BinOp::Slt => cmp(a, Cond::L),
-        BinOp::Sle => cmp(a, Cond::Le),
         // B4: a in xmm0 (the first operand, so SSE2 NaN propagation matches the vm), b in xmm1.
         BinOp::Fadd | BinOp::Fsub | BinOp::Fmul | BinOp::Fdiv => {
             a.movq_xmm_r64(0, Reg::Rax);
@@ -284,20 +653,7 @@ fn emit_bin(a: &mut Asm, op: BinOp) {
             a.and_al_cl();
             a.movzx_eax_al();
         }
-        BinOp::Udiv | BinOp::Urem => {
-            a.xor_edx_edx();
-            a.div(Reg::Rcx);
-            if op == BinOp::Urem {
-                a.mov_rr(Reg::Rax, Reg::Rdx);
-            }
-        }
-        BinOp::Sdiv | BinOp::Srem => {
-            a.cqo();
-            a.idiv(Reg::Rcx);
-            if op == BinOp::Srem {
-                a.mov_rr(Reg::Rax, Reg::Rdx);
-            }
-        }
+        _ => unreachable!("not a floating-point operation"),
     }
 }
 
