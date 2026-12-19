@@ -125,6 +125,14 @@ Keys (user decision, 2026-12-19):
 today). `contracts` keep today's merge (profile first, then config). **`forbid` cannot be overridden:** a config or
 `with` setting that brings in something the profile forbids is E0074, so an organisation's rules cannot be bypassed.
 
+### 1.8 Official optional contracts embedded too (main session's call, 2026-12-19, open to review)
+
+Found while verifying Task 6: with the profiles embedded but not the contracts they name, `profile = aerospace`
+still fails on a fresh machine (`contract not found: dbc`). So the official optional contracts of
+`erkin-contracts/contracts` (`dbc`, `region`, `alloc`) are embedded the same way as the standard library and the
+profiles, searched last (after project `src/contracts/`, `~/.erkin/contracts`, the install dir). They stay
+optional: a contract runs only when a project, profile or `memory` key names it, so embedding costs nothing.
+
 ## 2. Acceptance
 
 - `use math` + one `sqrt`: the binary is under 1 KB; a function reachable only through `&f` is kept; an unused
