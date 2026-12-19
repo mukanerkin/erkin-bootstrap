@@ -1,7 +1,7 @@
 //! Contract loading: search order, the `extends`/`base` chain, `uses` order and the word table.
 
 use crate::contract::{ContractSet, LibRef, LoadedContract};
-use erkin_core::config::ContractRef;
+use erkin_core::config::{ContractRef, Layer, MEMORY_MODELS, TARGETS};
 use erkin_core::lower::{lower_contract, ContractIr, BUILTINS};
 use erkin_syntax::ast::ExtendsTarget;
 use erkin_syntax::diag::{self, Diagnostic};
@@ -459,7 +459,13 @@ pub struct ProfilePaths {
     pub user: Option<PathBuf>,
     /// `$UNCLE_PROFILES_DIR` (otherwise `<uncle directory>/profiles`)
     pub install: Option<PathBuf>,
+    /// The official profiles embedded in the binary, `(name, text)`; searched last (Step 4.5). Empty unless the
+    /// caller fills it.
+    pub embedded: &'static [(&'static str, &'static str)],
 }
+
+/// What the path of an embedded profile looks like in `uncle check` and in diagnostics.
+pub const EMBEDDED_PREFIX: &str = "<embedded>/profiles";
 
 impl ProfilePaths {
     pub fn from_env(project_src: &Path, exe_dir: Option<&Path>) -> ProfilePaths {
@@ -484,7 +490,7 @@ impl ProfilePaths {
             Some(d) => Some(PathBuf::from(d)),
             None => exe_dir.map(|d| d.join("profiles")),
         };
-        ProfilePaths { project_src: project_src.join("profiles"), user, install }
+        ProfilePaths { project_src: project_src.join("profiles"), user, install, embedded: &[] }
     }
 }
 
@@ -498,14 +504,38 @@ pub fn load_profile(name: &str, paths: &ProfilePaths, span: Option<Span>) -> Res
         searched.push(p.display().to_string());
         p.is_file()
     });
-    let Some(path) = found else {
-        return Err((None, diag::profile_not_found(name, &searched, span)));
+    // The embedded official profiles come last; they are listed among the searched places.
+    let embedded = paths.embedded.iter().find(|(n, _)| *n == name);
+    let (path, src) = match (found, embedded) {
+        (Some(path), _) => {
+            let src = fs::read_to_string(&path).map_err(|e| (Some(path.clone()), diag::io(&path.display().to_string(), e)))?;
+            (path, src)
+        }
+        (None, Some((_, text))) => (PathBuf::from(format!("{EMBEDDED_PREFIX}/{name}.erkin")), text.to_string()),
+        (None, None) => {
+            if !paths.embedded.is_empty() {
+                searched.push(format!("{EMBEDDED_PREFIX}/{name}.erkin"));
+            }
+            return Err((None, diag::profile_not_found(name, &searched, span)));
+        }
     };
     let fail = |d| (Some(path.clone()), d);
-    let src = fs::read_to_string(&path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?;
     let prof = parse_profile(&src).map_err(fail)?;
     if prof.name != name {
         return Err(fail(diag::profile_name_mismatch(&format!("{name}.erkin"), name, &prof.name, prof.name_span)));
+    }
+    // The values of `target`, `layer` and `memory` are checked here, so a bad one names the profile file.
+    let bad = |key: &str, v: &(String, Span), list: String| {
+        fail(diag::profile_syntax(&format!("`{key} {}` is not valid (one of: {list})", v.0), v.1))
+    };
+    if let Some(v) = prof.target.as_ref().filter(|v| !TARGETS.contains(&v.0.as_str())) {
+        return Err(bad("target", v, TARGETS.join(", ")));
+    }
+    if let Some(v) = prof.layer.as_ref().filter(|v| Layer::parse(&v.0).is_none()) {
+        return Err(bad("layer", v, "metal, sys, app, script".to_string()));
+    }
+    if let Some(v) = prof.memory.as_ref().filter(|v| !MEMORY_MODELS.contains(&v.0.as_str())) {
+        return Err(bad("memory", v, MEMORY_MODELS.join(", ")));
     }
     Ok((path, prof))
 }
@@ -860,7 +890,7 @@ mod tests {
         assert_eq!((sp.user, sp.install), (Some(PathBuf::from("/h/profiles")), Some(PathBuf::from("/k"))), "ERKIN_HOME and UNCLE_PROFILES_DIR");
 
         let root = temp_dir();
-        let paths = ProfilePaths { project_src: root.join("a"), user: Some(root.join("b")), install: Some(root.join("c")) };
+        let paths = ProfilePaths { project_src: root.join("a"), user: Some(root.join("b")), install: Some(root.join("c")), embedded: &[] };
         for k in ["a", "b", "c"] {
             fs::create_dir_all(root.join(k)).unwrap();
         }

@@ -8,7 +8,7 @@ Everything not described here is **rejected with a diagnostic**; it is never sil
 
 - Project: `src/<name>.erkin` (entry), the other `src/**/*.erkin` files (M5, B1; see **Multi-file projects**),
   `src/config.erkin`, `src/contracts/` (project contracts), `tests/*.erkin`.
-- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none | <name>` (B2, see **Profiles**), `contracts = [name, "path.erkin", ...]` (optional contracts, see Contracts).
+- `config.erkin`: `layer`, `target = x86_64-linux-elf | vm` (B0, see **Running in the meta-VM**), `profile = none | <name>` (B2, see **Profiles**), `memory = region | alloc` (Step 4.5, see **Profiles**), `contracts = [name, "path.erkin", ...]` (optional contracts, see Contracts).
 - At most one `@metal | @sys | @app | @script` line at the top of a file. The layer is **per file** (M5).
   The config layer cannot be lower than the highest layer of the files (and contracts) (E0011; the diagnostic
   points at that file). `uncle compile ... with layer:X` overrides the config.
@@ -646,19 +646,32 @@ profile aerospace {
 }
 ```
 
-- **File:** `profile <name> { contracts [...]  forbid [...] }`, one profile per file, file name = profile name.
-  Any other key, a syntax error, or a file whose profile name differs from its file name is **E0075**.
+- **File:** `profile <name> { contracts [...]  forbid [...]  target <name>  layer <name>  memory <name>  rules [...] }`,
+  one profile per file, file name = profile name; every key is optional and written at most once.
+  Any other key, a syntax error, a value that is not valid (`target`: `x86_64-linux-elf` or `vm`; `layer`: `metal`,
+  `sys`, `app`, `script`; `memory`: `region` or `alloc`), or a file whose profile name differs from its file name is **E0075**.
+  `rules` accepts only the empty list `rules []` for now; a name in it is **E0088** (rule sets are not defined yet).
+- **Keys and precedence** (Step 4.5): `target`, `layer` and `memory` are defaults. **`with` > `config.erkin` > profile**:
+  a `target`, `layer` or `memory` line in the config (or a `with` item) wins over the profile's. `memory region` /
+  `memory alloc` is exactly listing the contract of that name (placed right after the profile's `contracts`), so the
+  binary is the same; `memory = region | alloc` and `with memory:region` exist for the config and the command line.
+  `contracts` keep the merge below. **`forbid` cannot be overridden:** whatever brings in a contract that provides a
+  forbidden capability — the config's `contracts` or `memory`, `with`, the profile itself — is E0074.
 - **Search order** (as for contracts): `<project>/src/profiles/<name>.erkin`, then `$ERKIN_HOME/profiles/` (else
-  `~/.erkin/profiles`), then uncle's install directory `profiles/` (`UNCLE_PROFILES_DIR`). Not found is **E0075**
-  with the paths searched. The official profiles (`web`, `aerospace`) live in `erkin-contracts/profiles/`, each with
-  a `<name>.md` next to it (what it is for, what it brings, what it forbids, an example config).
+  `~/.erkin/profiles`), then uncle's install directory `profiles/` (`UNCLE_PROFILES_DIR`), then the copy **embedded
+  in `uncle`** (shown as `<embedded>/profiles/<name>.erkin`). Not found is **E0075** with the paths searched. The
+  official profiles (`web`, `aerospace`) live in `erkin-contracts/profiles/` (embedded from there; a test fails when
+  the two differ), each with a `<name>.md` next to it (what it is for, what it brings, what it forbids, an example
+  config). A project's or user's file of the same name shadows the embedded one. The optional *contracts* a profile
+  names (`region`, `dbc`, …) are not embedded: they are found as for any contract.
 - **Merging:** the profile's contracts come first, then `config.erkin`'s `contracts` list (profile < config); a
   contract written twice counts once, order preserved. `with profile:<name>` overrides the config's profile.
 - **Capabilities:** a contract header may say `provides [heap]` (words). If a contract that provides a capability
   in the profile's `forbid` list enters the project — directly, from the profile, or through a `uses`/`extends`
   chain — it is **E0074**; the message names the profile, the contract and the capability. The check rests on
   the declaration, the code is not inspected.
-- `uncle check` prints a line `profile <name> → <file>` before the contract lines.
+- `uncle check` prints a line `profile <name> → <file>` before the contract lines (`<embedded>/profiles/…` when the
+  profile came from the binary).
 
 ### Libraries a contract relies on: `libs` (B2)
 
@@ -1155,7 +1168,7 @@ and in machine code a crash (≥128). No project outside the lists can be skippe
 
 **Command form (B0):** `to:` and `as:` are single tokens, before `with`, each at most once (`check` takes neither,
 `run` does not take `to:`). After `with` come `key:value` items, separated by `and` or `,` (a separate token or at
-the end of an item: `layer:sys,`). The keys are `layer`, `target`, `profile`, `contracts` (override config;
+the end of an item: `layer:sys,`). The keys are `layer`, `target`, `profile`, `contracts`, `memory` (override config;
 `contracts:"dbc, region"` replaces the list, `contracts:""` is the empty list) and `args` (only `run`; the items are
 passed to the program as they are, uncle does not interpret names: `args:"input:a.txt, repeat:5"` → `argv(1)` =
 `input:a.txt`, `argv(2)` = `repeat:5`). A multi-part value comes in the shell's quotes; uncle splits it at commas
@@ -1251,6 +1264,7 @@ Single source: `crates/erkin_syntax/src/diag.rs`. Form: `error[CODE]: message` +
 | E0085 | `lib.name` where the used file `lib` has no `pub` function, static, constant or type `name` (Step 4.5) |
 | E0086 | a bare name exported by two or more used libraries; the message names them and suggests `a.name` / `b.name` (Step 4.5) |
 | E0087 | a local, parameter, static, function or constant named like a library the file `use`s (Step 4.5) |
+| E0088 | a profile's `rules` list is not empty; only `rules []` is accepted until rule sets are defined (Step 4.5) |
 
 A diagnostic's location always shows its own file (M5): `--> <project>/src/<file>.erkin:line:column`.
 

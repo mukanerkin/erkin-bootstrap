@@ -158,14 +158,38 @@ pub fn front_end_full(
     let profile = match cfg.profile.as_str() {
         "none" => None,
         name => {
-            let ppaths = ProfilePaths::from_env(&project_src, exe_dir.as_deref());
+            let mut ppaths = ProfilePaths::from_env(&project_src, exe_dir.as_deref());
+            ppaths.embedded = crate::profiles::FILES;
             Some(load_profile(name, &ppaths, cfg.profile_span).map_err(|(p, d)| (p.unwrap_or_else(|| config.clone()), d))?)
         }
     };
+    // Step 4.5 precedence: `with` > config > profile for `target`, `layer` and `memory` (`forbid` is checked below
+    // on the final contract set, so nothing can bring back what the profile forbids).
+    let mut memory: Option<(ContractRef, Option<PathBuf>)> = cfg.memory.as_ref().map(|m| {
+        let sp = cfg.memory_span.unwrap_or(erkin_syntax::span::Span::new(1, 1));
+        (ContractRef::Name(m.clone(), sp), None)
+    });
+    if let Some((path, prof)) = &profile {
+        if !cfg.target_set {
+            if let Some((t, _)) = &prof.target {
+                cfg.target = t.clone();
+            }
+        }
+        if !cfg.layer_set {
+            if let Some(l) = prof.layer.as_ref().and_then(|(l, _)| Layer::parse(l)) {
+                cfg.layer = l;
+            }
+        }
+        if memory.is_none() {
+            memory = prof.memory.as_ref().map(|(m, sp)| (ContractRef::Name(m.clone(), *sp), Some(path.clone())));
+        }
+    }
     let mut refs: Vec<(ContractRef, Option<PathBuf>)> = Vec::new();
     if let Some((path, prof)) = &profile {
         refs.extend(prof.contracts.iter().map(|(n, sp)| (ContractRef::Name(n.clone(), *sp), Some(path.clone()))));
     }
+    // The memory model is the contract of that name: the same binary as listing it (after the profile's contracts).
+    refs.extend(memory.filter(|(r, _)| !matches!(r, ContractRef::Name(n, _) if refs.iter().any(|(q, _)| matches!(q, ContractRef::Name(m, _) if m == n)))));
     for r in &cfg.contracts {
         let dup = matches!(r, ContractRef::Name(n, _) if refs.iter().any(|(q, _)| matches!(q, ContractRef::Name(m, _) if m == n)));
         if !dup {
@@ -176,7 +200,7 @@ pub fn front_end_full(
     let paths = SearchPaths::from_env(&project_src, exe_dir.as_deref());
     let set = load_contracts_with_core(&refs, &paths, root, &mut ExpanderFactory::default()).map_err(|(p, mut d)| {
         // The position of contract references from the command does not point to the config file; delete the position.
-        if overrides.contracts.is_some() && p == config {
+        if (overrides.contracts.is_some() || overrides.memory.is_some()) && p == config {
             d.span = None;
         }
         (p, d)
@@ -223,6 +247,7 @@ pub struct Overrides {
     target: Option<String>,
     profile: Option<String>,
     contracts: Option<Vec<ContractRef>>,
+    memory: Option<String>,
 }
 
 impl Overrides {
@@ -252,6 +277,12 @@ impl Overrides {
                         o.profile = Some(got);
                     }
                 }
+                "memory" => {
+                    if !erkin_core::config::MEMORY_MODELS.contains(&v.as_str()) {
+                        return Err(bad());
+                    }
+                    o.memory = Some(v.clone());
+                }
                 "contracts" => {
                     let items = crate::cli::split_list(v).map_err(|_| bad())?;
                     let cfg = parse_config(&format!("contracts = [{}]", items.join(", "))).map_err(|_| bad())?;
@@ -269,9 +300,15 @@ impl Overrides {
     fn apply(&self, cfg: &mut Config) {
         if let Some(l) = self.layer {
             cfg.layer = l;
+            cfg.layer_set = true;
         }
         if let Some(t) = &self.target {
             cfg.target = t.clone();
+            cfg.target_set = true;
+        }
+        if let Some(m) = &self.memory {
+            cfg.memory = Some(m.clone());
+            cfg.memory_span = None;
         }
         if let Some(p) = &self.profile {
             cfg.profile = p.clone();

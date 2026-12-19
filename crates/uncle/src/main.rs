@@ -6,6 +6,7 @@
 mod build;
 mod cli;
 mod new;
+mod profiles;
 mod sources;
 mod stdlib;
 mod test;
@@ -28,7 +29,7 @@ Usage:
   uncle help                             shows this help
 
 <source> is a project directory; `.` is enough for the current directory.
-`with` items are separated by `and` or `,`; keys: layer, target, profile, contracts
+`with` items are separated by `and` or `,`; keys: layer, target, profile, contracts, memory
 (override config) and args (run only; the program's arguments). A multi-part value is quoted;
 items are separated by commas and surrounding blanks are trimmed. {{ … }} is a literal
 group: commas and blanks inside stay as they are (}} cannot appear inside a group):

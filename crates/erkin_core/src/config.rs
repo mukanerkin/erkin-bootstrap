@@ -54,6 +54,13 @@ pub struct Config {
     /// Location of the `profile` value in the config; `None` if there is no line or the value came from `with`.
     pub profile_span: Option<Span>,
     pub contracts: Vec<ContractRef>,
+    /// Step 4.5: the config (or `with`) set `layer` / `target` itself, so a profile's value does not apply.
+    pub layer_set: bool,
+    pub target_set: bool,
+    /// Step 4.5: `memory = region | alloc`, the memory model chosen in the config (or `with`); same as listing that contract.
+    pub memory: Option<String>,
+    /// Location of the `memory` value in the config; `None` if there is no line or the value came from `with`.
+    pub memory_span: Option<Span>,
 }
 
 impl Default for Config {
@@ -64,9 +71,19 @@ impl Default for Config {
             profile: "none".to_string(),
             profile_span: None,
             contracts: Vec::new(),
+            layer_set: false,
+            target_set: false,
+            memory: None,
+            memory_span: None,
         }
     }
 }
+
+/// The targets `target` can name.
+pub const TARGETS: [&str; 2] = ["x86_64-linux-elf", "vm"];
+
+/// The memory models `memory` can name; each is the contract of the same name.
+pub const MEMORY_MODELS: [&str; 2] = ["region", "alloc"];
 
 pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
     let mut cfg = Config::default();
@@ -102,13 +119,22 @@ pub fn parse_config(text: &str) -> Result<Config, Diagnostic> {
         match key {
             "layer" => {
                 cfg.layer = Layer::parse(value).ok_or_else(|| diag::unknown_layer(value, val_span))?;
+                cfg.layer_set = true;
             }
             // `vm`: the program runs on uncle's meta-VM (step 0); only `run` and `test`.
             "target" => {
-                if value != "x86_64-linux-elf" && value != "vm" {
+                if !TARGETS.contains(&value) {
                     return Err(diag::config_bad_value(key, value, val_span));
                 }
                 cfg.target = value.to_string();
+                cfg.target_set = true;
+            }
+            "memory" => {
+                if !MEMORY_MODELS.contains(&value) {
+                    return Err(diag::unknown_memory_model(value, Some(val_span)));
+                }
+                cfg.memory = Some(value.to_string());
+                cfg.memory_span = Some(val_span);
             }
             // B2: every identifier is a profile name; its file is searched for by uncle (E0075 if not found).
             "profile" => {

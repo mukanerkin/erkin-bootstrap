@@ -83,6 +83,10 @@ pub struct ProfileFile {
     pub contracts: Vec<(String, Span)>,
     /// The forbidden capabilities.
     pub forbid: Vec<(String, Span)>,
+    /// Step 4.5: default target, layer and memory model (`target <name>`, `layer <name>`, `memory <name>`), if given.
+    pub target: Option<(String, Span)>,
+    pub layer: Option<(String, Span)>,
+    pub memory: Option<(String, Span)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

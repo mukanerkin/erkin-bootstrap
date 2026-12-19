@@ -250,7 +250,7 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
         return Err(bad(&toks[i], "`{`"));
     }
     i += 1;
-    let mut prof = ProfileFile { name, name_span, contracts: Vec::new(), forbid: Vec::new() };
+    let mut prof = ProfileFile { name, name_span, contracts: Vec::new(), forbid: Vec::new(), target: None, layer: None, memory: None };
     let mut seen: Vec<String> = Vec::new();
     loop {
         let t = &toks[i];
@@ -259,7 +259,29 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
                 i += 1;
                 break;
             }
-            Tok::Ident(key) if key == "contracts" || key == "forbid" => {
+            Tok::Ident(key) if key == "target" || key == "layer" || key == "memory" => {
+                if seen.contains(key) {
+                    return Err(diag::profile_syntax(&format!("`{key}` written twice"), t.span));
+                }
+                seen.push(key.clone());
+                i += 1;
+                // A name; a target name may hold `-` (`x86_64-linux-elf`): words joined by `-`.
+                let at = toks[i].span;
+                let Some(mut value) = ident(&toks[i]) else { return Err(bad(&toks[i], &format!("a {key} name"))) };
+                i += 1;
+                while toks[i].tok == Tok::Op("-") && key == "target" {
+                    let Some(w) = ident(&toks[i + 1]) else { return Err(bad(&toks[i + 1], "a target name")) };
+                    value = format!("{value}-{w}");
+                    i += 2;
+                }
+                let v = Some((value, at));
+                match key.as_str() {
+                    "target" => prof.target = v,
+                    "layer" => prof.layer = v,
+                    _ => prof.memory = v,
+                }
+            }
+            Tok::Ident(key) if key == "contracts" || key == "forbid" || key == "rules" => {
                 if seen.contains(key) {
                     return Err(diag::profile_syntax(&format!("`{key}` written twice"), t.span));
                 }
@@ -292,16 +314,21 @@ pub fn parse_profile(src: &str) -> Result<ProfileFile, Diagnostic> {
                         _ => return Err(bad(t, "a name or `]`")),
                     }
                 }
-                if key == "contracts" {
+                if key == "rules" {
+                    // The key exists, only the empty list is accepted until rule sets are defined.
+                    if let Some((rule, sp)) = list.first() {
+                        return Err(diag::profile_rules_not_empty(rule, *sp));
+                    }
+                } else if key == "contracts" {
                     prof.contracts = list;
                 } else {
                     prof.forbid = list;
                 }
             }
             Tok::Ident(key) => {
-                return Err(diag::profile_syntax(&format!("unknown key `{key}` (only `contracts` and `forbid`)"), t.span));
+                return Err(diag::profile_syntax(&format!("unknown key `{key}` (keys: `contracts`, `forbid`, `target`, `layer`, `memory`, `rules`)"), t.span));
             }
-            _ => return Err(bad(t, "`contracts`, `forbid` or `}`")),
+            _ => return Err(bad(t, "a profile key (`contracts`, `forbid`, `target`, `layer`, `memory`, `rules`) or `}`")),
         }
     }
     if toks[i].tok != Tok::Eof {
