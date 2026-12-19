@@ -20,6 +20,6 @@
 | 4 | Type inference for locals and results in `@sys`; untyped `@metal` code is `word` (design §1.5) | done (`abc3386`) |
 | 5 | Qualified calls `math.sqrt(x)` (design §1.6) | done (`0b25f2b`) |
 | 6 | Profiles as bundles, part 1: more keys, official profiles embedded (design §1.7) | done (`b62fc91`) |
-| 7 | Official optional contracts (`erkin-contracts/contracts`) embedded, so `profile = aerospace` works with no install (design §1.8) | done (``) |
+| 7 | Official optional contracts (`erkin-contracts/contracts`) embedded, so `profile = aerospace` works with no install (design §1.8) | done (`c16666d`) |
 
 Stage 4 Task 5 (book ports) follows Task 2, so the ports are written without `contracts` lines.
