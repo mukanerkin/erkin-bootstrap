@@ -62,13 +62,6 @@ fn both(dir: &Path) -> Output {
     native
 }
 
-fn build(dir: &Path) -> Vec<u8> {
-    let to = dir.join("out");
-    let o = uncle(&["compile", dir.to_str().unwrap(), &format!("to:{}", to.display()), "as:prog"]);
-    assert!(o.status.success() && o.stderr.is_empty(), "compile failed:\n{}", out(&o));
-    std::fs::read(to.join("prog")).unwrap()
-}
-
 const DBC_MAIN: &str = "@sys\nuse io\n\nfn half(n: u64) -> u64 {\n    pre n % 2 == 0\n    return n / 2\n}\n\nfn main() -> u64 {\n    print_u64(half(8))\n    print(\"\\n\")\n    return half(7)\n}\n";
 
 #[test]
