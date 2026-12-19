@@ -190,6 +190,8 @@ They are not keywords, but cannot be defined as a user function or variable (E00
 - `argv(i)`: the address of the NUL-terminated string of argument `i`.
 - `raw [b, …] clobbers [r, …]`: the bytes are embedded as they are (0..=255, otherwise E0037). The clobbered
   registers are declared; an unknown one, or `rsp`/`rbp`, is E0038 (the frame relies on them).
+  `raw` code must not rely on where parameters or locals live: the native target passes the first six arguments of an
+  Erkin call in registers (`rdi rsi rdx rcx r8 r9`) and keeps them in the callee's frame, and that layout may change.
 - `static name[N]`: N an integer literal greater than zero (E0039); zeroed in BSS.
 - `static name[N] = [b0, b1, …]` (M5): a static with an initial value. Each element is an integer literal
   0..=255, and the element count cannot exceed N (both E0064, located at the overflowing element); missing bytes

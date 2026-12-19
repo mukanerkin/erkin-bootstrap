@@ -150,6 +150,13 @@ impl Asm {
         self.code.push(0xC0 | (src.low() << 3) | dst.low());
     }
 
+    /// `xchg a, b`: REX.W 87 /r.
+    pub fn xchg_rr(&mut self, a: Reg, b: Reg) {
+        self.rex_w(b.ext(), a.ext());
+        self.code.push(0x87);
+        self.code.push(0xC0 | (b.low() << 3) | a.low());
+    }
+
     /// `push r64`: 50+rd (REX.B first for r8..r11).
     pub fn push(&mut self, r: Reg) {
         if r.ext() {
@@ -869,6 +876,22 @@ mod tests {
         let mut a = Asm::new();
         a.mov_load_rsp(Reg::R11, 8);
         assert_eq!(a.code, [0x4C, 0x8B, 0x9C, 0x24, 0x08, 0, 0, 0], "wrong bytes for mov r11, [rsp+8]");
+    }
+
+    #[test]
+    fn encode_xchg_rr() {
+        // Intel SDM: XCHG r/m64, r64 = REX.W 87 /r. xchg rdi, rsi: ModRM 11 reg=rsi(110) rm=rdi(111) = F7.
+        let mut a = Asm::new();
+        a.xchg_rr(Reg::Rdi, Reg::Rsi);
+        assert_eq!(a.code, [0x48, 0x87, 0xF7], "wrong bytes for xchg rdi, rsi");
+        // xchg r8, r9: REX.W+R+B = 4D, ModRM 11 reg=r9(001) rm=r8(000) = C8.
+        let mut a = Asm::new();
+        a.xchg_rr(Reg::R8, Reg::R9);
+        assert_eq!(a.code, [0x4D, 0x87, 0xC8], "wrong bytes for xchg r8, r9");
+        // xchg rdx, r10: REX.W+R = 4C, ModRM 11 reg=r10(010) rm=rdx(010) = D2.
+        let mut a = Asm::new();
+        a.xchg_rr(Reg::Rdx, Reg::R10);
+        assert_eq!(a.code, [0x4C, 0x87, 0xD2], "wrong bytes for xchg rdx, r10");
     }
 
     #[test]

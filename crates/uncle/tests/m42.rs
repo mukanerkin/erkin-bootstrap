@@ -821,7 +821,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 fn byte_identical_without_contract() {
     // An untyped program with label/goto loops and calls: the binary is the one built before `types` was always on.
     let b = compile(&copy_project("byte_identical"), "[]");
-    assert_eq!((b.len(), fnv(&b)), (615, 0xdaf7_839b_be00_5978), "the always-on type system must not change an untyped program");
+    assert_eq!((b.len(), fnv(&b)), (617, 4969792619955523889), "the always-on type system must not change an untyped program (re-measured in Step 4.6 task 2: was 615 bytes, 0xdaf7_839b_be00_5978)");
     let o = run_binary(&b);
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 = 36 expected");
 }
@@ -830,7 +830,7 @@ fn byte_identical_without_contract() {
 fn byte_identical_with_loops() {
     // while/for and a call: the binary is the one built before the loops were always on.
     let b = compile(&case("byte_identical", "loops"), "[]");
-    assert_eq!((b.len(), fnv(&b)), (333, 0xde2c_f0de_2f7f_bd66), "always-on loops must not change the binary");
+    assert_eq!((b.len(), fnv(&b)), (335, 14658852338344969694), "always-on loops must not change the binary (re-measured in Step 4.6 task 2: was 333 bytes, 0xde2c_f0de_2f7f_bd66)");
     let o = run_binary(&b);
     assert_eq!(o.status.code(), Some(65), "45 + 20 = 65 expected");
 }

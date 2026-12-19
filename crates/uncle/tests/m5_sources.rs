@@ -440,10 +440,10 @@ fn single_file_byte_identical() {
     // that change legitimately alters every file's bytes; from then on they freeze the compact layout. Step 4.6 task 1 (operand cache, short encodings) changed the machine code
     // on purpose and they were re-measured again (before: 400 / 642 / 1953 / 9801 bytes).
     let expected: &[(&str, (usize, u64))] = &[
-        ("m3/loop", (267, 14162572962275808255)),
+        ("m3/loop", (267, 9226544535727719895)) /* task 2: was 14162572962275808255 */,
         ("m4/buffer", (368, 12116238033826913959)),
-        ("m42/basic/mixed", (1090, 17030307007107712078)),
-        ("m43/sha256", (5263, 15004511872305280281)),
+        ("m42/basic/mixed", (1108, 14134494492322712894)) /* task 2: was (1090, 17030307007107712078) */,
+        ("m43/sha256", (5271, 9899184915778842570)) /* task 2: was (5263, 15004511872305280281) */,
     ];
     for (path, want) in expected {
         assert_eq!(compile_digest(path), *want, "{path}: the binary must not change");

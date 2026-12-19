@@ -712,7 +712,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 fn regression_byte_identical_without_contract() {
     // The M4-2 byte-identity program: the binary is the one built before `types` was always on; exit 36.
     let b = build(&copy_project("regression"), "[]");
-    assert_eq!((b.len(), fnv(&b)), (615, 0xdaf7_839b_be00_5978), "the always-on type system must not change an untyped program");
+    assert_eq!((b.len(), fnv(&b)), (617, 4969792619955523889), "the always-on type system must not change an untyped program (re-measured in Step 4.6 task 2: was 615 bytes, 0xdaf7_839b_be00_5978)");
     let o = Command::new(write_binary(&b)).output().unwrap();
     assert_eq!(o.status.code(), Some(36), "35 + 7 − 7 + 21 − 21 + 1 must be 36");
 }

@@ -136,7 +136,7 @@ fn metal_untyped_is_word() {
 }
 
 // Re-measured in Step 4.6 task 1 (the operand cache changed the machine code on purpose); before: (624, 0x413203e93a9a84aa).
-const METAL_MIXED_DIGEST: (usize, u64) = (403, 7575320646075600751);
+const METAL_MIXED_DIGEST: (usize, u64) = (400, 16103478354635119172); // Step 4.6 task 2 (register arguments); was (403, 7575320646075600751)
 
 #[test]
 fn metal_annotated_is_checked() {

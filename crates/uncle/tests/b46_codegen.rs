@@ -323,6 +323,126 @@ fn raw_between_expressions_runs_natively() {
     assert_eq!(o.status.code(), Some(((40u64 + 1 + 1) * 2 - 2 - 40) as i32), "the exit code must be 42: {}", out(&o));
 }
 
+// ---- Task 2: register arguments for Erkin calls -----------------------------------------------------------------
+
+/// Source of `fn name(p0..p{n-1}) -> word` returning `sum((k+1) * pk)`: every parameter has its own weight, so a
+/// swapped, lost or clobbered argument changes the result.
+fn weighted(name: &str, n: usize) -> String {
+    let params: Vec<String> = (0..n).map(|k| format!("p{k}: word")).collect();
+    let terms: Vec<String> = (0..n).map(|k| format!("{} * p{k}", k + 1)).collect();
+    let sum = if n == 0 { "0".to_string() } else { terms.join(" + ") };
+    format!("fn {name}({}) -> word {{\n    return {sum}\n}}\n", params.join(", "))
+}
+
+fn weighted_ref(args: &[u64]) -> u64 {
+    args.iter().enumerate().fold(0u64, |acc, (k, v)| acc.wrapping_add((k as u64 + 1).wrapping_mul(*v)))
+}
+
+fn fn_type(n: usize) -> String {
+    format!("fn({}) -> word", vec!["word"; n].join(", "))
+}
+
+#[test]
+fn functions_with_zero_one_six_seven_and_nine_parameters_direct_and_indirect() {
+    let mut extra = String::new();
+    let mut body = String::new();
+    let mut expected = Vec::new();
+    for n in [0usize, 1, 2, 5, 6, 7, 9] {
+        extra.push_str(&weighted(&format!("w{n}"), n));
+        let args: Vec<u64> = (0..n as u64).map(|k| 1000 + 37 * k * k + 0x1_0000_0000 * k).collect();
+        let lits: Vec<String> = args.iter().map(|v| v.to_string()).collect();
+        body.push_str(&format!("    emit(w{n}({}))\n", lits.join(", ")));
+        body.push_str(&format!("    let p{n}: {} = &w{n}\n    emit(call({}))\n", fn_type(n), std::iter::once(format!("p{n}")).chain(lits.iter().cloned()).collect::<Vec<_>>().join(", ")));
+        let w = weighted_ref(&args);
+        expected.push(w);
+        expected.push(w);
+    }
+    let o = both(&project("arity", &prog(&extra, &body)));
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(words(&o), expected, "every arity, direct and through a function pointer");
+}
+
+#[test]
+fn argument_expressions_that_live_in_scratch_registers_reach_the_right_parameters() {
+    // `a + 1`, `b + 1` ... are pending in the scratch pool (rsi rdi r8 r9 ...), which overlaps the argument registers:
+    // the moves into the argument registers must not overwrite each other (swaps, rotations).
+    let extra = format!("{}{}{}", weighted("w2", 2), weighted("w6", 6), weighted("w8", 8))
+        + "fn mix(a: word, b: word, c: word, d: word, e: word, f: word, g: word, h: word) -> word {\n    return w2(a + 1, b + 1) * 1000000 + w6(b + 2, a + 2, d + 2, c + 2, f + 2, e + 2) * 100 + w8(h, g, f, e, d, c, b, a + 9) % 97\n}\n";
+    let body = "    emit(mix(1, 2, 3, 4, 5, 6, 7, 8))\n    let m: fn(word, word, word, word, word, word, word, word) -> word = &mix\n    emit(call(m, 8, 7, 6, 5, 4, 3, 2, 1))";
+    let r = |v: [u64; 8]| {
+        let [a, b, c, d, e, f, g, h] = v;
+        weighted_ref(&[a + 1, b + 1]) * 1000000 + weighted_ref(&[b + 2, a + 2, d + 2, c + 2, f + 2, e + 2]) * 100 + weighted_ref(&[h, g, f, e, d, c, b, a + 9]) % 97
+    };
+    let o = both(&project("regmoves", &prog(&extra, body)));
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(words(&o), vec![r([1, 2, 3, 4, 5, 6, 7, 8]), r([8, 7, 6, 5, 4, 3, 2, 1])], "register-to-register argument moves");
+}
+
+#[test]
+fn parameters_can_be_read_written_and_addressed() {
+    let extra = "fn poke(p: word, v: word) -> word {\n    store64(p, v)\n    return 0\n}\n\
+fn peek(p: word) -> word {\n    return load64(p)\n}\n\
+fn few(a: word, b: word) -> word {\n    let before: word = peek(&a) * 10 + peek(&b)\n    poke(&a, 100)\n    poke(&b, 7)\n    a = a + 1\n    return before * 100000 + a * 1000 + b\n}\n\
+fn many(a: word, b: word, c: word, d: word, e: word, f: word, g: word, h: word, i: word) -> word {\n    let before: word = peek(&a) + peek(&f) + peek(&g) + peek(&i)\n    poke(&a, 1000)\n    poke(&f, 2000)\n    poke(&g, 3000)\n    poke(&i, 4000)\n    h = h + 5\n    c = c * 2\n    return before * 1000000000 + a + f + g + i + h + c + b + d + e\n}\n";
+    let body = "    emit(few(3, 4))\n    emit(many(1, 2, 3, 4, 5, 6, 7, 8, 9))\n    let p: fn(word, word) -> word = &few\n    emit(call(p, 5, 6))";
+    let few = |a: u64, b: u64| (a * 10 + b) * 100000 + 101 * 1000 + 7;
+    let many = |v: [u64; 9]| (v[0] + v[5] + v[6] + v[8]) * 1_000_000_000 + 1000 + 2000 + 3000 + 4000 + (v[7] + 5) + v[2] * 2 + v[1] + v[3] + v[4];
+    let o = both(&project("paramaddr", &prog(extra, body)));
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(words(&o), vec![few(3, 4), many([1, 2, 3, 4, 5, 6, 7, 8, 9]), few(5, 6)], "&param reads and writes");
+}
+
+#[test]
+fn recursion_mutual_recursion_and_nested_calls_in_argument_lists() {
+    let extra = "fn fib(n: word) -> word {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\n\
+fn is_even(n: word, tag: word) -> word {\n    if n == 0 {\n        return tag\n    }\n    return is_odd(n - 1, tag + 1)\n}\n\
+fn is_odd(n: word, tag: word) -> word {\n    if n == 0 {\n        return tag + 1000\n    }\n    return is_even(n - 1, tag + 1)\n}\n\
+fn f(a: word, b: word) -> word {\n    return a * 100 + b\n}\nfn g(a: word) -> word {\n    return a + 7\n}\nfn h(a: word, b: word) -> word {\n    return a * b\n}\n\
+fn deep(a: word, b: word, c: word, d: word, e: word, f6: word, g7: word) -> word {\n    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f6 + 7 * g7\n}\n";
+    let body = "    emit(fib(15))\n    emit(is_even(10, 0))\n    emit(is_odd(7, 0))\n    emit(is_odd(0, 5))\n    emit(f(g(1), h(2, 3)))\n    emit(f(h(g(1), g(2)), f(g(3), h(g(4), 5))))\n    emit(deep(g(1), g(2), g(3), g(4), g(5), g(6), g(7)))\n    let p: fn(word, word) -> word = &f\n    emit(call(p, g(1), h(2, 3)))\n    emit(call(p, call(p, 1, 2), g(h(3, 4))))\n    let q: fn(word, word, word, word, word, word, word) -> word = &deep\n    emit(call(q, g(1), g(2), g(3), g(4), g(5), g(6), g(7)))";
+    fn fib(n: u64) -> u64 {
+        if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+    }
+    let g = |a: u64| a + 7;
+    let f = |a: u64, b: u64| a * 100 + b;
+    let deep = |v: [u64; 7]| v.iter().enumerate().map(|(k, x)| (k as u64 + 1) * x).sum::<u64>();
+    let d = deep([g(1), g(2), g(3), g(4), g(5), g(6), g(7)]);
+    let o = both(&project("nested", &prog(extra, body)));
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(
+        words(&o),
+        vec![fib(15), 10, 7, 1005, f(g(1), 6), f(g(1) * g(2), f(g(3), g(4) * 5)), d, f(g(1), 6), f(f(1, 2), g(12)), d],
+        "recursion, mutual recursion and calls nested in argument lists"
+    );
+}
+
+#[test]
+fn arguments_survive_values_pending_below_the_call() {
+    // Pending values below the call (`k`, `x * 3`) and a call inside an argument list of another call.
+    let extra = weighted("w3", 3) + &weighted("w7", 7);
+    let body = "    let k: word = 11\n    let x: word = 4\n    emit(k + x * 3 + w3(x, w3(1, 2, 3), k) + w7(1, 2, 3, w3(4, 5, 6), 5, 6, 7) * 2 + x)";
+    let w3 = |a: u64, b: u64, c: u64| weighted_ref(&[a, b, c]);
+    let expect = 11 + 12 + w3(4, w3(1, 2, 3), 11) + weighted_ref(&[1, 2, 3, w3(4, 5, 6), 5, 6, 7]) * 2 + 4;
+    let o = both(&project("below", &prog(&extra, body)));
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(words(&o), vec![expect], "values below the call and nested calls");
+}
+
+#[test]
+fn a_direct_call_passes_the_first_argument_in_rdi() {
+    // `mov edi, 5` (BF 05 00 00 00) then `call rel32` (E8): the argument is not pushed (Intel SDM: MOV r32, imm32 = B8+rd id).
+    let dir = project("rdi", "@sys\nfn id(a: word) -> word {\n    return a\n}\nfn main() -> u64 {\n    return id(5) as u64\n}\n");
+    let dest = temp_dir("rdi-out");
+    let o = uncle(&["compile", dir.to_str().unwrap(), &format!("to:{}", dest.display()), "as:prog"]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    let elf = std::fs::read(dest.join("prog")).unwrap();
+    let want = [0xBF, 5, 0, 0, 0, 0xE8];
+    assert!(elf.windows(want.len()).any(|w| w == want), "expected `mov edi, 5; call` in the binary");
+    // The callee saves rdi in its frame at entry: push rbp; mov rbp, rsp; push rdi (55 48 89 E5 57).
+    let entry = [0x55, 0x48, 0x89, 0xE5, 0x57];
+    assert!(elf.windows(entry.len()).any(|w| w == entry), "expected `push rbp; mov rbp, rsp; push rdi` as the callee's entry");
+}
+
 fn compiled_size(project_dir: &Path) -> u64 {
     let dest = temp_dir("size");
     let o = uncle(&["compile", project_dir.to_str().unwrap(), &format!("to:{}", dest.display()), "as:prog"]);

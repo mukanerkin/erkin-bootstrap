@@ -1,12 +1,17 @@
 //! Translation from the core IR to x86-64 machine code, and `_start`.
 //!
-//! Calling convention: arguments are pushed left to right, the caller cleans up on return
-//! with `add rsp, 8*n`, the return value is in `rax`. Parameter `i` (of n parameters) is at
-//! `[rbp + 16 + 8*(n-1-i)]`, local `j` at `[rbp - 8*(j+1)]`.
+//! Calling convention (Erkin to Erkin): the first six arguments are passed in `rdi rsi rdx rcx r8 r9`, the
+//! return value is in `rax`. With seven or more arguments all n are pushed left to right (the register copies
+//! stay as dead slots) and the caller pops them with `add rsp, 8*n`; parameter `i >= 6` is at
+//! `[rbp + 16 + 8*(n-1-i)]`. At entry the callee pushes its register parameters, so parameter `i < 6` lives at
+//! `[rbp - 8*(i+1)]` and local `j` at `[rbp - 8*(min(n, 6) + j + 1)]`. Syscalls use the kernel's convention.
 
 use crate::elf::{layout_data, write_elf_data};
 use crate::encode::{Alu, Asm, Cond, Reg, Sse};
 use erkin_core::ir::{BinOp, Function, Inst, Module};
+
+/// Argument registers of Erkin calls.
+const CALL_REGS: [Reg; 6] = [Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9];
 
 /// Syscall argument registers (`a0..a5`).
 const ARG_REGS: [Reg; 6] = [Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::R10, Reg::R8, Reg::R9];
@@ -321,6 +326,85 @@ impl<'a> Gen<'a> {
         self.pending.push(Opd::Reg(d));
     }
 
+    /// Calls with the first `min(args, 6)` arguments in `CALL_REGS`; `target` is the pointer of an indirect call.
+    /// Returns after the call; the result is in `rax`.
+    fn call_with_args(&mut self, args: usize, indirect: bool, emit_call: impl FnOnce(&mut Asm)) {
+        let total = args + indirect as usize;
+        let nregs = args.min(6);
+        if args <= 6 && self.pending.len() >= total {
+            // Everything the call consumes is still pending: move it straight into the argument registers.
+            let at = self.pending.len() - total;
+            let mut ops: Vec<Opd> = self.pending.split_off(at);
+            let target = if indirect { Some(ops.remove(0)) } else { None };
+            self.flush();
+            let mut moves: Vec<(Reg, Opd)> = ops.iter().enumerate().map(|(i, o)| (CALL_REGS[i], *o)).collect();
+            if let Some(t) = target {
+                moves.push((Reg::Rax, t));
+            }
+            self.parallel_moves(moves);
+            emit_call(self.a);
+            for o in ops.iter().chain(target.iter()) {
+                self.release(*o);
+            }
+        } else if args <= 6 {
+            // Part of it is already on the machine stack: write all of it out and pop it into the registers.
+            self.flush();
+            for r in CALL_REGS[..nregs].iter().rev() {
+                self.a.pop(*r);
+            }
+            if indirect {
+                self.a.pop(Reg::Rax);
+            }
+            emit_call(self.a);
+        } else {
+            // Seven or more arguments: all of them are pushed, the first six are also copied into registers.
+            self.flush();
+            for (i, r) in CALL_REGS.iter().enumerate() {
+                self.a.mov_load_rsp(*r, 8 * (args - 1 - i) as i32);
+            }
+            if indirect {
+                self.a.mov_load_rsp(Reg::Rax, 8 * args as i32);
+            }
+            emit_call(self.a);
+            self.a.add_rsp(8 * total as i32);
+        }
+        self.push_rax();
+    }
+
+    /// `dst = src` for every pair at once. Register sources may be other pairs' destinations: a move is emitted
+    /// only when its destination is no longer read, and a cycle is broken with `xchg`. Loads of immediates and slots
+    /// come last (they read no register that a move writes).
+    fn parallel_moves(&mut self, moves: Vec<(Reg, Opd)>) {
+        let mut regs: Vec<(Reg, Reg)> = Vec::new();
+        let mut loads: Vec<(Reg, Opd)> = Vec::new();
+        for (d, o) in moves {
+            match o {
+                Opd::Reg(s) if s == d => {}
+                Opd::Reg(s) => regs.push((d, s)),
+                _ => loads.push((d, o)),
+            }
+        }
+        while !regs.is_empty() {
+            if let Some(k) = (0..regs.len()).find(|&k| !regs.iter().any(|(_, s)| *s == regs[k].0)) {
+                let (d, s) = regs.remove(k);
+                self.a.mov_rr(d, s);
+            } else {
+                // Every destination is still read: a cycle. `xchg d, s` puts s's value in d; whoever read d now reads s.
+                let (d, s) = regs.remove(0);
+                self.a.xchg_rr(d, s);
+                for m in regs.iter_mut() {
+                    if m.1 == d {
+                        m.1 = s;
+                    }
+                }
+                regs.retain(|(d2, s2)| d2 != s2);
+            }
+        }
+        for (d, o) in loads {
+            self.load_into(d, o);
+        }
+    }
+
     /// A new pending register holding `rax` (the result of a call or a syscall).
     fn push_rax(&mut self) {
         let d = self.alloc();
@@ -362,12 +446,17 @@ fn emit_function(
 ) {
     a.push(Reg::Rbp);
     a.mov_rr(Reg::Rbp, Reg::Rsp);
-    let frame = (8 * f.locals as i32 + 15) / 16 * 16;
+    // Register parameters are saved right below `rbp` by `push`, locals follow them.
+    let nregs = (f.params as usize).min(6);
+    for r in &CALL_REGS[..nregs] {
+        a.push(*r);
+    }
+    let frame = (8 * (nregs as i32 + f.locals as i32) + 15) / 16 * 16 - 8 * nregs as i32;
     if frame > 0 {
         a.sub_rsp(frame);
     }
-    let param = |i: u32| 16 + 8 * (f.params as i32 - 1 - i as i32);
-    let local = |j: u32| -8 * (j as i32 + 1);
+    let param = |i: u32| if (i as usize) < 6 { -8 * (i as i32 + 1) } else { 16 + 8 * (f.params as i32 - 1 - i as i32) };
+    let local = |j: u32| -8 * (nregs as i32 + j as i32 + 1);
     let mut labels: Vec<Option<usize>> = vec![None; f.labels as usize];
     let mut jumps: Vec<(usize, u32)> = Vec::new();
     let mut g = Gen { a, pending: Vec::new(), used: [false; 6] };
@@ -410,13 +499,10 @@ fn emit_function(
                 g.release(v);
             }
             Inst::Call { func, args } => {
-                g.flush();
-                let at = g.a.call_rel32();
-                calls.push((at, *func));
-                if *args > 0 {
-                    g.a.add_rsp(8 * *args as i32);
-                }
-                g.push_rax();
+                g.call_with_args(*args as usize, false, |a| {
+                    let at = a.call_rel32();
+                    calls.push((at, *func));
+                });
             }
             Inst::AddrFunc(func) => {
                 let d = g.alloc();
@@ -425,12 +511,8 @@ fn emit_function(
                 g.pending.push(Opd::Reg(d));
             }
             Inst::CallIndirect { args } => {
-                // p is below the n arguments: [rsp + 8n]; the callee cleans nothing, the caller pops args and p.
-                g.flush();
-                g.a.mov_load_rsp(Reg::Rax, 8 * *args as i32);
-                g.a.call_r64(Reg::Rax);
-                g.a.add_rsp(8 * (*args as i32 + 1));
-                g.push_rax();
+                // p is below the n arguments in the IR; it travels in rax.
+                g.call_with_args(*args as usize, true, |a| a.call_r64(Reg::Rax));
             }
             Inst::Syscall { args } => {
                 g.flush();

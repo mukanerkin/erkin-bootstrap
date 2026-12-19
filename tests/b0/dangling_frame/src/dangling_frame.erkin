@@ -1,8 +1,8 @@
 @metal
 
 // Deliberately broken (B0): uses the address of a local of a frame that has returned.
-// In machine code, `address_of`'s `x` lands, during the `clobber` call, on the slot of `clobber`'s saved rbp;
-// the write zeroes it, and when `clobber` returns `main` looks for its locals below address 0: SIGSEGV (139).
+// In machine code, `address_of`'s `x` lands, during the `clobber` call, on the slot where `clobber` saves its
+// register parameter `p`; the write zeroes it, so `load64(p)` is 0 and the second `load64` reads address 0: SIGSEGV (139).
 // vm: `clobber`'s write lands in its own (reopened) frame and is not caught (range-level
 // checking, a known limit); after `clobber` returns, the read in `main` touches the returned frame:
 // E0067 (in function `main`, line 23).
@@ -20,5 +20,5 @@ fn clobber(p) {
 fn main() {
     let p = address_of()
     clobber(p)
-    return load64(p)
+    return load64(load64(p))
 }
