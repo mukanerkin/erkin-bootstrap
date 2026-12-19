@@ -24,5 +24,5 @@ compare); every bench binary not larger; `cargo test` green, 0 warnings, 5 stres
 | Task | Content | Status |
 |---|---|---|
 | 1 | Operand cache: immediates, memory operands, short encodings, compare+branch fusion | done (`50f4237`) |
-| 2 | Register arguments for Erkin calls; frame entry stores; leaner call sequence | done (``) |
+| 2 | Register arguments for Erkin calls; frame entry stores; leaner call sequence | done (`948198b`) |
 | 3 | Bench round: measure both modes, fix remaining hot spots within the allowed rewrites, update `bench/README.md` and `docs/universality.md` | pending |
