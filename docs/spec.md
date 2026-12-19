@@ -367,8 +367,10 @@ relative to the project root. The order for a name (the first match wins; `uses`
 1. `<project>/src/contracts/<name>.erkin`
 2. `$ERKIN_HOME/contracts/<name>.erkin` (otherwise `~/.erkin/contracts/<name>.erkin`)
 3. installation: `$UNCLE_CONTRACTS_DIR/<name>.erkin` (otherwise `<directory of the uncle binary>/contracts/<name>.erkin`)
+4. the official optional contracts embedded in uncle (`dbc`, `region`, `alloc`; shown as `<embedded>/contracts/<name>.erkin`)
 
-If not found, E0046 lists the paths searched. An `extends`/`uses` cycle is E0049; a contract that `uses` itself is E0048.
+An embedded contract runs only when a `contracts` list, a profile or the `memory` key names it, so it costs nothing
+otherwise. If not found, E0046 lists the paths searched. An `extends`/`uses` cycle is E0049; a contract that `uses` itself is E0048.
 
 ### `extends` and `base`
 
@@ -700,9 +702,10 @@ use the heap with `profile = web`: `tests/books/{c_vector,py_word_counter,rust_l
 
 ### Official packages (`erkin-contracts`)
 
-The optional contracts (`dbc`, `region`, `alloc`) and the profiles do not ship with uncle; they live in the
-[`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) repository, together with the library
-(`text`, `io`, `args`, `rand`, `time`, …), which uncle also embeds (see **Library search**). The repository
+The optional contracts (`dbc`, `region`, `alloc`), the profiles and the library (`text`, `io`, `args`, `rand`,
+`time`, …) live in the [`erkin-contracts`](https://github.com/mukanerkin/erkin-contracts) repository, and uncle
+embeds all three (search orders above, **Library search**), so nothing has to be installed; a clone is needed
+only to shadow or extend them. The repository
 follows the layout of uncle's user tier, with `contracts/` and `lib/` directories, so installing is a single clone:
 
 ```bash

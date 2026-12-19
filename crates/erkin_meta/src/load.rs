@@ -144,6 +144,28 @@ fn core_view(set: &ContractSet) -> ContractSet {
     out
 }
 
+/// The official optional contracts of `erkin-contracts/contracts`, embedded in the binary (Step 4.5, design §1.8):
+/// searched after the project, the user's and the install tiers, and loaded only when something names them.
+/// `(name, source)`, sorted by name; a test fails when the submodule's `contracts/` and this table differ.
+pub const OFFICIAL_SOURCES: &[(&str, &str)] = &[
+    ("alloc", include_str!("../../../packages/erkin-contracts/contracts/alloc.erkin")),
+    ("dbc", include_str!("../../../packages/erkin-contracts/contracts/dbc.erkin")),
+    ("region", include_str!("../../../packages/erkin-contracts/contracts/region.erkin")),
+];
+
+/// The place shown for an embedded official contract in `uncle check` and diagnostics.
+pub const OFFICIAL_DIR: &str = "<embedded>/contracts";
+
+fn official_path(name: &str) -> PathBuf {
+    Path::new(OFFICIAL_DIR).join(format!("{name}.erkin"))
+}
+
+/// The embedded source behind a path made by `official_path`.
+fn official_source(path: &Path) -> Option<&'static str> {
+    let stem = path.file_stem()?.to_str()?;
+    (path == official_path(stem)).then(|| OFFICIAL_SOURCES.iter().find(|(n, _)| *n == stem).map(|(_, s)| *s)).flatten()
+}
+
 /// The place shown for an embedded contract in diagnostics.
 const CORE_DIR: &str = "<core>";
 
@@ -206,6 +228,14 @@ impl Loader<'_> {
             searched.push(p.display().to_string());
             if p.is_file() && skip.map_or(true, |s| s != p) {
                 return Ok((lvl, p));
+            }
+        }
+        // The embedded official contracts come last (tier 3); they are listed among the searched places.
+        if from <= 3 {
+            let p = official_path(name);
+            searched.push(p.display().to_string());
+            if official_source(&p).is_some() && skip.map_or(true, |s| s != p) {
+                return Ok((3, p));
             }
         }
         Err(searched)
@@ -283,7 +313,7 @@ impl Loader<'_> {
 
     fn load_chain(&mut self, path: &Path, level: Option<usize>, expected: Option<&str>) -> Result<Chained, Err> {
         let fail = |e: Diagnostic| (path.to_path_buf(), e);
-        let src = match core_source(path) {
+        let src = match core_source(path).or_else(|| official_source(path)) {
             Some(s) => s.to_string(),
             None => fs::read_to_string(path).map_err(|e| fail(diag::io(&path.display().to_string(), e)))?,
         };
@@ -550,6 +580,23 @@ pub fn forbidden(set: &ContractSet, forbid: &[(String, Span)]) -> Option<(String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedded_official_contracts_equal_submodule() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/erkin-contracts/contracts");
+        let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}; run `git submodule update --init`", dir.display()))
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter_map(|f| f.strip_suffix(".erkin").map(str::to_string))
+            .collect();
+        on_disk.sort();
+        let embedded: Vec<String> = super::OFFICIAL_SOURCES.iter().map(|(n, _)| n.to_string()).collect();
+        assert_eq!(embedded, on_disk, "the embedded table and erkin-contracts/contracts must list the same files");
+        for (name, text) in super::OFFICIAL_SOURCES {
+            let disk = std::fs::read_to_string(dir.join(format!("{name}.erkin"))).unwrap();
+            assert_eq!(*text, disk, "the embedded `{name}` differs from erkin-contracts/contracts/{name}.erkin");
+        }
+    }
+
     use super::*;
     use erkin_core::ir::Inst;
     use erkin_syntax::span::Span;
